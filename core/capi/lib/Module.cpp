@@ -44,6 +44,7 @@
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/IRMapping.h"
+#include "mlir/IR/PatternMatch.h"
 #include "mlir/IR/SymbolTable.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
 
@@ -1221,7 +1222,40 @@ void placeIdleReset(mlir::func::FuncOp main, mlir::func::FuncOp donor,
     readoutCut.split.erase();
 }
 
-void placeRetainedIdleDrive(mlir::ModuleOp base, mlir::scf::ForOp loop,
+/// Add the selected line's tone to a loop that previously only waited or
+/// synchronized on its line. Every later use resumes from the loop's tone.
+mlir::Value carryIdleTone(mlir::scf::ForOp &loop, pulse::GetDriveLineOp host) {
+  if (host->getBlock() != loop->getBlock() || !host->isBeforeInBlock(loop))
+    throw Unsupported("a retained idle fill needs a tone from before the loop");
+  mlir::Value tone = host.getTone();
+  auto *after = nextIdleUse(tone);
+  while (after) {
+    auto *user = after->getOwner();
+    if (user == loop.getOperation() || user->getBlock() != loop->getBlock())
+      throw Unsupported(
+          "a retained idle fill needs a linear tone outside the loop");
+    if (!user->isBeforeInBlock(loop))
+      break;
+    tone = nextIdleValue(*after);
+    after = nextIdleUse(tone);
+  }
+  mlir::IRRewriter rewriter(loop.getContext());
+  auto extended = loop.replaceWithAdditionalYields(
+      rewriter, {tone}, false,
+      [](mlir::OpBuilder &, mlir::Location,
+         llvm::ArrayRef<mlir::BlockArgument> added) {
+        return llvm::SmallVector<mlir::Value>{added.front()};
+      });
+  if (mlir::failed(extended))
+    throw Unsupported(
+        "a retained idle fill could not carry its tone through the loop");
+  loop = mlir::cast<mlir::scf::ForOp>(*extended);
+  if (after)
+    after->set(loop.getResults().back());
+  return loop.getRegionIterArgs().back();
+}
+
+void placeRetainedIdleDrive(mlir::ModuleOp base, mlir::scf::ForOp &loop,
                             const cqp_idle_fill &fill) {
   if (pulse::saysCouplingLines(base) ||
       pulse::constantTripCount(loop).value_or(0) < 2)
@@ -1273,9 +1307,9 @@ void placeRetainedIdleDrive(mlir::ModuleOp base, mlir::scf::ForOp loop,
     else if (mlir::isa<pulse::ToneType>(argument.getType()))
       tone = argument;
   }
-  if (!line || !tone)
+  if (!line || !host)
     throw Unsupported(
-        "a retained idle fill needs a drive line and tone carried by the loop");
+        "a retained idle fill needs a drive line carried by the loop");
 
   auto donor = loader::read(base.getContext(),
                             {fill.bytecode, fill.bytecode_size}, true);
@@ -1314,8 +1348,13 @@ void placeRetainedIdleDrive(mlir::ModuleOp base, mlir::scf::ForOp loop,
   if (!offset || *offset < 0 || !length || *length <= 0 || !end ||
       *end > fill.end_cycles)
     throw InvalidValue("a retained idle drive is outside its available window");
+  if (!tone) {
+    const auto argument = mlir::cast<mlir::BlockArgument>(line).getArgNumber();
+    tone = carryIdleTone(loop, host);
+    line = loop.getBody()->getArgument(argument);
+  }
   const auto stride = *period;
-  insertIdleDrive(body, line, tone, drive, *start, *end, roundEnd,
+  insertIdleDrive(*loop.getBody(), line, tone, drive, *start, *end, roundEnd,
                   llvm::ArrayRef<int64_t>(stride));
 }
 
