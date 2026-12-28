@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+name: Verify nested and dynamic shared tones with ABI 0.59
+
+on:
+  push:
+    branches: [verify/rust-wave17-nested-shared-tones]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    concurrency:
+      group: pulse-rust-staging-native-3
+      queue: max
+    env:
+      CANDIDATE: 154d774076c6fff90dc230237ca9a20273fb9517
+      NATIVE_BASE: 1c952e47ac638bf388531db05b2cb014611480f7
+      CUDAQ_PULSE_BUILD_DIR: ${{ github.workspace }}/build/dev
+      CARGO_BUILD_JOBS: "4"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - name: Check the exact source and ABI inputs
+        run: |
+          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
+          git checkout --detach "$CANDIDATE"
+          git diff --exit-code "$NATIVE_BASE" HEAD -- core cmake CMakeLists.txt CMakePresets.json uv.lock rust/cudaq-pulse-sys
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cqp-abi-059-replay
+          path: ${{ runner.temp }}/capi
+          run-id: 52389684396
+          github-token: ${{ github.token }}
+      - name: Restore the verified library
+        run: |
+          test "$(cat "$RUNNER_TEMP/capi/cqp-cabi-commit")" = "$NATIVE_BASE"
+          tar -xf "$RUNNER_TEMP/capi/cqp-cabi-replay.tar"
+      - name: Exercise retained compiler, controllers, and timed walks
+        working-directory: rust
+        run: |
+          cargo test --locked -p cudaq-pulse --features linked-backends --no-fail-fast \
+            --lib --test rolled_shared_tones --test controller_instruction_placement \
+            --test backend_instruction_counts --test program_split
+      - name: Check formatting and supported configurations
+        if: ${{ !cancelled() }}
+        working-directory: rust
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo clippy --locked -p cudaq-pulse --no-default-features -- -D warnings
