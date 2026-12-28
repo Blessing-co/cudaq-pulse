@@ -112,6 +112,13 @@ struct AuthoredPoint {
     scope: usize,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AuthoredAnchor {
+    Before(usize),
+    After(usize),
+    End,
+}
+
 #[derive(Debug)]
 struct IdleSite {
     location: &'static Location<'static>,
@@ -268,24 +275,47 @@ impl IdleSources {
         end: Option<&Site>,
         trailing: bool,
     ) -> Option<AuthoredPoint> {
-        let start = start.and_then(|site| self.site(site));
-        let end = end.and_then(|site| self.site(site));
-        let scope = start.zip(end).map_or(0, |(start, end)| {
-            self.common_scope(start.point.scope, end.point.scope)
-        });
-        if let Some(end) = end.filter(|end| end.point.scope == scope) {
-            return Some(end.point);
+        let point = match self.insertion_anchor(start, end, trailing, false)? {
+            AuthoredAnchor::Before(site) => self.sites[site].point,
+            AuthoredAnchor::After(site) => {
+                let before = self.sites[site].point;
+                AuthoredPoint {
+                    offset: before.offset + 1,
+                    ..before
+                }
+            }
+            AuthoredAnchor::End => AuthoredPoint {
+                offset: usize::MAX,
+                scope: 0,
+            },
+        };
+        Some(point)
+    }
+
+    fn insertion_anchor(
+        &self,
+        start: Option<&Site>,
+        end: Option<&Site>,
+        trailing: bool,
+        wraps: bool,
+    ) -> Option<AuthoredAnchor> {
+        let locate = |site: &Site| {
+            let index = usize::try_from(site.number?).ok()?;
+            let scope = self.sites.get(index)?.point.scope;
+            Some((index, scope))
+        };
+        let start = start.and_then(locate);
+        let end = end.and_then(locate);
+        let scope = start
+            .zip(end)
+            .map_or(0, |((_, start), (_, end))| self.common_scope(start, end));
+        if !wraps && let Some((site, _)) = end.filter(|&(_, end)| end == scope) {
+            return Some(AuthoredAnchor::Before(site));
         }
-        if let Some(start) = start.filter(|start| start.point.scope == scope) {
-            return Some(AuthoredPoint {
-                offset: start.point.offset + 1,
-                scope,
-            });
+        if let Some((site, _)) = start.filter(|&(_, start)| start == scope) {
+            return Some(AuthoredAnchor::After(site));
         }
-        trailing.then_some(AuthoredPoint {
-            offset: usize::MAX,
-            scope: 0,
-        })
+        trailing.then_some(AuthoredAnchor::End)
     }
 }
 
