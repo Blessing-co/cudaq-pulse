@@ -581,10 +581,11 @@ impl Module {
                 sys::cqp_export_controller_v2(self.raw.as_ptr(), &native, &mut out.0, place_out)
             })?;
         }
+        let (places, _) = places.bytes()?.as_chunks::<8>();
         let places = places
-            .bytes()?
-            .chunks_exact(8)
-            .map(|value| i64::from_ne_bytes(value.try_into().expect("native line place width")))
+            .iter()
+            .copied()
+            .map(i64::from_ne_bytes)
             .collect::<Vec<_>>();
         let write_frequencies = role.is_none_or(|role| role.slot_carriers.is_empty());
         metadata::finish(options, out.bytes()?, &places, write_frequencies)

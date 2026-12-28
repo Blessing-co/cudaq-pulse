@@ -394,7 +394,8 @@ fn classical_deadline_reports_the_authored_submission_like_python() {
     fn fixed(tight: &ClassicalFunction) -> BuildResult<()> {
         let mut line = readout_line(&qudit(0)?)?;
         let result = readout(&mut line, square(100, 0.05)?)?;
-        let args = [ClassicalArgument::Measurements(&[result])];
+        let measurements = [result];
+        let args = [ClassicalArgument::Measurements(&measurements)];
         let mut pending = submit_classical(tight, &args)?;
         wait_classical(&mut pending, None)?;
         Ok(())
@@ -404,7 +405,8 @@ fn classical_deadline_reports_the_authored_submission_like_python() {
     fn placed(tight: &ClassicalFunction) -> BuildResult<()> {
         let mut line = readout_line(&runtime_qudit(0)?)?;
         let result = readout(&mut line, square(100, 0.05)?)?;
-        let args = [ClassicalArgument::Measurements(&[result])];
+        let measurements = [result];
+        let args = [ClassicalArgument::Measurements(&measurements)];
         let mut staged = submit_classical(tight, &args)?;
         wait_classical(&mut staged, None)?;
         Ok(())

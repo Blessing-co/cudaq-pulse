@@ -185,13 +185,13 @@ pub(super) fn renumber(
                 .filter(|index| seen.insert(*index))
                 .collect::<Vec<_>>();
             event["lines"] = json!(lines);
-        } else if ON_LINE.contains(&kind) {
-            if let Some((index, handle)) = handle(event, &handles) {
-                event["line"] = json!(handle.line);
-                if handle.shared.is_some() {
-                    event["tone_slot"] = json!(slots[&order]);
-                    event["qudits"] = json!([handles[index].qudit]);
-                }
+        } else if ON_LINE.contains(&kind)
+            && let Some((index, handle)) = handle(event, &handles)
+        {
+            event["line"] = json!(handle.line);
+            if handle.shared.is_some() {
+                event["tone_slot"] = json!(slots[&order]);
+                event["qudits"] = json!([handles[index].qudit]);
             }
         }
         order += 1;
@@ -218,10 +218,10 @@ pub(super) fn renumber(
     }
     if let Some(segments) = program["segments"].as_array_mut() {
         for segment in segments {
-            if segment["opened_by"] == "wait" {
-                if let Some((_, handle)) = handle(segment, &handles) {
-                    segment["line"] = json!(handle.line);
-                }
+            if segment["opened_by"] == "wait"
+                && let Some((_, handle)) = handle(segment, &handles)
+            {
+                segment["line"] = json!(handle.line);
             }
         }
     }

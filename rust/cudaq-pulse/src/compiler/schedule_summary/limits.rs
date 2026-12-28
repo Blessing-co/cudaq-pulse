@@ -109,15 +109,14 @@ impl ScheduleLimitViolation {
         if let Some(cycle) = other.cycle {
             self.cycle = Some(self.cycle.map_or(cycle, |first| first.min(cycle)));
         }
-        if let (Some(value), Some(bound)) = (other.value, other.bound) {
-            if self
+        if let (Some(value), Some(bound)) = (other.value, other.bound)
+            && self
                 .value
                 .zip(self.bound)
                 .is_none_or(|(old, old_bound)| further_over(value, bound, old, old_bound))
-            {
-                self.value = Some(value);
-                self.bound = Some(bound);
-            }
+        {
+            self.value = Some(value);
+            self.bound = Some(bound);
         }
     }
 }

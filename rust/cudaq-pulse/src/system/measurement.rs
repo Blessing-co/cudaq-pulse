@@ -478,23 +478,23 @@ impl MeasurementCalibration {
             }
         }
 
-        if let Some(assignment) = data["readout"]["assignment"].get(label) {
-            if let Some(readout) = qudit.readout.as_mut() {
-                let e01 = number(&assignment["error_0to1"])?;
-                let e10 = number(&assignment["error_1to0"])?;
-                if !(0.0..=1.0).contains(&e01) || !(0.0..=1.0).contains(&e10) {
-                    return Err(invalid(
-                        "calibration",
-                        "assignment errors must be in [0, 1]",
-                    ));
-                }
-                let confusion = if e01 == 0.0 && e10 == 0.0 {
-                    Value::Null
-                } else {
-                    json!([[1.0 - e01, e01], [e10, 1.0 - e10]])
-                };
-                readout.fields.insert("confusion".into(), confusion);
+        if let Some(assignment) = data["readout"]["assignment"].get(label)
+            && let Some(readout) = qudit.readout.as_mut()
+        {
+            let e01 = number(&assignment["error_0to1"])?;
+            let e10 = number(&assignment["error_1to0"])?;
+            if !(0.0..=1.0).contains(&e01) || !(0.0..=1.0).contains(&e10) {
+                return Err(invalid(
+                    "calibration",
+                    "assignment errors must be in [0, 1]",
+                ));
             }
+            let confusion = if e01 == 0.0 && e10 == 0.0 {
+                Value::Null
+            } else {
+                json!([[1.0 - e01, e01], [e10, 1.0 - e10]])
+            };
+            readout.fields.insert("confusion".into(), confusion);
         }
         Ok(())
     }

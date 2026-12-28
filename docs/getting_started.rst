@@ -56,7 +56,7 @@ Installation
 
 .. lang-only:: rust
 
-   Install Rust 1.85 or newer, CMake 3.30 or newer, Ninja and Python
+   Install Rust 1.88 or newer, CMake 3.30 or newer, Ninja and Python
    3.12 or newer. The native library supports Linux x86_64, Linux aarch64
    and macOS arm64. From a checkout of CUDA-Q Pulse, build and install the
    C API into a prefix with the commands below.

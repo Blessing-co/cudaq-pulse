@@ -114,7 +114,8 @@ impl Display for DisplayValue<'_> {
             Value::I32(values) => write_values(f, self.shape, values.iter()),
             Value::I64(values) => write_values(f, self.shape, values.iter()),
             Value::F32(values) if matches!(self.shape, Shape::Iq) => {
-                write_values(f, self.shape, values.chunks_exact(2).map(IqPoint))
+                let (points, _) = values.as_chunks::<2>();
+                write_values(f, self.shape, points.iter().map(IqPoint))
             }
             Value::F32(values) => write_values(
                 f,
@@ -146,7 +147,7 @@ fn write_values(
     f.write_str("]")
 }
 
-struct IqPoint<'a>(&'a [f32]);
+struct IqPoint<'a>(&'a [f32; 2]);
 
 impl Display for IqPoint<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

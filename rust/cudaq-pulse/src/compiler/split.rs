@@ -676,7 +676,7 @@ fn find_programs(
         });
     }
     if let Some(clocks) = clocks {
-        candidates.retain(|&cut| cut as u64 % clocks.lcm() == 0);
+        candidates.retain(|&cut| (cut as u64).is_multiple_of(clocks.lcm()));
     }
     if candidates.is_empty() {
         let reason = if needs_tone {

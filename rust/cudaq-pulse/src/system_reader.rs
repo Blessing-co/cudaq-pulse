@@ -682,10 +682,10 @@ impl Reader {
         if data.is_null() {
             return Some(Frequency::OwnCarrier);
         }
-        if let Some(offset) = data.as_object().filter(|rows| rows.len() == 1) {
-            if let Some(hz) = offset.get("offset_hz").and_then(finite) {
-                return Some(Frequency::Offset(hz));
-            }
+        if let Some(offset) = data.as_object().filter(|rows| rows.len() == 1)
+            && let Some(hz) = offset.get("offset_hz").and_then(finite)
+        {
+            return Some(Frequency::Offset(hz));
         }
         if let Some(hz) = finite(data).filter(|&hz| hz > 0.0) {
             return Some(Frequency::Absolute(hz));
@@ -799,10 +799,10 @@ impl Reader {
         }
         self.keys(fields, path, READOUT);
         let before = self.problems.len();
-        if let Some(value) = fields.get("depletion_ns").filter(|v| !v.is_null()) {
-            if !finite(value).is_some_and(|ns| ns >= 0.0) {
-                self.invalid(&format!("{path}.depletion_ns"), "invalid depletion time");
-            }
+        if let Some(value) = fields.get("depletion_ns").filter(|v| !v.is_null())
+            && !finite(value).is_some_and(|ns| ns >= 0.0)
+        {
+            self.invalid(&format!("{path}.depletion_ns"), "invalid depletion time");
         }
         let mut matrix = None;
         if let Some(value) = fields.get("confusion").filter(|v| !v.is_null()) {
@@ -836,20 +836,20 @@ impl Reader {
             "loss_db",
             "photons_at_unit_amplitude",
         ] {
-            if let Some(value) = fields.get(key).filter(|v| !v.is_null()) {
-                if let Some(number) = self.number(value, &format!("{path}.{key}")) {
-                    let valid = match key {
-                        "linewidth_hz" | "photons_at_unit_amplitude" => number > 0.0,
-                        "depletion_ns" | "delay_ns" | "loss_db" => number >= 0.0,
-                        "efficiency" => number > 0.0 && number <= 1.0,
-                        _ => true,
-                    };
-                    if !valid {
-                        self.invalid(&format!("{path}.{key}"), "is outside its allowed range");
-                    }
-                    if !matches!(key, "phase_rad" | "delay_ns" | "loss_db") || number != 0.0 {
-                        normalized[key] = value.clone();
-                    }
+            if let Some(value) = fields.get(key).filter(|v| !v.is_null())
+                && let Some(number) = self.number(value, &format!("{path}.{key}"))
+            {
+                let valid = match key {
+                    "linewidth_hz" | "photons_at_unit_amplitude" => number > 0.0,
+                    "depletion_ns" | "delay_ns" | "loss_db" => number >= 0.0,
+                    "efficiency" => number > 0.0 && number <= 1.0,
+                    _ => true,
+                };
+                if !valid {
+                    self.invalid(&format!("{path}.{key}"), "is outside its allowed range");
+                }
+                if !matches!(key, "phase_rad" | "delay_ns" | "loss_db") || number != 0.0 {
+                    normalized[key] = value.clone();
                 }
             }
         }
@@ -1184,25 +1184,25 @@ impl Reader {
         if model.kind != Some(ModelKind::Cat) {
             self.keys(fields, "model", &["kind", "levels"]);
         }
-        if let Some(value) = fields.get("levels").filter(|v| !v.is_null()) {
-            if let Some(levels) = self.object(value, "model.levels") {
-                for (key, value) in levels {
-                    let id = if model.kind == Some(ModelKind::Cat) {
-                        model_index(key)
-                    } else {
-                        key.parse::<i64>().ok().filter(|&q| q >= 0)
-                    };
-                    let count = value
-                        .as_u64()
-                        .and_then(|n| usize::try_from(n).ok())
-                        .filter(|&n| n >= 2);
-                    match (id, count) {
-                        (Some(id), Some(count)) => {
-                            model.levels.insert(id, count);
-                        }
-                        (None, _) => self.invalid("model.levels", "keys must be qudit indices"),
-                        (_, None) => self.invalid("model", "qudits need at least two levels"),
+        if let Some(value) = fields.get("levels").filter(|v| !v.is_null())
+            && let Some(levels) = self.object(value, "model.levels")
+        {
+            for (key, value) in levels {
+                let id = if model.kind == Some(ModelKind::Cat) {
+                    model_index(key)
+                } else {
+                    key.parse::<i64>().ok().filter(|&q| q >= 0)
+                };
+                let count = value
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|&n| n >= 2);
+                match (id, count) {
+                    (Some(id), Some(count)) => {
+                        model.levels.insert(id, count);
                     }
+                    (None, _) => self.invalid("model.levels", "keys must be qudit indices"),
+                    (_, None) => self.invalid("model", "qudits need at least two levels"),
                 }
             }
         }
@@ -1609,10 +1609,10 @@ impl Reader {
                                 if line.get("delay_ns").and_then(finite) == Some(0.0) {
                                     line.remove("delay_ns");
                                 }
-                                if line.len() == 1 {
-                                    if let Some(id) = line.get("qudit").and_then(Value::as_i64) {
-                                        *item = json!(id);
-                                    }
+                                if line.len() == 1
+                                    && let Some(id) = line.get("qudit").and_then(Value::as_i64)
+                                {
+                                    *item = json!(id);
                                 }
                             }
                             Err((field, message)) => {
@@ -1673,10 +1673,10 @@ impl Reader {
             if let Some(controller) = self.object(value, &base) {
                 self.keys(controller, &base, CONTROLLER_FIELDS);
                 let output = &mut normalized["controllers"][index];
-                if let Some(shot) = controller.get("shot").filter(|shot| !shot.is_null()) {
-                    if let Err(error) = crate::controller::Shot::from_dict(shot) {
-                        self.invalid(&format!("{base}.shot"), &error.to_string());
-                    }
+                if let Some(shot) = controller.get("shot").filter(|shot| !shot.is_null())
+                    && let Err(error) = crate::controller::Shot::from_dict(shot)
+                {
+                    self.invalid(&format!("{base}.shot"), &error.to_string());
                 }
                 if let Some(lines) = controller.get("coupling_lines") {
                     let path = format!("{base}.coupling_lines");
@@ -1942,45 +1942,45 @@ impl Reader {
                 }
             }
         }
-        if let Some(links) = fields.get("links") {
-            if let Some(links) = self.object(links, "control_system.links") {
-                for (name, link) in links {
-                    let path = format!("control_system.links.{name}");
-                    let Some(row) = self.object(link, &path) else {
-                        continue;
-                    };
-                    self.keys(row, &path, LINK);
-                    if let Some(ids) = row.get("controllers").filter(|value| !value.is_null())
-                        && !ids.as_array().is_some_and(|ids| {
-                            let mut seen = BTreeSet::new();
-                            ids.iter().all(|value| {
-                                value
-                                    .as_u64()
-                                    .and_then(|id| usize::try_from(id).ok())
-                                    .is_some_and(|id| id < controllers.len() && seen.insert(id))
-                            })
+        if let Some(links) = fields.get("links")
+            && let Some(links) = self.object(links, "control_system.links")
+        {
+            for (name, link) in links {
+                let path = format!("control_system.links.{name}");
+                let Some(row) = self.object(link, &path) else {
+                    continue;
+                };
+                self.keys(row, &path, LINK);
+                if let Some(ids) = row.get("controllers").filter(|value| !value.is_null())
+                    && !ids.as_array().is_some_and(|ids| {
+                        let mut seen = BTreeSet::new();
+                        ids.iter().all(|value| {
+                            value
+                                .as_u64()
+                                .and_then(|id| usize::try_from(id).ok())
+                                .is_some_and(|id| id < controllers.len() && seen.insert(id))
                         })
+                    })
+                {
+                    self.invalid(
+                        &format!("{path}.controllers"),
+                        "expected distinct indices of configured controllers",
+                    );
+                }
+                for field in ["fixed_ns", "bytes_per_ns", "feedback_ns"] {
+                    if row
+                        .get(field)
+                        .is_some_and(|v| !finite(v).is_some_and(|n| n >= 0.0))
                     {
-                        self.invalid(
-                            &format!("{path}.controllers"),
-                            "expected distinct indices of configured controllers",
-                        );
+                        self.invalid(&path, "link has a negative or invalid cost");
                     }
-                    for field in ["fixed_ns", "bytes_per_ns", "feedback_ns"] {
-                        if row
-                            .get(field)
-                            .is_some_and(|v| !finite(v).is_some_and(|n| n >= 0.0))
-                        {
-                            self.invalid(&path, "link has a negative or invalid cost");
-                        }
-                    }
-                    for (field, min) in [("slots", 1), ("slot_bytes", 25)] {
-                        if row
-                            .get(field)
-                            .is_some_and(|v| !v.as_u64().is_some_and(|n| n >= min))
-                        {
-                            self.invalid(&path, "link has an invalid slot count or size");
-                        }
+                }
+                for (field, min) in [("slots", 1), ("slot_bytes", 25)] {
+                    if row
+                        .get(field)
+                        .is_some_and(|v| !v.as_u64().is_some_and(|n| n >= min))
+                    {
+                        self.invalid(&path, "link has an invalid slot count or size");
                     }
                 }
             }
@@ -2595,13 +2595,12 @@ fn read_definition(
             if let (Some(first), Some(readout)) = (
                 first_frequency,
                 row.readout.as_ref().and_then(|r| r.frequency),
-            ) {
-                if !same_frequency_kind(first, readout) {
-                    reader.invalid(
-                        &format!("qudits[{}].readout.frequency_hz", positions[&id]),
-                        "readout frequency has a different reference",
-                    );
-                }
+            ) && !same_frequency_kind(first, readout)
+            {
+                reader.invalid(
+                    &format!("qudits[{}].readout.frequency_hz", positions[&id]),
+                    "readout frequency has a different reference",
+                );
             }
         }
     }

@@ -413,10 +413,10 @@ struct IndexedTerm<'a> {
 
 impl Display for IndexedTerm<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.reference {
-            if let Ok(term) = self.names.binary_search(&self.value.index) {
-                return write!(f, "{{'term': {term}}}");
-            }
+        if self.reference
+            && let Ok(term) = self.names.binary_search(&self.value.index)
+        {
+            return write!(f, "{{'term': {term}}}");
         }
         self.value.fmt_term(f, self.names, false)
     }
