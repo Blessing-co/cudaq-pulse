@@ -1,0 +1,124 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Retained request slot fix
+
+on:
+  push:
+    branches: [verify/rust-retained-slot-fix]
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    name: Verify nested retained slots on ${{ matrix.source }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        source: [main, staging]
+    concurrency:
+      group: pulse-rust-staging-native-4
+      queue: max
+    defaults:
+      run:
+        shell: bash
+    env:
+      MAIN_BASE: 522621bdd4fdf0f6da60997aa50a8cb4a41fb860
+      MAIN_FIX: 66f09d71b777936ac6d66e7fbf2d23c6dfcd7136
+      STAGING_FIX: b4acb84afe0410872e6a932da419f4d4281fc057
+      SOURCE: ${{ matrix.source }}
+      REPLAY_REPORTS: ${{ github.workspace }}/build/retained-slot-fix
+      PYTHONPATH: ${{ github.workspace }}/build/dev/python
+      CUDAQ_PULSE_BUILD_DIR: ${{ github.workspace }}/build/dev
+      LD_LIBRARY_PATH: ${{ github.workspace }}/build/dev/core/capi
+      CMAKE_BUILD_PARALLEL_LEVEL: "2"
+      CARGO_BUILD_JOBS: "2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify source provenance and preserve fixtures
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$STAGING_FIX"
+          test "$(git rev-parse "$MAIN_FIX^")" = "$MAIN_BASE"
+          mkdir -p "$REPLAY_REPORTS"
+          cp tools/check-retained-slot-fix.py "$REPLAY_REPORTS/check.py"
+          cp test/Dialect/Classical/retained_slots_large_probe.mlir "$REPLAY_REPORTS/large.mlir"
+          cp test/Dialect/Classical/schedule_nested_two_slot_heads.mlir "$REPLAY_REPORTS/small.mlir"
+          git rev-parse HEAD "$STAGING_FIX" "$MAIN_BASE" "$MAIN_FIX" > "$REPLAY_REPORTS/provenance.txt"
+          if [ "$SOURCE" = main ]; then
+            git switch --detach "$MAIN_BASE"
+          else
+            git switch --detach "$STAGING_FIX"
+          fi
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.23"
+          python-version: "3.12.15"
+      - run: uv sync --locked
+      - uses: ./.github/actions/mlir-toolchain
+      - uses: ./.github/actions/ccache
+        with:
+          step: setup
+          key: linux-x86_64-py3.12
+          save: "false"
+      - name: Build the selected native package
+        run: |
+          set -euo pipefail
+          capi=OFF
+          if [ "$SOURCE" = staging ]; then
+            capi=ON
+          fi
+          uv run --no-sync cmake --preset dev -DCUDAQ_PULSE_BUILD_CAPI="$capi" \
+            -DCUDAQ_PULSE_BUILD_PYTHON=ON -DCUDAQ_PULSE_BUILD_OPT=ON \
+            -DCUDAQ_PULSE_BUILD_TESTS=OFF
+          uv run --no-sync cmake --build --preset dev
+      - name: Reproduce the same issue on current main
+        if: matrix.source == 'main'
+        run: |
+          set -euo pipefail
+          for fixture in small large; do
+            uv run --no-sync python "$REPLAY_REPORTS/check.py" \
+              "$REPLAY_REPORTS/$fixture.mlir" baseline | tee "$REPLAY_REPORTS/$fixture-main-baseline.log"
+          done
+          git switch --detach "$MAIN_FIX"
+          uv run --no-sync cmake --build --preset dev
+      - name: Compare compact schedules with the written-out oracle
+        run: |
+          set -euo pipefail
+          optimizer="$(find build/dev -type f -name cudaq-pulse-opt -print -quit)"
+          test -n "$optimizer"
+          "$optimizer" --pulse-schedule-alap --pulse-classical-check "$REPLAY_REPORTS/small.mlir" > /dev/null
+          "$optimizer" '--pulse-schedule-rcp=alap' --pulse-classical-check "$REPLAY_REPORTS/small.mlir" > /dev/null
+          for fixture in small large; do
+            uv run --no-sync python "$REPLAY_REPORTS/check.py" \
+              "$REPLAY_REPORTS/$fixture.mlir" fixed | tee "$REPLAY_REPORTS/$fixture-fixed.log"
+          done
+      - name: Run the existing nested-request and skipped-round oracles
+        run: |
+          set -euo pipefail
+          uv run --no-sync python -m pytest -q tests/test_kept_request_nests.py \
+            tests/test_skip_walk_agree.py | tee "$REPLAY_REPORTS/skip-walk.log"
+      - name: Verify unchanged packed input and controller output for the Rust benchmark corpus
+        if: matrix.source == 'staging'
+        working-directory: rust
+        run: |
+          set -euo pipefail
+          toolchain="$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' rust-toolchain.toml)"
+          rustup toolchain install "$toolchain" --profile minimal --no-self-update
+          cargo +"$toolchain" test --locked --release -p cudaq-pulse-bench --lib \
+            compile_matches_python_packed_and_program_sizes | tee "$REPLAY_REPORTS/frozen-oracles.log"
+      - name: Upload native replay and frozen oracle results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retained-slot-fix-${{ matrix.source }}
+          path: ${{ env.REPLAY_REPORTS }}
+          if-no-files-found: error
+          retention-days: 7
