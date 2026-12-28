@@ -104,3 +104,59 @@ fn fixed_width_recovers_a_value_dependent_result() -> Result<(), Box<dyn std::er
     }
     Ok(())
 }
+
+#[test]
+fn fixed_width_recovers_when_python_inference_cannot_follow_the_loop()
+-> Result<(), Box<dyn std::error::Error>> {
+    #[derive(Deserialize)]
+    struct ShiftRegisterFixture {
+        name: String,
+        cases: Vec<ShiftRegisterCase>,
+    }
+
+    #[derive(Deserialize)]
+    struct ShiftRegisterCase {
+        input: [u8; 12],
+        answer: [u8; 2],
+        request: Vec<u8>,
+        response: Vec<u8>,
+    }
+
+    let fixture: ShiftRegisterFixture = serde_json::from_str(include_str!(
+        "../../../tests/parity/fixtures/classical_fixed_shift_register.json"
+    ))?;
+    let host =
+        HostFunction::fixed_bits::<12, 2>(ClassicalFunction::new(fixture.name, 20.0), |bits| {
+            let mut stages = [false; 10];
+            for bit in bits {
+                stages.rotate_right(1);
+                stages[0] = bit;
+            }
+            [stages[0], stages[9]]
+        })?;
+    let declaration = host.declaration();
+    assert_eq!(declaration.args, [ClassicalType::Bits(12)]);
+    assert_eq!(declaration.results, [ClassicalType::Bits(2)]);
+    let codec = FunctionCodec::new(declaration)?;
+    let handle = host.wire_handler();
+    for case in fixture.cases {
+        let packet = codec.encode_request(&[Field::U8(&case.input)], 7, 11, None)?;
+        assert_eq!(packet, case.request);
+        let (request, fields) = codec.decode_request(&packet, None)?;
+        let answer = handle(&fields)?;
+        let [Value::U8(answer)] = answer.as_slice() else {
+            panic!("the fixed shift register returns one bit field");
+        };
+        assert_eq!(answer.as_slice(), case.answer.as_slice());
+        assert_eq!(
+            codec.encode_answer(
+                &[Field::U8(answer)],
+                request.request_id,
+                request.timestamp,
+                0
+            )?,
+            case.response,
+        );
+    }
+    Ok(())
+}

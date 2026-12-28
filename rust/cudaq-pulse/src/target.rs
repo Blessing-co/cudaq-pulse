@@ -1587,6 +1587,11 @@ fn validate_coupling_lines(document: &Value, carriers: &[i64]) -> Result<(), Tar
         }
         let limits = &line["limits"];
         if !limits.is_null() {
+            if !limits.is_object() {
+                return Err(invalid(format!(
+                    "coupling_lines[{index}].limits must be an object or null"
+                )));
+            }
             let options = CouplingLineOptions::deserialize(limits)
                 .map_err(|error| invalid(format!("coupling_lines[{index}].limits: {error}")))?;
             CouplingLine::new(members, options)
@@ -1811,6 +1816,7 @@ mod tests {
             ("controller", json!(1)),
             ("controller", json!(-1)),
             ("limits", json!([])),
+            ("limits", json!([-0.25, 0.5])),
             ("limits", json!({"amplitude_per_volt": 0.0})),
             ("limits", json!({"max_volts": 0.5})),
             (
@@ -1821,7 +1827,9 @@ mod tests {
         ] {
             let mut document = original.clone();
             document["coupling_lines"][0][field] = value;
-            let err = Target::from_json(document.to_string()).unwrap_err();
+            let Err(err) = Target::from_json(document.to_string()) else {
+                panic!("accepted invalid coupling_lines[0].{field}");
+            };
             assert!(
                 err.to_string()
                     .contains(&format!("coupling_lines[0].{field}")),
@@ -1838,6 +1846,8 @@ mod tests {
         document["coupling_lines"][0]["limits"] =
             json!({"amplitude_per_volt": -0.25, "max_volts": null});
         document["control_system"]["controllers"][0]["limits"]["max_slew_per_ns"] = json!("inf");
+        Target::from_json(document.to_string()).unwrap();
+        document["coupling_lines"][0]["limits"] = json!({});
         Target::from_json(document.to_string()).unwrap();
         document["coupling_lines"][0]["limits"] = Value::Null;
         Target::from_json(document.to_string()).unwrap();

@@ -48,6 +48,7 @@ path = [
   "tests/parity/fixtures/backend_instruction_counts.json",
   "tests/parity/fixtures/backend_registry_diagnostics.json",
   "tests/parity/fixtures/backend_validation_spacing.json",
+  "tests/parity/fixtures/classical_fixed_shift_register.json",
   "tests/parity/fixtures/controller_unroll*.json",
   "tests/parity/fixtures/frontend_error_classes.json",
   "tests/parity/fixtures/frontend_system_file_diagnostics.json",

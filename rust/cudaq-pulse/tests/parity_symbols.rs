@@ -262,6 +262,7 @@ fn parity_value_symbols() {
     let _ = cudaq_pulse::backends::BackendError::problems;
     let _ = cudaq_pulse::backends::FORMAT;
     let _ = cudaq_pulse::backends::GROUP;
+    let _ = cudaq_pulse::classical::HostFunction::fixed_bits;
     let _: fn(cudaq_pulse::ClassicalFunction, fn(f64) -> f64) -> _ =
         cudaq_pulse::classical::HostFunction::new;
     let _ = cudaq_pulse::classical::Link::attribute;

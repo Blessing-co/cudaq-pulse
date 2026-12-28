@@ -7,7 +7,7 @@ from pathlib import Path
 import cudaq_pulse as pulse
 import pytest
 from cudaq_pulse.classical import wire
-from cudaq_pulse.classical._infer import InferenceError, infer_lengths
+from cudaq_pulse.classical._infer import InferenceError, _GiveUpError, infer_lengths
 
 
 @pulse.classical.function(max_latency_ns=20)
@@ -29,6 +29,28 @@ def fixed_result(bits: pulse.Length[pulse.Bits, 4]) -> pulse.Length[pulse.Bits, 
     return [*bits[1:], 0]
 
 
+def shift_register(bits: pulse.Bits) -> pulse.Bits:
+    """Return the newest bit and the bit nine positions behind it."""
+    b0 = b1 = b2 = b3 = b4 = b5 = b6 = b7 = b8 = b9 = 0
+    for bit in bits:
+        b9 = b8
+        b8 = b7
+        b7 = b6
+        b6 = b5
+        b5 = b4
+        b4 = b3
+        b3 = b2
+        b2 = b1
+        b1 = b0
+        b0 = bit
+    return [b0, b9]
+
+
+@pulse.classical.function(max_latency_ns=20)
+def fixed_shift_register(bits: pulse.Bits) -> pulse.Length[pulse.Bits, 2]:
+    return shift_register(bits)
+
+
 def test_fixed_width_recovers_a_value_dependent_result():
     with pytest.raises(InferenceError, match="different lengths"):
         infer_lengths(
@@ -47,6 +69,33 @@ def test_fixed_width_recovers_a_value_dependent_result():
     assert fixed_result.results[0].count == 4
     assert fixed_result.submit([1, 0, 1, 1]).result() == [1, 0, 1, 1]
     assert fixed_result.submit([0, 1, 0, 1]).result() == [1, 0, 1, 0]
+
+
+def test_fixed_width_recovers_when_inference_cannot_follow_the_loop():
+    path = Path(__file__).with_name("fixtures") / "classical_fixed_shift_register.json"
+    fixture = json.loads(path.read_text(encoding="utf-8"))
+    inferred = pulse.classical(shift_register, max_latency_ns=20)
+    with pytest.raises(
+        pulse.CompilationError, match="compiler can't follow its control flow"
+    ) as error:
+        inferred.specialize(bits=12)
+    assert error.value.code == "wrong_argument"
+    cause = error.value.__context__
+    while cause is not None and type(cause) is not _GiveUpError:
+        cause = cause.__context__
+    assert type(cause) is _GiveUpError
+
+    fixed = fixed_shift_register.specialize(bits=12)
+    assert fixed.name == fixture["name"]
+    assert fixed.args[0].count == 12
+    assert fixed.results[0].count == 2
+    for case in fixture["cases"]:
+        sent = wire.encode_request(fixed, [case["input"]], request_id=7, timestamp=11)
+        assert list(sent) == case["request"]
+        request_id, timestamp, arguments = wire.decode_request(fixed, sent)
+        answer = fixed.submit(*arguments).result()
+        assert answer == case["answer"]
+        assert list(wire.encode_answer(fixed, answer, request_id, timestamp)) == case["response"]
 
 
 def test_fixed_bit_host_matches_wire_fixture():
