@@ -3,8 +3,12 @@
 
 use crate::{BuildError, BuildResult, ClassicalFunction, ClassicalType, Error, wire::Value};
 
+mod fixed;
+
+pub use fixed::{FixedHostFields, FixedHostFunction, Length};
+
 /// A fixed number of classical bits, in wire order.
-pub type Bits<const N: usize> = [bool; N];
+pub type Bits<const N: usize> = Length<bool, N>;
 
 /// A classical declaration with a typed implementation for calls on the host.
 pub struct HostFunction<F> {
@@ -52,18 +56,12 @@ impl<F> HostFunction<F> {
                 "fixed bit widths must be positive and fit in u32",
             ));
         }
-        let args = [ClassicalType::Bits(INPUT)];
-        let results = [ClassicalType::Bits(OUTPUT)];
-        if declaration.random_count.is_some()
-            || (!declaration.args.is_empty() && declaration.args != args)
-            || (!declaration.results.is_empty() && declaration.results != results)
-        {
-            return Err(BuildError::InvalidInput(
-                "classical declaration does not match the fixed bit signature",
-            ));
-        }
-        declaration.args = args.to_vec();
-        declaration.results = results.to_vec();
+        set_fixed_signature(
+            &mut declaration,
+            vec![ClassicalType::Bits(INPUT)],
+            vec![ClassicalType::Bits(OUTPUT)],
+            "classical declaration does not match the fixed bit signature",
+        )?;
         Ok(FixedBitHostFunction(HostFunction::new(
             declaration,
             implementation,
@@ -82,6 +80,23 @@ impl<F> HostFunction<F> {
     {
         HostAnswer((self.implementation)(arguments))
     }
+}
+
+fn set_fixed_signature(
+    declaration: &mut ClassicalFunction,
+    args: Vec<ClassicalType>,
+    results: Vec<ClassicalType>,
+    mismatch: &'static str,
+) -> BuildResult<()> {
+    if declaration.random_count.is_some()
+        || (!declaration.args.is_empty() && declaration.args != args)
+        || (!declaration.results.is_empty() && declaration.results != results)
+    {
+        return Err(BuildError::InvalidInput(mismatch));
+    }
+    declaration.args = args;
+    declaration.results = results;
+    Ok(())
 }
 
 /// A host function whose declaration and implementation share fixed bit widths.
@@ -110,16 +125,8 @@ where
             let [Value::U8(bits)] = fields else {
                 return Err(Error::InvalidWireInput("expected one packed bit field"));
             };
-            let bits: &[u8; INPUT] = bits.as_slice().try_into().map_err(|_| {
-                Error::InvalidWireInput("bit field width does not match the declaration")
-            })?;
-            if bits.iter().any(|&bit| bit > 1) {
-                return Err(Error::InvalidWireInput(
-                    "bit field contains a value above one",
-                ));
-            }
-            let answer = self.submit(bits.map(|bit| bit != 0)).into_result();
-            Ok(vec![Value::U8(answer.into_iter().map(u8::from).collect())])
+            let answer = self.submit(fixed::read_bits(bits)?).into_result();
+            Ok(vec![fixed::write_bits(answer)])
         }
     }
 }

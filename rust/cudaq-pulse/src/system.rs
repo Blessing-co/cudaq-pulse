@@ -911,9 +911,19 @@ enum CompileData {
     Inline(Spectrum),
     Registered {
         target: Box<crate::Target>,
+        write_reference: bool,
         layout_explicit: bool,
         calibration: Option<RegisteredMeasurement>,
     },
+}
+
+/// Name and logical layout changes for an existing quantum system.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SystemReplacement<'a> {
+    /// The variant's name, or `None` to reuse the original name.
+    pub name: Option<&'a str>,
+    /// Physical carriers in logical order, or `None` to reuse the original layout.
+    pub layout: Option<&'a [i64]>,
 }
 
 /// A validated quantum-system input and its compiler-facing definitions.
@@ -1118,6 +1128,57 @@ impl QuantumSystem {
         self
     }
 
+    /// Create a named or rearranged variant of this system's physical description.
+    ///
+    /// The variant keeps calibrated values and validated gate definitions. It
+    /// serializes as an inline system without the original measurement reference.
+    pub fn replace(&self, changes: SystemReplacement<'_>) -> Result<Self, SystemError> {
+        if changes.name == Some("") {
+            return Err(SystemError::definition_with_message(
+                "QuantumSystem.replace(): name must not be empty",
+                Vec::new(),
+            ));
+        }
+        let layout = changes
+            .layout
+            .map(|layout| reader::replacement_layout(layout, self.qudits()))
+            .transpose()?;
+        let mut variant = self.clone().with_replacement_source();
+        if let Some(name) = changes.name {
+            variant.name = name.to_owned();
+        }
+        if let Some(layout) = layout {
+            variant.layout = layout;
+        }
+        if self.source_calibration.is_some() || self.is_registered_surface17() {
+            for &carrier in self.qudits.keys() {
+                if let Some(tuning) = self.qudit_flux_tuning(carrier) {
+                    variant
+                        .tuning_curves
+                        .qudits
+                        .entry(carrier)
+                        .or_insert_with(|| tuning::QuditTuning::Flux(tuning.clone()));
+                }
+            }
+        }
+        variant.factory_reference = false;
+        variant.source_calibration = None;
+        if let CompileData::Registered {
+            target,
+            write_reference,
+            calibration,
+            ..
+        } = &mut variant.compile_data
+        {
+            *write_reference = false;
+            *calibration = None;
+            if variant.layout != target.layout() {
+                target.replace_layout(&variant.layout);
+            }
+        }
+        Ok(variant)
+    }
+
     /// The program clock rate in gigahertz.
     pub fn clock_ghz(&self) -> f64 {
         self.clock_ghz
@@ -1293,7 +1354,13 @@ impl QuantumSystem {
 
     fn is_registered_surface17(&self) -> bool {
         self.name == "transmon_surface17"
-            && matches!(self.compile_data, CompileData::Registered { .. })
+            && matches!(
+                self.compile_data,
+                CompileData::Registered {
+                    write_reference: true,
+                    ..
+                }
+            )
     }
 
     fn has_qudit_tuning(&self, carrier: i64) -> bool {
@@ -1400,7 +1467,7 @@ impl QuantumSystem {
             .is_some_and(|controllers| controllers.iter().any(|row| row["backend"].is_object()));
         if has_backend {
             BACKEND_FORMAT
-        } else if self.definitions.is_empty() {
+        } else if self.mlir_definitions().is_empty() {
             SYSTEM_FORMAT
         } else {
             CALIBRATION_FORMAT
@@ -1680,9 +1747,16 @@ impl QuantumSystem {
             .collect();
         let spectrum = match &self.compile_data {
             CompileData::Inline(spectrum) => spectrum,
-            CompileData::Registered { target, .. } => {
+            CompileData::Registered {
+                target,
+                write_reference,
+                ..
+            } => {
                 let mut target = target.as_ref().clone();
                 target.set_system_name(&self.name);
+                if !*write_reference {
+                    target.set_system_format(self.system_format());
+                }
                 target.set_shot_system(self);
                 target.set_linear_drives(linear_drives);
                 target.set_line_components(line_components);
@@ -1776,6 +1850,7 @@ impl QuantumSystem {
             return fields;
         }
         if let CompileData::Registered {
+            write_reference: true,
             layout_explicit,
             ref calibration,
             ..
@@ -1829,9 +1904,9 @@ impl QuantumSystem {
             fields["control_system"] = target::system_control(control);
         }
         self.tuning_curves.write(&mut fields, couplings);
-        if !self.definitions.is_empty() {
+        if !self.mlir_definitions().is_empty() {
             let definitions: BTreeMap<_, _> = self
-                .definitions
+                .mlir_definitions()
                 .iter()
                 .map(|(name, source)| (name, source.split('\n').collect::<Vec<_>>()))
                 .collect();

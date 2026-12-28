@@ -312,6 +312,12 @@ impl Target {
         &self.data.system_name
     }
 
+    pub(crate) fn set_system_format(&mut self, format: &str) {
+        if self.data.document["system_format"].as_str() != Some(format) {
+            Arc::make_mut(&mut self.data).document["system_format"] = Value::from(format);
+        }
+    }
+
     pub(crate) fn has_only_new_line_delays(&self, other: &Self) -> bool {
         if self
             .native_control()

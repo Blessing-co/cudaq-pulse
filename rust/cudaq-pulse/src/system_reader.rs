@@ -2023,6 +2023,19 @@ impl Reader {
     }
 }
 
+pub(super) fn replacement_layout(
+    layout: &[i64],
+    qudits: &BTreeMap<i64, PhysicalQudit>,
+) -> Result<Vec<i64>, SystemError> {
+    let mut reader = Reader::default();
+    let layout = reader.layout(Some(&json!(layout)), qudits);
+    if reader.problems.is_empty() {
+        Ok(layout)
+    } else {
+        Err(SystemError::Definition(reader.problems))
+    }
+}
+
 fn check_connection(
     reader: &mut Reader,
     path: &str,
@@ -2462,6 +2475,7 @@ fn read_definition(
                     &description,
                     Some(CompileData::Registered {
                         target: Box::new(target),
+                        write_reference: true,
                         layout_explicit: layout.is_some(),
                         calibration,
                     }),
@@ -2648,6 +2662,7 @@ fn read_definition(
     let compile_data = match preset {
         Some(CompileData::Registered {
             mut target,
+            write_reference,
             layout_explicit,
             calibration,
         }) => {
@@ -2657,6 +2672,7 @@ fn read_definition(
             }
             CompileData::Registered {
                 target,
+                write_reference,
                 layout_explicit,
                 calibration,
             }

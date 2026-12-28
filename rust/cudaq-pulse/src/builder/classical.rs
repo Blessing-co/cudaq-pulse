@@ -58,7 +58,7 @@ impl ClassicalType {
         }
     }
 
-    pub(super) fn count(self) -> usize {
+    pub(crate) fn count(self) -> usize {
         match self {
             Self::Bits(count)
             | Self::Levels(count)
