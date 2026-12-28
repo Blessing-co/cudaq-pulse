@@ -662,6 +662,20 @@ mod tests {
 
     #[test]
     fn the_native_replay_uses_the_same_witness_as_python() {
+        check_native_replay(196, 313);
+    }
+
+    #[test]
+    fn a_trip_spanning_too_many_periods_replays_exactly() {
+        check_native_replay(8000, 8000);
+    }
+
+    fn check_native_replay(second_drive_start: i64, first_violation: i64) {
+        let timed = include_str!("../../../../../tests/parity/fixtures/sliding_order_timed.mlir")
+            .replace(
+                "start_cycles = 196 : i64",
+                &format!("start_cycles = {second_drive_start} : i64"),
+            );
         let mut system: serde_json::Value = serde_json::from_str(include_str!(
             "../../../../../tests/parity/fixtures/sliding_order_system.json"
         ))
@@ -672,19 +686,15 @@ mod tests {
             link_ids: &[(0, 0)],
             ..LoadOptions::new("main", target.clock_ghz(), 3)
         };
-        let program = load(
-            include_bytes!("../../../../../tests/parity/fixtures/sliding_order_timed.mlir"),
-            &target,
-            &[0, 1, 2],
-            &options,
-        )
-        .unwrap();
+        let program = load(timed.as_bytes(), &target, &[0, 1, 2], &options).unwrap();
+        let preview = program.module.sliding_preview().unwrap();
+        assert!(preview.sliding_lanes([true, false]));
         assert!(
-            program
-                .module
-                .sliding_preview()
+            SlidingLaneLimits::for_target(&target)
                 .unwrap()
-                .sliding_lanes([true, false])
+                .rolled_violations(&preview)
+                .unwrap()
+                .is_none()
         );
         assert!(program.module.has_sliding_lane_timing().unwrap());
         assert!(
@@ -710,22 +720,21 @@ mod tests {
             .unwrap()
         };
         let found = check(2).unwrap();
-        assert_eq!((found.first, found.at_first, found.most), (313, 3, 3));
+        assert_eq!(
+            (found.first, found.at_first, found.most),
+            (first_violation, 3, 3)
+        );
         assert_eq!(check(3), None);
 
         system["control_system"]["max_concurrent_drives"] = 2.into();
         let target = QuantumSystem::from_dict(&system).unwrap().target().unwrap();
-        let refused = load(
-            include_bytes!("../../../../../tests/parity/fixtures/sliding_order_timed.mlir"),
-            &target,
-            &[0, 1, 2],
-            &options,
-        )
-        .unwrap_err();
+        let refused = load(timed.as_bytes(), &target, &[0, 1, 2], &options).unwrap_err();
         assert_eq!(refused.kind(), crate::ErrorKind::ControllerLimit);
         let diagnostic = refused.to_string();
         assert!(
-            diagnostic.contains("3 drives can play at once from cycle 313"),
+            diagnostic.contains(&format!(
+                "3 drives can play at once from cycle {first_violation}:"
+            )),
             "{diagnostic}"
         );
         assert!(diagnostic.contains("97 more such waits"), "{diagnostic}");

@@ -17,11 +17,22 @@ def next_tau(tau: float) -> float:
 
 
 def test_ordered_replay_limits(monkeypatch):
+    _check_ordered_replay(monkeypatch, 196, 313, "a pulse before one of an earlier segment")
+
+
+def test_a_trip_spanning_too_many_periods_replays_exactly(monkeypatch):
+    _check_ordered_replay(monkeypatch, 8000, 8000, "a trip's pulses span too many periods")
+
+
+def _check_ordered_replay(monkeypatch, second_drive_start, first_violation, decline):
     fixtures = Path(__file__).with_name("fixtures")
     timed = (fixtures / "sliding_order_timed.mlir").read_text(encoding="utf-8")
+    timed = timed.replace("start_cycles = 196 : i64", f"start_cycles = {second_drive_start} : i64")
     data = json.loads((fixtures / "sliding_order_system.json").read_text(encoding="utf-8"))
     original = _slides.rolled
+    original_walk = pulse.controller._walk
     declines = []
+    full_walks = 0
 
     def record(*args, **kwargs):
         try:
@@ -30,7 +41,14 @@ def test_ordered_replay_limits(monkeypatch):
             declines.append(str(refused))
             raise
 
+    def record_walk(*args, **kwargs):
+        nonlocal full_walks
+        if kwargs.get("summary") is None:
+            full_walks += 1
+        return original_walk(*args, **kwargs)
+
     monkeypatch.setattr(_slides, "rolled", record)
+    monkeypatch.setattr(pulse.controller, "_walk", record_walk)
 
     def load(limit):
         data["control_system"]["max_concurrent_drives"] = limit
@@ -45,10 +63,13 @@ def test_ordered_replay_limits(monkeypatch):
         )
 
     with pytest.raises(
-        pulse.controller.ControllerLimitError, match="3 drives can play at once from cycle 313"
-    ):
+        pulse.controller.ControllerLimitError,
+        match=f"3 drives can play at once from cycle {first_violation}:",
+    ) as refused:
         load(2)
-    assert "a pulse before one of an earlier segment" in declines
+    assert declines == [decline]
+    assert full_walks == 1
+    assert "97 more such waits" in str(refused.value)
 
     accepted = load(3)
     assert not pulse.controller.check(accepted)
