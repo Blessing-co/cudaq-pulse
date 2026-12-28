@@ -9,13 +9,12 @@ import { captureRustRecorder } from "../../pulse/browser/rustRecorder";
 import { cargoManifestPath, planRustBuild } from "../../pulse/browser/rustCargoProject";
 import { maxRustInputBytes, maxRustSourceBytes, type RustSourceBuild, type RustSourceInput,
   validateRustInputPath } from "../../pulse/browser/rustSourceInputs";
-import { adaptRustStarter, rustStarterRecipe, rustStarters } from "../../pulse/browser/rustStarters";
+import { adaptRustStarter, rustRecorderExample, rustRecorderExampleDirectory, rustStarterRecipe, rustStarters } from "../../pulse/browser/rustStarters";
 import { describeError, type ProjectFile } from "./pulseCompiler";
 
 const button = "rounded-md border border-[var(--border)] px-3 py-1.5 text-xs hover:border-[var(--accent)] disabled:opacity-50";
 const field = "min-h-8 min-w-0 rounded border border-[var(--border)] bg-[var(--bg)] px-2 text-xs";
-const exampleSource = "routines/browser-rust-recorder.rs";
-const exampleTarget = "devices/browser-rust-recorder-target.json";
+const { source: exampleSource, target: exampleTarget } = rustRecorderExample;
 const runtimeRoot = () => new URL("rust-runtime/", new URL(import.meta.env.BASE_URL, location.href));
 type Phase = "opening" | "building" | "capturing" | "saving";
 
@@ -60,7 +59,7 @@ async function openExample(path: string, asset: string) {
   } catch (error) {
     if (!(error instanceof PulseRpcError) || error.code !== "not_found") throw error;
   }
-  const response = await fetch(new URL(asset, runtimeRoot()));
+  const response = await fetch(new URL(rustRecorderExampleDirectory + asset, new URL(import.meta.env.BASE_URL, location.href)));
   if (!response.ok) throw new Error("The Rust recorder example is unavailable.");
   return rpc<ProjectFile>("create_file", { path, text: await response.text() });
 }
@@ -146,8 +145,8 @@ export default function BrowserRustSourceBuild({ path, paths, drafts, visible, e
   }
 
   function open() {
-    setTarget(targetPaths.includes(exampleTarget) ? exampleTarget : "");
-    selectSource(sourcePaths.includes(path) ? path : sourcePaths.includes(exampleSource) ? exampleSource : "");
+    setTarget(targetPaths.includes(exampleTarget.path) ? exampleTarget.path : "");
+    selectSource(sourcePaths.includes(path) ? path : sourcePaths.includes(exampleSource.path) ? exampleSource.path : "");
     setError("");
     dialog.current?.showModal();
   }
@@ -157,7 +156,7 @@ export default function BrowserRustSourceBuild({ path, paths, drafts, visible, e
     setError("");
     try {
       const [example] = await Promise.all([
-        openExample(exampleSource, "example.rs"), openExample(exampleTarget, "example-target.json"),
+        openExample(exampleSource.path, exampleSource.asset), openExample(exampleTarget.path, exampleTarget.asset),
       ]);
       dialog.current?.close();
       onCreated(example);
@@ -283,7 +282,8 @@ export default function BrowserRustSourceBuild({ path, paths, drafts, visible, e
       <p className="text-xs text-[var(--muted)]">
         Compile a starter kernel or recorder with the bundled CUDA-Q Pulse Rust SDK. The first build loads the local Rust toolchain and may take a few minutes.
       </p>
-      <button type="button" className={button} disabled={!!phase} onClick={() => void addExample()}>Open editable recorder example</button>
+      {(!paths.includes(exampleSource.path) || !paths.includes(exampleTarget.path)) &&
+        <button type="button" className={button} disabled={!!phase} onClick={() => void addExample()}>Open editable recorder example</button>}
       <form className="space-y-3 text-xs" onSubmit={event => void build(event)}>
         <label className="grid gap-1">Rust source
           <select className={field} required value={source} disabled={!!phase} onChange={event => selectSource(event.target.value)}>

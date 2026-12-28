@@ -5,6 +5,7 @@ const pair = "devices/browser-python-independent-pair.json";
 const flux = "devices/browser-python-flux-pair.json";
 const readout = "devices/browser-python-readout.json";
 const joint = "devices/browser-python-joint-readout.json";
+const mlirScript = "routines/browser-python-mlir.py";
 const sources: Array<{ asset: string; path: string; device?: string }> = [
   { asset: "repeated-drive.py", path: "routines/browser-python-drive.py" },
   { asset: "waveform-suite.py", path: "routines/browser-python-waveform-suite.py" },
@@ -19,13 +20,14 @@ const sources: Array<{ asset: string; path: string; device?: string }> = [
   { asset: "inverted-readout-reply.py", path: "routines/browser-python-inverted-reply.py", device: readout },
   { asset: "retained-readout-reset.py", path: "routines/browser-python-retained-reset.py", device: readout },
   { asset: "retained-probe-reset.py", path: "routines/browser-python-retained-probe.py", device: readout },
-  { asset: "mlir-script.py", path: "routines/browser-python-mlir.py" },
 ];
 
+export const browserPythonExampleKernels = new Set(sources.map(({ path }) => path));
 export const browserPythonExampleDevices = new Map(sources.flatMap(({ path, device }) => device ? [[path, device] as const] : []));
 
 export const browserPythonExampleAssets = [
   ...sources,
+  { asset: "mlir-script.py", path: mlirScript },
   { asset: "independent-pair-system.json", path: pair },
   { asset: "flux-pair-system.json", path: flux },
   { asset: "terminal-readout-system.json", path: readout },

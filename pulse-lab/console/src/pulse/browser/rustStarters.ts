@@ -10,6 +10,12 @@ import rydbergRamsey from "../../../../examples/starters/neutral-atoms/experimen
 import type { Recipe } from "../../components/sweeps/sweepData";
 import type { RustRecorderCapture } from "./rustRecorder";
 
+export const rustRecorderExampleDirectory = "starter/rust-examples/";
+export const rustRecorderExample = {
+  source: { path: "routines/browser-rust-recorder.rs", asset: "example.rs" },
+  target: { path: "devices/browser-rust-recorder-target.json", asset: "example-target.json" },
+};
+
 type StarterRecipe = Recipe & { routine: { options: {
   target_json: string;
   device_profile: string;

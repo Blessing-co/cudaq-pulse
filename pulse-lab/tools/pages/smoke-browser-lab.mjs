@@ -1220,7 +1220,9 @@ try {
       "cat-qubits": ["examples/storage-spectroscopy.py", "examples/phase-space-loop.py", "examples/storage-two-photon-population.py"],
     };
     for (const path of starterExamples[family]) assert(pythonSources.includes(path), `${family} is missing ${path}`);
-    assert.equal(paths.filter(path => path.endsWith(".rs")).length, 2);
+    const hasRecorderExample = Boolean(rustSource && family === "transmons");
+    assert.equal(paths.includes("routines/browser-rust-recorder.rs"), hasRecorderExample);
+    assert.equal(paths.filter(path => path.endsWith(".rs")).length, hasRecorderExample ? 3 : 2);
     for (const extension of ["py", "rs"]) {
       const source = `routines/${routine}.${extension}`;
       const script = new URL(url);
@@ -1894,7 +1896,7 @@ def independent_register(
   } else if (!rustSource) {
     assert(!await evaluate('[...document.querySelectorAll(".pulse-compiler button")].some(button => button.textContent.trim() === "Rust source")'));
   }
-  await smokeCompilerLayout({ url, openWorkspace, navigate, rpc, evaluate, until, clickButton });
+  await smokeCompilerLayout({ url, openWorkspace, navigate, rpc, evaluate, until, clickButton, python, rustSource });
   await cdp("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: profile });
   await smokeBrowserWorkspaceEntry({ url, openWorkspace, rpc, evaluate, until, clickButton, downloadDirectory: profile });
   assert(!requests.some(({ method, path }) => method !== "GET" || /(?:^|\/)api(?:\/|$)/.test(path)), "The static runtime attempted a host API request");

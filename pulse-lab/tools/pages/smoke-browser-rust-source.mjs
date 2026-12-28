@@ -45,9 +45,16 @@ export async function smokeRustSource({ clickButton, evaluate, page, rpc, until 
   const targetPath = "devices/browser-rust-recorder-target.json";
   const needle = "width.expr(), 0.25";
 
-  await clickButton("Rust source");
-  await clickButton("Open editable recorder example");
-  await until(() => evaluate(`!document.querySelector('dialog[open]') &&
+  if (!await evaluate('Boolean(document.querySelector("#compiler-workspace-files")?.getClientRects().length)')) {
+    await clickButton("Show workspace files");
+  }
+  await until(() => evaluate(`(() => {
+    const source = document.querySelector('#compiler-workspace-files [data-import-folder="examples"] button[title="${example}"]');
+    if (!source) return false;
+    source.click();
+    return true;
+  })()`), "the editable Rust recorder in Examples");
+  await until(() => evaluate(`
     new URLSearchParams(location.hash.split('?')[1]).get('source') === ${JSON.stringify(example)}`), "the staged Rust recorder");
   const [fixture, target] = await Promise.all([rpc("read_file", { path: example }), rpc("read_file", { path: targetPath })]);
   const inputs = [

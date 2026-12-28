@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { rpc } from "../../pulse/rpc";
 import { captureBrowserPython, MAX_BROWSER_PYTHON_CARRIERS } from "../../pulse/browser/pythonCapture";
-import { browserPythonExampleDevices } from "../../pulse/browser/pythonExamples";
+import { browserPythonExampleDevices, browserPythonExampleKernels } from "../../pulse/browser/pythonExamples";
 import { pythonStarters } from "../../pulse/browser/pythonStarters";
 import type { BrowserDeviceProfile } from "../../pulse/browser/workspace";
 import { describeError, type ProjectFile, type PythonCapture, type PythonCompiler } from "./pulseCompiler";
@@ -39,7 +39,9 @@ const BrowserPythonCompile = forwardRef<PythonCompiler, BrowserPythonProps>(func
   const devicePath = deviceBySource[path] ?? defaultDevice ?? "";
   const bindingsText = bindingsBySource[path] ?? "";
   const preset = starter?.device === devicePath ? starter : undefined;
-  const automatic = Boolean(preset && paths.includes(preset.device) && (!preset.inventory || paths.includes(preset.inventory)));
+  const automatic = preset
+    ? paths.includes(preset.device) && (!preset.inventory || paths.includes(preset.inventory))
+    : browserPythonExampleKernels.has(path) && (!devicePath || paths.includes(devicePath));
 
   useEffect(() => {
     if (!visible) return;

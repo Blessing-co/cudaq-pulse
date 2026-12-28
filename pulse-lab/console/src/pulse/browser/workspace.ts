@@ -12,6 +12,7 @@ import { linearAreaDrives } from "./gaussianArea";
 import { compositionControls } from "./compositionControls";
 import { browserPythonExampleAssets } from "./pythonExamples";
 import { starterPythonExamplePaths } from "./pythonStarters";
+import { rustRecorderExample, rustRecorderExampleDirectory } from "./rustStarters";
 import { deriveElectronics } from "./electronics";
 import { decodeShare, portableExperiment } from "./portable";
 import { compositionExtension } from "../../components/topology/controlComposition";
@@ -223,11 +224,15 @@ function seed() {
       }))),
       ...starterPythonExamplePaths(starter.starter).map(path => ({ path, asset: `sdk-sources/${starter.starter}/${path}` })),
     ];
+    const rustExamples = starter.starter === "transmons" && import.meta.env.VITE_PULSE_RUST_RUNTIME === "1"
+      ? Object.values(rustRecorderExample).map(({ path, asset }) => ({ path, asset: rustRecorderExampleDirectory + asset }))
+      : [];
+    const filesToSeed = [...sources.map(({ path, asset }) => ({ path, asset: "starter/" + asset })), ...rustExamples];
     const saved = new Set((await store.list<SourceFile>("file/")).map(({ path }) => path));
-    const missing = sources.filter(({ path }) => !saved.has(path));
+    const missing = filesToSeed.filter(({ path }) => !saved.has(path));
     unavailableStarterFiles.clear();
     const prepared = await Promise.allSettled(missing.map(async ({ path, asset }) => {
-      const response = await fetch(new URL("starter/" + asset, root));
+      const response = await fetch(new URL(asset, root));
       if (!response.ok) fail(`The public lab is missing ${path}.`, "starter_unavailable");
       return file(path, await response.text());
     }));

@@ -22,27 +22,21 @@ const CompilerToolbar = ({
   recipe, point, points, onPoint, dirty, requiresSave,
 }: ToolbarProps) => {
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-[var(--border)] bg-[var(--panel)] px-4 py-2">
-      <button onClick={onCompile} disabled={!canCompile || isCompiling} data-command="compile" data-command-label="Compile the current experiment" data-command-shortcut="⌘ ↵"
-        className="flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 text-xs font-bold text-black transition-colors hover:brightness-110 disabled:opacity-50">
-        {isCompiling
-          ? <svg className="h-3.5 w-3.5 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-            </svg>
-          : <svg className="h-3.5 w-3.5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-              <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clipRule="evenodd" />
-            </svg>}
+    <div role="group" aria-label="Compile controls"
+      className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--pl-line)] bg-[var(--pl-surface-1)] px-3 py-1.5">
+      <button type="button" onClick={onCompile} disabled={!canCompile || isCompiling}
+        title="Compile (Ctrl or Command + Enter)" aria-keyshortcuts="Control+Enter Meta+Enter"
+        data-command="compile" data-command-label="Compile the current experiment" data-command-shortcut="⌘ ↵"
+        className="pl-button pl-button--sm pl-button--primary">
         {isCompiling ? "Compiling" : "Compile"}
       </button>
-      {isCompiling && <button type="button" disabled={!canCancel} onClick={onCancel} className="text-xs text-[var(--muted)] disabled:opacity-50">Cancel</button>}
+      {isCompiling && <button type="button" disabled={!canCancel} onClick={onCancel} className="pl-button pl-button--sm">Cancel</button>}
       <label className="flex cursor-pointer items-center gap-1.5 text-xs text-[var(--muted)] hover:text-[var(--text)]">
         <input type="checkbox" aria-label="Auto compile" checked={autoCompile} disabled={!canCompile} onChange={(e) => setAutoCompile(e.target.checked)}
           className="h-3.5 w-3.5 rounded border-[var(--border)] accent-[var(--accent)]" />
         Auto
       </label>
-      <div className="h-5 w-px bg-[var(--border)]" aria-hidden="true" />
-      {recipe && (
+      {recipe && points > 1 && (
         <label className="flex items-center gap-1.5 text-xs font-medium text-[var(--muted)]">
           Point
           <input type="number" min={1} max={points} value={point + 1}
@@ -56,7 +50,6 @@ const CompilerToolbar = ({
       {recipe && dirty && <span role="status" className="text-xs text-[var(--muted)]">
         {requiresSave ? "Save the working source to compile and run it." : "Save this draft to run your changes."}
       </span>}
-      <span className="ml-auto hidden items-center gap-1 text-xs text-[var(--muted)] lg:inline-flex"><kbd>⌘</kbd><kbd>↵</kbd> compile</span>
     </div>
   );
 };

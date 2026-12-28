@@ -403,6 +403,10 @@ def main():
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(rust_runtime / name, target)
             rust_tools["validate"](runtime)
+            examples = site / "starter" / "rust-examples"
+            examples.mkdir()
+            for name in ("example.rs", "example-target.json"):
+                shutil.copy2(runtime / name, examples / name)
             metadata["rust_source_compiler"] = {
                 key: value for key, value in rust_provenance.items() if key != "notices"
             }

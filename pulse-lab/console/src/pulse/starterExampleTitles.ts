@@ -43,6 +43,7 @@ const titles: Record<string, string> = {
   "browser-python-retained-reset": "Reset from a retained measurement",
   "browser-python-retained-probe": "Reset from a retained probe",
   "browser-python-mlir": "Run Pulse MLIR from Python",
+  "browser-rust-recorder": "Two-carrier Rust recorder",
 };
 
 export function starterExampleTitle(path: string, starter?: string) {

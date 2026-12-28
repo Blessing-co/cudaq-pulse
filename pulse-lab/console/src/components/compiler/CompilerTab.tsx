@@ -323,41 +323,14 @@ const CompilerTab = ({ active = true, toolchain, savedRevision, starter }: {
           visible={active && isPulse && !compiler.snapshot} editorSource={sourceText} loading={compiler.loading}
           onCreated={compiler.openCreatedSource} toolsHost={rustToolsHost} />
       </Suspense>}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <header className="compiler-heading flex flex-wrap items-center justify-between gap-2">
         <h1 className="pl-page-head__title">Compiler Explorer</h1>
-        {isPulse && <div className="flex flex-wrap gap-2">
-          {browserRuntime && BrowserPythonCompile && <Suspense fallback={null}>
-            <BrowserPythonCompile ref={setPythonCompiler} path={compiler.path} paths={compiler.paths} source={sourceText}
-              loading={compiler.loading} compiling={busy} visible={active && pythonSource}
-              toolsHost={pythonToolsHost} reportHost={pythonReportHost} />
-          </Suspense>}
-        </div>}
-      </div>
-
-      {isPulse
-        ? <CompilerToolbar
-            onCompile={compile} onCancel={compiler.cancel} canCompile={canCompile} isCompiling={busy}
-            canCancel={Boolean(compiler.pendingRun || (python && busy))} autoCompile={autoCompile} setAutoCompile={setAutoCompile}
-            recipe={compiler.loading ? "" : compiler.recipe?.path ?? ""} point={compiler.point} points={compiler.points}
-            onPoint={compiler.selectPoint} dirty={dirty} requiresSave={compiler.requiresSave}
-          />
-        : <div className="flex flex-wrap items-center gap-3 rounded-lg border border-[var(--border)] bg-[var(--panel)] px-4 py-2">
-            <span className="text-xs text-[var(--muted)]">Gate scratchpad</span>
-            <button className={stripButton} onClick={() => setMode("pulse")}>Pulse Compiler</button>
-          </div>}
-      {active && isPulse && !compiler.loading && compiler.recipe && !compiler.snapshot && (
-        <ToolchainReadiness path={compiler.recipe.path} revision={compiler.recipe.revision} action="compile" access={toolchain} />
-      )}
-
-      {isPulse && (!filesOpen || stacked) && <div className="flex flex-wrap items-center gap-2">
-        {!filesOpen && <button type="button" className="pl-button pl-button--sm" aria-expanded={false}
-          onClick={() => showFiles(true)}><Icon name="folder" size={14} /> Show workspace files</button>}
-        {stacked && <button type="button" className="pl-button pl-button--sm" onClick={() => {
-          if (hasTimeline && view === "timeline") selectPaneView("output");
-          rightPane.current?.focus({ preventScroll: true });
-          rightPane.current?.scrollIntoView({ block: "start" });
-        }}>View output</button>}
-      </div>}
+        {isPulse && browserRuntime && BrowserPythonCompile && <Suspense fallback={null}>
+          <BrowserPythonCompile ref={setPythonCompiler} path={compiler.path} paths={compiler.paths} source={sourceText}
+            loading={compiler.loading} compiling={busy} visible={active && pythonSource}
+            toolsHost={pythonToolsHost} reportHost={pythonReportHost} />
+        </Suspense>}
+      </header>
 
       <div className="compiler-workbench flex min-h-0 min-w-0 flex-1 gap-2"
         style={{ "--compiler-files-width": `${filesWidth}px` } as CSSProperties}>
@@ -393,6 +366,16 @@ const CompilerTab = ({ active = true, toolchain, savedRevision, starter }: {
         <div ref={containerRef} className="pulse-compiler-panes flex min-w-0 flex-1 overflow-hidden rounded-lg border border-[var(--border)]">
         <div ref={leftPaneRef} className="pulse-compiler-left flex min-w-0 flex-col overflow-hidden"
           style={stacked ? undefined : { width: `${actualHorizontal * 100}%` }}>
+          {(!isPulse || !filesOpen || stacked) && <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--pl-line)] bg-[var(--pl-surface-1)] px-2 py-1.5">
+            {!isPulse && <button type="button" className="pl-button pl-button--sm" onClick={() => setMode("pulse")}>Pulse Compiler</button>}
+            {isPulse && !filesOpen && <button type="button" className="pl-button pl-button--sm"
+              onClick={() => showFiles(true)}><Icon name="folder" size={14} /> Show workspace files</button>}
+            {isPulse && stacked && <button type="button" className="pl-button pl-button--sm" onClick={() => {
+              if (hasTimeline && view === "timeline") selectPaneView("output");
+              rightPane.current?.focus({ preventScroll: true });
+              rightPane.current?.scrollIntoView({ block: "start" });
+            }}>View output</button>}
+          </div>}
           <div id="compiler-builder" hidden={!builderActive} className={`pulse-compiler-builder flex min-w-0 flex-col overflow-hidden ${builderOnly ? "flex-1" : ""}`}
                 style={stacked || builderOnly ? undefined : { height: `${actualVertical * 100}%` }}>
                 <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--panel)] px-3 py-2">
@@ -483,6 +466,17 @@ const CompilerTab = ({ active = true, toolchain, savedRevision, starter }: {
           </div>}
           <div id="compiler-output" hidden={view !== "output"} role="region" aria-label="Compiler output"
             className={`${view === "output" ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 flex-col overflow-hidden`}>
+            {isPulse && <div className="shrink-0">
+              <CompilerToolbar
+                onCompile={compile} onCancel={compiler.cancel} canCompile={canCompile} isCompiling={busy}
+                canCancel={Boolean(compiler.pendingRun || (python && busy))} autoCompile={autoCompile} setAutoCompile={setAutoCompile}
+                recipe={compiler.loading ? "" : compiler.recipe?.path ?? ""} point={compiler.point} points={compiler.points}
+                onPoint={compiler.selectPoint} dirty={dirty} requiresSave={compiler.requiresSave}
+              />
+              {active && !compiler.loading && compiler.recipe && !compiler.snapshot && (
+                <ToolchainReadiness path={compiler.recipe.path} revision={compiler.recipe.revision} action="compile" access={toolchain} />
+              )}
+            </div>}
             {pythonSource && <div ref={setPythonReportHost} className="shrink-0" />}
             <div className="min-h-0 flex-1">
             {isPulse ? <OutputPanel

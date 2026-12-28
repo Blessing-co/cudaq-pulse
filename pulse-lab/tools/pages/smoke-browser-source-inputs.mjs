@@ -8,7 +8,7 @@ import { join } from "node:path";
 
 const digest = text => createHash("sha256").update(text).digest("hex");
 
-export async function smokeCompilerLayout({ url, openWorkspace, navigate, rpc, evaluate, until, clickButton }) {
+export async function smokeCompilerLayout({ url, openWorkspace, navigate, rpc, evaluate, until, clickButton, python, rustSource }) {
   const starters = [
     ["transmon-rabi", "experiments/surface17-rabi.lab.json"],
     ["neutral-atoms", "experiments/rydberg-chain-rabi.lab.json"],
@@ -33,9 +33,18 @@ export async function smokeCompilerLayout({ url, openWorkspace, navigate, rpc, e
     await until(() => evaluate(`[".py", ".rs", ".mlir"].some(ext => (${selectedSource})?.endsWith(ext))`),
       `editable program source selected by default in ${id}`);
     assert(await evaluate('location.hash === "#/"'), "Compiler navigation should open without implicit recipe context");
-    assert(await evaluate(`[...document.querySelector(".pulse-compiler h1").parentElement.querySelectorAll("button")]
-      .every(button => button.textContent.trim() === "Run Python script")`),
-      "Only Run Python script belongs in the Compiler heading");
+    const heading = ".compiler-heading";
+    const pythonSource = python && await evaluate(`(${selectedSource})?.endsWith(".py")`);
+    if (pythonSource) {
+      await until(() => evaluate(`Boolean(document.querySelector('${heading} button'))`),
+        "the Python script action in the Compiler heading");
+    }
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('${heading} :is(button, input, select, summary, a)')]
+      .map(element => element.textContent.trim())`), pythonSource ? ["Run Python script"] : []);
+    assert(await evaluate(`document.querySelector('${heading}').nextElementSibling.matches('.compiler-workbench') &&
+      Boolean(document.querySelector('#compiler-output [data-command="compile"]')) &&
+      Boolean(document.querySelector('#compiler-output [aria-label="Auto compile"]'))`),
+    "The heading leads straight to the workbench, with compile controls in Output");
     assert.equal(await evaluate(`Boolean(document.querySelector('#compiler-workspace-files section[aria-label="Experiments"]'))`), false);
 
     for (const [label, pathname] of [["Device", "/device"], ["Calibration", "/calibration"], ["Run", "/run"]]) {
@@ -51,6 +60,20 @@ export async function smokeCompilerLayout({ url, openWorkspace, navigate, rpc, e
     await until(() => evaluate(`[".py", ".rs", ".mlir"].some(ext => (${selectedSource})?.endsWith(ext))`),
       `Compiler source remains selected after a tab round trip in ${id}`);
     if (id !== starters[0][0]) continue;
+
+    const examples = [
+      "routines/browser-python-drive.py", "routines/browser-python-independent-pair.py",
+      "routines/browser-python-waveform-suite.py", "routines/browser-python-flux-pair.py",
+      "routines/browser-python-readout.py", "routines/browser-python-mlir.py",
+      ...(rustSource ? ["routines/browser-rust-recorder.rs"] : []),
+    ];
+    const exampleSelector = path => `#compiler-workspace-files [data-import-folder="examples"] button[title="${path}"]`;
+    for (const path of examples) {
+      assert(await evaluate(`Boolean(document.querySelector(${JSON.stringify(exampleSelector(path))})?.getClientRects().length)`),
+        `${path} should be visible in the Examples folder`);
+    }
+    await evaluate(`document.querySelector(${JSON.stringify(exampleSelector(examples[0]))}).click()`);
+    await until(() => evaluate(`${selectedSource} === ${JSON.stringify(examples[0])}`), "open the Python tutorial from Examples");
 
     await clickButton("Assistant");
     await until(() => evaluate(`document.querySelector("#pulse-assistant[open] h3")?.textContent === "Under construction"`),
