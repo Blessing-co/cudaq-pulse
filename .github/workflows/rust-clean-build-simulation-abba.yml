@@ -1,0 +1,235 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Compare Rust simulation outlining on one host
+
+on:
+  push:
+    branches: [verify/rust-clean-build-simulation-abba]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  compare-build-times:
+    name: Compare clean Rust user builds on the same host
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    concurrency:
+      group: pulse-rust-simulation-build-times-abba
+      queue: max
+    container:
+      image: ghcr.io/nvidia/cudaq-pulse/perf-gate@sha256:ced99b381105a44c1f08fc82f8e7cba598e9e484c2f2f65668328443dcd81dfa
+      options: --security-opt seccomp=unconfined
+    defaults:
+      run:
+        shell: bash
+    env:
+      BASE_SOURCE: a8b2d8fc840aded25b13a3c208ece9b752a010ce
+      MARSHAL_SOURCE: 8372ebf37fc17a111c7922e45f351dab4855fe7b
+      DEFAULTS_SOURCE: aa68760b32c4b7ebe2490e7717d7e88dfc00aa74
+      BOTH_SOURCE: de8d53ba86b6026ab530d13ce3f3f71276a01718
+      ARCHIVE_SOURCE: f44d5c1ebee32df0dbcc8c2233d3f7b3cd74c8df
+      CUDAQ_PULSE_BUILD_DIR: ${{ github.workspace }}/build/dev
+      LD_LIBRARY_PATH: ${{ github.workspace }}/build/dev/core/capi
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cqp-abi-061-replay
+          path: ${{ runner.temp }}/rust-build-libraries
+          run-id: 52400520780
+          github-token: ${{ github.token }}
+      - name: Verify the native archive and frozen build inputs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^1)" = "$BOTH_SOURCE"
+          test "$(git rev-parse HEAD^2)" = "$DEFAULTS_SOURCE"
+          test "$(git rev-parse "$MARSHAL_SOURCE^")" = "$BASE_SOURCE"
+          test "$(git rev-parse "$DEFAULTS_SOURCE^")" = "$BASE_SOURCE"
+          test "$(git rev-parse "$BOTH_SOURCE^")" = "$MARSHAL_SOURCE"
+          test "$(git diff --name-only "$BOTH_SOURCE" HEAD)" = .github/workflows/rust-clean-build-simulation-abba.yml
+          test "$(cat "$RUNNER_TEMP/rust-build-libraries/cqp-cabi-commit")" = "$ARCHIVE_SOURCE"
+          tar -xf "$RUNNER_TEMP/rust-build-libraries/cqp-cabi-replay.tar"
+          library=build/dev/core/capi/libcudaq_pulse_c.so
+          soname=$(readelf -d "$library" | sed -n 's/.*(SONAME).*\[\([^]]*\)\].*/\1/p')
+          test "$soname" = libcudaq_pulse_c.so.0.61
+          ln -s libcudaq_pulse_c.so "$(dirname "$library")/$soname"
+          test "$(readlink "$(dirname "$library")/$soname")" = libcudaq_pulse_c.so
+          test -f "$(dirname "$library")/$soname"
+          for source in "$BASE_SOURCE" "$MARSHAL_SOURCE" "$DEFAULTS_SOURCE" "$BOTH_SOURCE"; do
+            git diff --exit-code "$ARCHIVE_SOURCE" "$source" -- \
+              core cmake CMakeLists.txt CMakePresets.json rust/cudaq-pulse-sys
+            git diff --exit-code "$BASE_SOURCE" "$source" -- \
+              benchmarks/rust/build_times.py rust/rust-toolchain.toml rust/Cargo.lock \
+              rust/cudaq-pulse-bench/fixtures/target.json tests/parity/fixtures/load_width.mlir
+          done
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.23"
+          python-version: "3.12.15"
+      - name: Install the pinned Rust toolchain
+        working-directory: rust
+        run: |
+          set -euo pipefail
+          installer="$RUNNER_TEMP/rustup-init"
+          python3 - "$installer" <<'PY'
+          import hashlib
+          import sys
+          from pathlib import Path
+          from urllib.request import urlopen
+
+          url = "https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init"
+          expected = "dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13"
+          with urlopen(url, timeout=60) as source:
+              installer = source.read()
+              if hashlib.sha256(installer).hexdigest() != expected:
+                  raise SystemExit("The pinned rustup installer checksum differs")
+          Path(sys.argv[1]).write_bytes(installer)
+          PY
+          chmod +x "$installer"
+          "$installer" -y --default-toolchain none --no-modify-path
+          cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+          version="$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' rust-toolchain.toml)"
+          test -n "$version"
+          "$cargo_bin/rustup" toolchain install "$version" --profile minimal --no-self-update
+          echo "$cargo_bin" >> "$GITHUB_PATH"
+      - name: Measure four sources in forward and reverse order
+        run: |
+          set -euo pipefail
+          result="$RUNNER_TEMP/rust-build-times"
+          mkdir -p "$result"
+          {
+            rustc -Vv
+            cargo --version
+            uname -r
+            lscpu
+          } | tee "$result/environment.txt"
+          measure() {
+            local label="$1" source="$2" status=0
+            git switch --detach "$source"
+            test "$(git rev-parse HEAD)" = "$source"
+            uv run --no-project python benchmarks/rust/build_times.py "$result/$label" --strict \
+              2>&1 | tee "$result/$label.log" "$GITHUB_STEP_SUMMARY" || status=$?
+            printf '%s\n' "$status" > "$result/$label/gate.exit"
+          }
+          measure baseline-1 "$BASE_SOURCE"
+          measure marshal-1 "$MARSHAL_SOURCE"
+          measure defaults-1 "$DEFAULTS_SOURCE"
+          measure both-1 "$BOTH_SOURCE"
+          measure both-2 "$BOTH_SOURCE"
+          measure defaults-2 "$DEFAULTS_SOURCE"
+          measure marshal-2 "$MARSHAL_SOURCE"
+          measure baseline-2 "$BASE_SOURCE"
+
+      - name: Record Cargo package timings
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          uv run --no-project python - "$RUNNER_TEMP/rust-build-times" <<'PY' \
+            | tee "$RUNNER_TEMP/rust-build-times/units.md" "$GITHUB_STEP_SUMMARY"
+          import json
+          import sys
+          from pathlib import Path
+
+          root = Path(sys.argv[1])
+          print("| Capture | Package | Start (s) | Duration (s) | Codegen (s) |")
+          print("| --- | --- | ---: | ---: | ---: |")
+          decoder = json.JSONDecoder()
+          packages = {"cudaq-pulse", "cudaq-pulse-macros", "libc", "toml_edit", "winnow"}
+          for report in sorted(root.glob("*/*-clean.html")):
+              payload = report.read_text().split("const UNIT_DATA =", 1)[1]
+              units, _ = decoder.raw_decode(payload.lstrip())
+              for unit in units:
+                  if unit["name"] not in packages:
+                      continue
+                  codegen = sum(
+                      phase["end"] - phase["start"]
+                      for name, phase in (unit.get("sections") or []) if name == "codegen"
+                  )
+                  print(
+                      f"| {report.parent.name}/{report.stem} | {unit['name']} "
+                      f"| {unit['start']:.2f} | {unit['duration']:.2f} | {codegen:.2f} |"
+                  )
+          PY
+      - name: Report paired changes against the frozen budgets
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          result="$RUNNER_TEMP/rust-build-times"
+          uv run --no-project python - "$result" <<'PY' \
+            | tee "$result/comparison.md" "$GITHUB_STEP_SUMMARY"
+          import json
+          import os
+          import sys
+          from pathlib import Path
+          from statistics import median
+
+          root = Path(sys.argv[1])
+          variants = {
+              "baseline": "BASE_SOURCE",
+              "marshal": "MARSHAL_SOURCE",
+              "defaults": "DEFAULTS_SOURCE",
+              "both": "BOTH_SOURCE",
+          }
+          metrics = ("Load-only clean", "Macros clean", "Load-only one-line edit",
+                     "Macros one-line edit", "Macros added clean build time")
+          print("### Matched Rust build comparison")
+          print("| Source | Metric | First (s) | Second (s) | Median (s) | Budget (s) | Both pass |")
+          print("| --- | --- | ---: | ---: | ---: | ---: | --- |")
+          passed = []
+          for label, variable in variants.items():
+              paths = [root / f"{label}-{sample}" / "summary.json" for sample in (1, 2)]
+              if not all(path.is_file() for path in paths):
+                  print(f"| {label} | Incomplete build | | | | | |")
+                  continue
+              samples = [json.loads(path.read_text()) for path in paths]
+              assert all(sample["commit"] == os.environ[variable] for sample in samples)
+              variant_passed = True
+              for metric in metrics:
+                  first, second = [sample["checks"][metric] for sample in samples]
+                  budget = first["limit_seconds"]
+                  assert budget == second["limit_seconds"]
+                  a, b = first["seconds"], second["seconds"]
+                  accepted = first["pass"] and second["pass"]
+                  variant_passed &= accepted
+                  print(f"| {label} | {metric} | {a:.3f} | {b:.3f} | {median([a, b]):.3f} "
+                        f"| {budget} | {'yes' if accepted else 'no'} |")
+              if variant_passed:
+                  passed.append(label)
+          (root / "pass.json").write_text(json.dumps(passed) + "\n")
+          PY
+      - name: Exercise the combined simulation paths against ABI 0.61
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          git switch --detach "$BOTH_SOURCE"
+          test "$(git rev-parse HEAD)" = "$BOTH_SOURCE"
+          cd rust
+          cargo test --locked -p cudaq-pulse --features linked-backends --no-fail-fast \
+            --test cpu_simulation --test simulation_ensemble --test simulation_iq \
+            --test iq_callbacks --test simulation_chevron --test two_qubit_gate_metrics \
+            --test gpu_runtime 2>&1 | tee "$RUNNER_TEMP/rust-build-times/linked-simulation.log"
+      - name: Check for an experimental source meeting all budgets twice
+        if: ${{ !cancelled() }}
+        run: |
+          uv run --no-project python -c '
+          import json, sys
+          from pathlib import Path
+          passed = set(json.loads(Path(sys.argv[1]).read_text()))
+          if not passed & {"marshal", "defaults", "both"}:
+              sys.exit("No experimental variant met every frozen budget twice")
+          ' "$RUNNER_TEMP/rust-build-times/pass.json"
+      - name: Upload the Cargo timing reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.1
+        with:
+          name: rust-simulation-abba-timings
+          path: ${{ runner.temp }}/rust-build-times
+          if-no-files-found: error
+          retention-days: 7
