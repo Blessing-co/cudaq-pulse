@@ -227,6 +227,20 @@ fn a_large_mixed_period_feedline_matches_python_without_replay() {
     assert_eq!(report.violations.len(), 1);
     let expected = "plays 2 tones at once from cycle 0 (the readouts of qudits 0, 2), and does so 4049999999 more times";
     assert!(report.violations[0].contains(expected), "{report:?}");
+    let native_limit = program
+        .check_limits(&ControllerLimits {
+            max_events: Some(1),
+            ..limits
+        })
+        .unwrap();
+    assert!(native_limit.needs_summary, "{native_limit:?}");
+    assert!(
+        native_limit
+            .violations
+            .iter()
+            .any(|row| row.contains(expected)),
+        "{native_limit:?}"
+    );
     let target = shared.target().unwrap();
     let error = compile(&drifting_readouts(&target, trips).unwrap(), &options)
         .and_then(|compiled| compiled.lower(&[]))
