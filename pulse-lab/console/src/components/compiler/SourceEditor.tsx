@@ -9,6 +9,7 @@ import { browserRuntime } from "../../pulse/runtimeMode";
 import { monacoThemeFor } from "../../pulse/monacoTheme";
 
 export type SourceJump = { line: number; sequence: number };
+export type LineFocus = { line: number; follow: boolean };
 
 type SourceProps = {
   path: string;
@@ -19,6 +20,8 @@ type SourceProps = {
   dirty: boolean;
   fontSize: number;
   mappedLines: number[];
+  highlight?: LineFocus;
+  onLineFocus?: (focus?: LineFocus) => void;
   jump?: SourceJump;
   builderActive: boolean;
   projectJson?: boolean;
@@ -38,7 +41,7 @@ const pulseLanguageNames: Record<string, string> = { python: "Python", rust: "Ru
 const picker = "min-w-0 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-xs font-medium text-[var(--text)]";
 
 const SourceEditor = ({
-  path, value, snapshot, loading, notice, dirty, fontSize, mappedLines, jump,
+  path, value, snapshot, loading, notice, dirty, fontSize, mappedLines, highlight, onLineFocus, jump,
   builderActive, projectJson, capturedInput, toggleBuilder, onPath, showWorkingFile = true, onUseCapturedDraft, onNewSource, onEdit, onSave, onReload,
 }: SourceProps) => {
   const theme = useExperimentStore((state) => state.theme);
@@ -46,6 +49,9 @@ const SourceEditor = ({
   const monacoRef = useRef<Monaco | null>(null);
   const synchronizing = useRef(false);
   const decorations = useRef<editor.IEditorDecorationsCollection | null>(null);
+  const activeDecoration = useRef<editor.IEditorDecorationsCollection | null>(null);
+  const focusListener = useRef(onLineFocus);
+  focusListener.current = onLineFocus;
   const [editorReady, setEditorReady] = useState(false);
   const isReadOnly = Boolean(snapshot) || loading;
   const language = monacoLanguage(path);
@@ -58,6 +64,13 @@ const SourceEditor = ({
     editorRef.current = ed;
     monacoRef.current = monaco;
     decorations.current = ed.createDecorationsCollection();
+    activeDecoration.current = ed.createDecorationsCollection();
+    ed.onMouseMove(({ target }) => focusListener.current?.(target.position
+      ? { line: target.position.lineNumber, follow: false } : undefined));
+    ed.onMouseLeave(() => focusListener.current?.());
+    ed.onDidChangeCursorPosition(event => {
+      if (event.source !== "api") focusListener.current?.({ line: event.position.lineNumber, follow: true });
+    });
     setEditorReady(true);
   }, []);
 
@@ -88,6 +101,20 @@ const SourceEditor = ({
       },
     })));
   }, [mappedLines, editorReady, modelPath, value]);
+
+  useEffect(() => {
+    const ed = editorRef.current;
+    const line = highlight?.line;
+    if (!ed || line === undefined || !mappedLines.includes(line) || line > (ed.getModel()?.getLineCount() ?? 0)) {
+      activeDecoration.current?.clear();
+      return;
+    }
+    activeDecoration.current?.set([{
+      range: { startLineNumber: line, startColumn: 1, endLineNumber: line, endColumn: 1 },
+      options: { isWholeLine: true, className: "pulse-code-link", linesDecorationsClassName: "pulse-code-link-gutter" },
+    }]);
+    if (highlight?.follow) ed.revealLineInCenterIfOutsideViewport(line);
+  }, [highlight, mappedLines, editorReady, modelPath, value]);
 
   useEffect(() => {
     const ed = editorRef.current;

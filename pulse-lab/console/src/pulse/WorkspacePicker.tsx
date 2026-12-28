@@ -46,6 +46,7 @@ export default function WorkspacePicker({ entries, currentRoot, onChanged }: Wor
   const [name, setName] = useState("");
   const busy = opening !== undefined;
   const current = entries.find(entry => entry.root === currentRoot);
+  const recent = entries.filter(entry => !starters?.some(starter => starter.id === entry.starter));
 
   useEffect(() => {
     mounted.current = true;
@@ -90,7 +91,7 @@ export default function WorkspacePicker({ entries, currentRoot, onChanged }: Wor
   return (
     <div className="grid gap-4">
       <section aria-labelledby={starterHeading}>
-        <h2 id={starterHeading} className="mb-3 text-sm font-semibold text-[var(--muted)]">Starter workspaces</h2>
+        <h2 id={starterHeading} className="mb-3 text-sm font-semibold text-[var(--muted)]">Simulated workspaces</h2>
         {loadError ? (
           <div className="flex flex-wrap items-center gap-3 rounded-md border border-[var(--border)] bg-[var(--panel)] p-4">
             <p className="break-words text-xs text-rose-400" role="alert">{loadError}</p>
@@ -102,8 +103,9 @@ export default function WorkspacePicker({ entries, currentRoot, onChanged }: Wor
           <p className="text-sm text-[var(--muted)]">No starter workspaces are available on this host.</p>
         ) : (
           <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {starters.map(starter => (
-              <li key={starter.id} className="pl-starter">
+            {starters.map(starter => {
+              const active = current?.starter === starter.id;
+              return <li key={starter.id} aria-current={active || undefined} className="pl-starter">
                 <StarterArt id={starter.id} />
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="break-words text-base font-semibold">{starter.name}</h3>
@@ -111,26 +113,28 @@ export default function WorkspacePicker({ entries, currentRoot, onChanged }: Wor
                 </div>
                 <p className="break-words text-sm leading-relaxed text-[var(--muted)]">{starter.description}</p>
                 {starter.experiment && <p className="pl-starter__experiment">{starter.experiment}</p>}
-                <div className="mt-auto pt-2">
+                <div className="mt-auto flex flex-wrap items-center gap-2 pt-2">
                   <button type="button" disabled={busy} className={primary}
-                    aria-label={`${starter.opened ? "Resume" : "Open"} ${starter.name}`}
+                    aria-label={active ? `Open experiment in ${starter.name}` : `${starter.opened ? "Resume" : "Open"} ${starter.name}`}
                     onClick={() => void open("open_starter", { id: starter.id }, starter.id)}>
-                    {opening?.starter === starter.id ? "Opening…" : starter.opened ? "Resume workspace" : "Open workspace"}
+                    {opening?.starter === starter.id ? "Opening…" : active ? "Open experiment" : starter.opened ? "Resume workspace" : "Open workspace"}
                   </button>
+                  {active && <WorkspaceDownload project={current} className={action} disabled={busy} />}
                 </div>
                 {opening?.starter === starter.id && <p role="status" className="sr-only">Opening {starter.name}…</p>}
                 {error?.starter === starter.id && <p role="alert" className="break-words text-xs text-rose-400">{error.message}</p>}
-              </li>
-            ))}
+              </li>;
+            })}
           </ul>
         )}
       </section>
-      {browserRuntime && current?.starter && <WorkspaceDownload project={current} className={action} disabled={busy} />}
+      {browserRuntime && current?.starter && !starters?.some(starter => starter.id === current.starter) &&
+        <WorkspaceDownload project={current} className={action} disabled={busy} />}
       {browserRuntime ? <BrowserWorkspaceManager entries={entries} currentRoot={currentRoot} onChanged={onChanged} disabled={busy} /> :
-      <div className={entries.length ? "grid items-start gap-4 lg:grid-cols-2" : "grid max-w-2xl"}>
+      <div className={recent.length ? "grid items-start gap-4 lg:grid-cols-2" : "grid max-w-2xl"}>
         <div className="grid min-w-0 gap-3">
         <details className="min-w-0 rounded-lg border border-[var(--border)] bg-[var(--panel)] px-4">
-          <summary className="cursor-pointer py-4 text-sm font-semibold">Open or initialize a project folder</summary>
+          <summary className="cursor-pointer py-4 text-sm font-semibold">Open a local project folder</summary>
           <form onSubmit={openProject} className="grid gap-3">
             <div className="flex flex-wrap gap-2" aria-label="Workspace action">
               {([false, true] as const).map(option => (
@@ -142,7 +146,7 @@ export default function WorkspacePicker({ entries, currentRoot, onChanged }: Wor
                   disabled={busy}
                   onClick={() => { setInitialize(option); setError(undefined); }}
                 >
-                  {option ? "Initialize folder" : "Open existing"}
+                  {option ? "Set up a workspace" : "Open existing"}
                 </button>
               ))}
             </div>
@@ -154,27 +158,27 @@ export default function WorkspacePicker({ entries, currentRoot, onChanged }: Wor
             {initialize && (
               <>
                 <label className="grid gap-1 text-xs font-medium text-[var(--muted)]">
-                  Project name <span className="font-normal">(optional)</span>
+                  Workspace name <span className="font-normal">(optional)</span>
                   <input className={input} value={name} onChange={event => setName(event.target.value)} disabled={busy} />
                 </label>
                 <p className="text-xs text-[var(--muted)]">
-                  Initializing creates a pulse-lab.json profile. Pulse Lab uses the scripts already in your folder.
+                  Pulse Lab creates a workspace profile in your folder and uses the scripts already there.
                 </p>
               </>
             )}
             {error && error.starter === undefined && <p role="alert" className="break-words text-xs text-rose-400">{error.message}</p>}
             <button type="submit" disabled={busy || !root.trim()}
               className={`${primary} mb-4`}>
-              {busy && opening.starter === undefined ? "Opening…" : initialize ? "Initialize workspace" : "Open workspace"}
+              {busy && opening.starter === undefined ? "Opening…" : initialize ? "Set up workspace" : "Open workspace"}
             </button>
           </form>
         </details>
           <LocalWorkspaceImport entries={entries} currentRoot={currentRoot} disabled={busy} />
         </div>
-        {entries.length > 0 && (
-          <Panel title="Recent workspaces">
+        {recent.length > 0 && (
+          <Panel title="Recent local workspaces">
             <ul className="grid gap-1">
-              {entries.map(project => {
+              {recent.map(project => {
                 const current = project.root === currentRoot;
                 const details = <>
                   <span className="flex flex-wrap items-center gap-2">

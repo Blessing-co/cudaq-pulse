@@ -182,7 +182,7 @@ async function until(callback, label, timeout = 18_000) {
   throw new Error(`Timed out waiting for ${label}`);
 }
 
-const recentJob = (recipe, workspace = "", index = 0, action = "run", allPoints = false) => `new Promise((resolve, reject) => {
+const recentJob = (recipe, workspace = "", index = 0, action = "run", allPoints = false, revision = "") => `new Promise((resolve, reject) => {
   const request = indexedDB.open("cudaq-pulse-lab", 1);
   request.onerror = () => reject(request.error);
   request.onsuccess = () => {
@@ -193,7 +193,8 @@ const recentJob = (recipe, workspace = "", index = 0, action = "run", allPoints 
     jobs.onsuccess = () => {
       db.close();
       const job = jobs.result.find(item => item.status.recipe_path === ${JSON.stringify(recipe)} &&
-        item.status.action === ${JSON.stringify(action)});
+        item.status.action === ${JSON.stringify(action)} &&
+        (!${JSON.stringify(revision)} || item.source.revision === ${JSON.stringify(revision)}));
       const midpoint = job?.results[${index}];
       resolve(job && { status: job.status, points: job.results.length,
         parity: ${allPoints} ? job.results.map(row => ({
@@ -277,6 +278,29 @@ try {
   await navigate(editor.href);
   const sourceEditor = '.pulse-compiler-source [aria-label="Pulse source editor"]';
   await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(sourceEditor)}))`), "the shared Pulse source editor");
+  const autoCompile = 'input[aria-label="Auto compile"]';
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(autoCompile)})?.checked`), true,
+    "Auto compile starts enabled in a fresh browser");
+  await until(() => evaluate(`[...document.querySelectorAll('#compiler-output [role="status"]')].some(status => status.textContent === "Compiled")`),
+    "the initial automatic compilation");
+  const pulseLine = selector => until(() => evaluate(String.raw`(() => {
+    const line = [...document.querySelectorAll(${JSON.stringify(selector + " .view-line")})]
+      .find(node => /\bpulse\.drive\b/.test(node.textContent));
+    if (!line) return null;
+    const rect = (line.querySelector("span") ?? line).getBoundingClientRect();
+    return { x: rect.left + Math.min(40, rect.width / 2), y: rect.top + rect.height / 2 };
+  })()`), `the pulse drive line in ${selector}`);
+  const sourcePane = ".pulse-compiler-source";
+  const outputPane = "#compiler-output";
+  for (const [from, to] of [[sourcePane, outputPane], [outputPane, sourcePane]]) {
+    const origin = await pulseLine(from);
+    await page("Input.dispatchMouseEvent", { type: "mouseMoved", ...origin });
+    await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(to + " .pulse-code-link")})?.getClientRects().length)`),
+      `the linked pulse line in ${to}`);
+    await page("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 5 });
+  }
+  console.log("Chrome verified automatic compilation and code highlighting in both directions.");
+  await evaluate(`document.querySelector(${JSON.stringify(autoCompile)}).click()`);
   const sidebarGrip = '[aria-label="Resize workspace files"]';
   const sidebarWidth = () => evaluate('document.querySelector("#compiler-workspace-files")?.getBoundingClientRect().width');
   const initialSidebarWidth = await sidebarWidth();
@@ -307,6 +331,8 @@ try {
     new MouseEvent("dblclick", { bubbles: true }))`);
   await until(async () => await sidebarWidth() === initialSidebarWidth, "the workspace sidebar restores its default width");
   await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(sourceEditor)}))`), "the restored Pulse source editor");
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(autoCompile)})?.checked`), false,
+    "the explicit Auto compile preference survives reload");
   let edited = sharedSource;
   for (const edit of fixture.edits) {
     assert(edited.includes(edit.from), `Missing edited source input ${edit.from}`);
@@ -328,16 +354,16 @@ try {
     return browserRpc(${JSON.stringify(method)}, ${JSON.stringify(params)});
   })()`);
   const normalizedSource = text => text.replace(/\s+/g, " ").trim();
-  await until(async () => {
+  const editedSource = await until(async () => {
     const saved = await evaluate(`(async () => {
       const { browserRpc } = await import(${workspaceImport});
       return browserRpc("read_file", { path: ${JSON.stringify(sourcePath)} });
     })()`);
-    return normalizedSource(saved.text) === normalizedSource(edited);
+    return normalizedSource(saved.text) === normalizedSource(edited) && saved;
   }, "the edited Rabi source saved by the editor");
 
   await clickButton("Compile");
-  const editedCompile = await waitRun(recentJob(recipePath, "", 0, "compile"), "the edited Rabi compilation");
+  const editedCompile = await waitRun(recentJob(recipePath, "", 0, "compile", false, editedSource.revision), "the edited Rabi compilation");
   assert.equal(editedCompile.points, 1);
   assert.deepEqual(editedCompile.midpoint.point, fixture.points[0].point);
   assert.equal(sha256(editedCompile.midpoint.pulse_mlir.trim()), fixture.points[0].scheduled_mlir_sha256,

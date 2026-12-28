@@ -19,7 +19,7 @@ import {
   controlButton, controlInput, controlMuted, controlPrimary,
 } from "./ControlCompositionFields";
 import {
-  blankComposition, compositionExtension, createPart, defaultCompositionPath, exampleComposition,
+  blankComposition, compositionExtension, createPart, defaultCompositionPath, disconnectPart, exampleComposition,
   lineLabels, nextId, parseComposition, renamePart, sharedReadoutExample,
   type Composition, type CompositionPreview, type PartKind,
 } from "./controlComposition";
@@ -209,8 +209,8 @@ function DerivedSystem({ preview, document, experiment }: {
   </div>;
 }
 
-export default function ControlComposer({ workspace, experiment, onAttached, deviceCarriers }: {
-  workspace: Workspace; experiment: RecipeFile | null; onAttached?: () => void; deviceCarriers?: number[];
+export default function ControlComposer({ workspace, experiment, experimentPending = false, onAttached, deviceCarriers }: {
+  workspace: Workspace; experiment: RecipeFile | null; experimentPending?: boolean; onAttached?: () => void; deviceCarriers?: number[];
 }) {
   const [{ document, path, preset, saved }, setDraft] = useControlDraft();
   const historyPrefix = `electronics:${JSON.stringify(workspace.root)}:`;
@@ -222,6 +222,7 @@ export default function ControlComposer({ workspace, experiment, onAttached, dev
   const [chosen, setChosen] = useState("");
   const [pending, setPending] = useState<"load" | "import" | "save" | "preview" | "attach">();
   const working = useRef(false);
+  const mounted = useRef(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [filesError, setFilesError] = useState("");
@@ -252,13 +253,17 @@ export default function ControlComposer({ workspace, experiment, onAttached, dev
   const carriers = previewForDevice?.value.device?.carriers ?? deviceCarriers ?? [];
 
   useEffect(() => {
+    mounted.current = true;
     let active = true;
     rpc<Array<{ path: string }>>("list_files").then(entries => {
       if (active) setFiles(entries.map(entry => entry.path).filter(isCompositionPath).sort());
     }).catch(cause => {
       if (active) setFilesError(errorText(cause));
     });
-    return () => { active = false; };
+    return () => {
+      active = false;
+      mounted.current = false;
+    };
   }, [workspace.root]);
 
   useEffect(() => {
@@ -338,6 +343,7 @@ export default function ControlComposer({ workspace, experiment, onAttached, dev
     void work("load", async () => {
       const opened = await rpc<TextFile>("read_file", { path: file });
       const next = parseComposition(opened.text);
+      if (!mounted.current) return;
       replaceDraft({ document: next, path: opened.path, saved: {
         path: opened.path, revision: opened.revision, contents: JSON.stringify(next),
       } });
@@ -358,6 +364,7 @@ export default function ControlComposer({ workspace, experiment, onAttached, dev
     void work("import", async () => {
       if (file.size > 2 * 1024 * 1024) throw new Error("Choose an electronics file of at most 2 MiB.");
       const next = parseComposition(new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()));
+      if (!mounted.current) return;
       replaceDraft({ document: next,
         path: file.name.endsWith(compositionExtension) ? "devices/" + file.name : defaultCompositionPath,
       });
@@ -380,7 +387,9 @@ export default function ControlComposer({ workspace, experiment, onAttached, dev
     const second = carriers[1] ?? (first === 0 ? 1 : 0);
     const sample = shared ? sharedReadoutExample(first, second) : exampleComposition();
     if (!shared && first !== 0) sample.lines = sample.lines.map(line => ({ ...line, carrier: first }));
-    const samplePath = shared ? "devices/shared-readout.electronics.json" : "devices/one-carrier-feedback.electronics.json";
+    const stem = shared ? "devices/shared-readout" : "devices/one-carrier-feedback";
+    let samplePath = stem + compositionExtension;
+    for (let suffix = 2; listed.includes(samplePath); suffix += 1) samplePath = `${stem}-${suffix}${compositionExtension}`;
     replaceDraft({ document: sample, path: samplePath, preset: { path: samplePath, contents: JSON.stringify(sample) } });
     setChosen("");
     setPreview(undefined);
@@ -462,7 +471,8 @@ export default function ControlComposer({ workspace, experiment, onAttached, dev
   }
 
   function removePart(id: string) {
-    change(`remove ${id}`, { ...document, parts: document.parts.filter(item => item.id !== id) });
+    change(`remove ${id}`, disconnectPart(document, id));
+    if (selection?.kind === "parts" && selection.id === id) setSelection(undefined);
   }
 
   function connected(next: Composition, selected: WiringSelection) {
@@ -492,8 +502,8 @@ export default function ControlComposer({ workspace, experiment, onAttached, dev
       {filesError && <p className="text-xs text-[var(--pl-danger-fg)]" role="alert">{filesError}</p>}
       <div className="flex flex-wrap gap-2">
         <button type="button" className={controlButton} onClick={startBlank}>New blank composition</button>
-        <button type="button" className={controlButton} onClick={() => askToLoadExample()}>Load one-carrier feedback example</button>
-        <button type="button" className={controlButton} onClick={() => askToLoadExample(true)}>Load shared readout example</button>
+        <button type="button" className={controlButton} disabled={experimentPending} onClick={() => askToLoadExample()}>Load one-carrier feedback example</button>
+        <button type="button" className={controlButton} disabled={experimentPending} onClick={() => askToLoadExample(true)}>Load shared readout example</button>
         <label className={`${controlButton} cursor-pointer focus-within:outline`}>
           Import electronics file
           <input type="file" accept=".json,application/json" className="sr-only" onChange={event => {
@@ -570,7 +580,10 @@ export default function ControlComposer({ workspace, experiment, onAttached, dev
                 ? { ...measurement, wire: value } : measurement),
             });
             if (selection?.id === current) choose({ kind: "wires", id: value });
-          }} remove={id => change(`remove ${id} wire`, { ...document, wires: document.wires.filter(wire => wire.id !== id) })} />}
+          }} remove={id => change(`remove ${id} wire`, { ...document,
+            wires: document.wires.filter(wire => wire.id !== id),
+            measurements: document.measurements.filter(delay => delay.kind !== "wire" || delay.wire !== id),
+          })} />}
         {sheet === "measurements" && <MeasurementsEditor document={document} carriers={carriers}
           add={() => change("add measured delay", { ...document, measurements: [...document.measurements,
             { kind: "wire", wire: document.wires[0]?.id ?? "", ns: null }] })}
@@ -597,14 +610,14 @@ export default function ControlComposer({ workspace, experiment, onAttached, dev
         {browserRuntime && <a className={controlButton}
           href={`data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(document, null, 2) + "\n")}`}
           download={destination.split("/").pop() || "control.electronics.json"}>Download composition</a>}
-        <button type="button" className={controlPrimary} disabled={!document.lines.length} onClick={validate}>Derive control system</button>
+        <button type="button" className={controlPrimary} disabled={experimentPending || !document.lines.length} onClick={validate}>Derive control system</button>
         {eligible && attached !== destination && <button type="button" className={controlButton} disabled={!isSaved} onClick={attach}>Attach to experiment</button>}
       </div>
       {browserRuntime && experiment && !eligible && <p className={controlMuted}>
         Choose a browser simulator experiment with a visual Pulse graph or Pulse MLIR that still needs scheduling to attach this composition.
       </p>}
       {rustNeedsSystem && <p className={controlMuted}>Select a quantum system file for this Rust experiment to attach a composition.</p>}
-      {attached && attached === destination && !notice && <p className={controlMuted}>Attached to {experiment?.recipe.name}.</p>}
+      {isSaved && attached === destination && !notice && <p className={controlMuted}>Attached to {experiment?.recipe.name}.</p>}
       {pending && <p className={controlMuted} role="status">{
         { load: "Opening composition…", import: "Reading composition…", save: "Saving composition…", preview: "Deriving with CUDA-Q Pulse…", attach: "Validating and attaching…" }[pending]
       }</p>}

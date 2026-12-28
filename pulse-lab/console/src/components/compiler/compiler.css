@@ -97,3 +97,13 @@
 .pulse-source-mapped-line {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
+
+.pulse-code-link {
+  background: color-mix(in srgb, var(--pl-accent) 28%, transparent);
+}
+
+.pulse-code-link-gutter {
+  background: var(--pl-accent);
+  width: 3px !important;
+  margin-left: 3px;
+}

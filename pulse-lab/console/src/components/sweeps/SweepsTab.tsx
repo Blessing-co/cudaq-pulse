@@ -7,6 +7,7 @@ import ToolchainReadiness, { type ToolchainAccess } from "../../pulse/ToolchainR
 import { useExperimentStore } from "../../stores/experimentStore";
 import SweepBuilder from "./SweepBuilder";
 import SweepResults from "./SweepResults";
+import ExperimentPicker from "./ExperimentPicker";
 import "./sweeps.css";
 import RunHistory from "../history/RunHistory";
 import { activeRun, type Execution, type Recipe, type RecipeFile, type RecipeSummary, type SweepRun } from "./sweepData";
@@ -17,7 +18,7 @@ interface SweepsTabProps {
   embedded?: boolean;
   onCalibrationChange?: () => void;
   renderInspection?: (selection: ExperimentSelection) => ReactNode;
-  beforeBuilder?: (recipePicker: ReactNode) => ReactNode;
+  beforeBuilder?: ReactNode;
   toolchain?: ToolchainAccess;
   recipeRevision?: number;
 }
@@ -30,7 +31,6 @@ export interface ExperimentSelection {
   refresh: () => void;
 }
 interface HardwarePreflight { approval: string; execution: Execution; request_preview?: Record<string, unknown> }
-const input = "w-full min-w-0 max-w-full rounded-md border border-[var(--border)] bg-[var(--panel)] px-2 py-1";
 const part = "min-w-0 scroll-mt-24";
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -269,14 +269,9 @@ const SweepsTab = ({ mode = "sweeps", embedded = false, onCalibrationChange, ren
     });
   }
 
-  const picker = (
-    <label className="grid min-w-0 gap-1 text-xs text-[var(--muted)]">Experiment
-      <select className={input + " text-[var(--text)]"} value={record?.path ?? ""} disabled={busy} onChange={event => chooseRecipe(event.target.value)}>
-        {!record && <option value="">{busy ? "Loading…" : "Select an experiment"}</option>}
-        {recipes.map(recipe => <option key={recipe.path} value={recipe.path}>{recipe.name}</option>)}
-      </select>
-    </label>
-  );
+  const picker = <ExperimentPicker recipes={recipes} path={chosenRecipe ?? record?.path} busy={busy || (!matchesRequestedRecipe && Boolean(record))}
+    onChoose={chooseRecipe} />;
+  const selectedRuns = record ? runs.filter(item => item.recipe_path === record.path) : [];
 
   return (
     <div className="sweep-workspace min-w-0 space-y-6">
@@ -284,13 +279,15 @@ const SweepsTab = ({ mode = "sweeps", embedded = false, onCalibrationChange, ren
         <h1 className="text-lg font-black tracking-tight">{experimentMode ? "Experiment" : "Sweeps"}</h1>
         {record && <p className="mt-1 break-words text-sm text-[var(--muted)]">{record.recipe.name}</p>}
       </div>}
-      {beforeBuilder?.(recipes.length ? picker : null)}
+      {beforeBuilder && <>
+        <div id="templates" hidden={!recipes.length} className={`${part} max-w-md`}>{picker}</div>
+        {beforeBuilder}
+      </>}
 
       <div className={renderInspection
         ? "grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]"
         : "sweep-columns gap-4 md:gap-5 xl:gap-6"}>
         <section id={experimentMode ? "run" : "builder"} className={part}>
-          {!renderInspection && <SectionHeader label={experimentMode ? "Run Control" : "Sweep Builder"} title={experimentMode ? "Configure and execute" : "Define parameters and ranges"} />}
           {record ? (
             <SweepBuilder key={record.path + record.revision} record={record} run={executionRun} busy={busy || !matchesRequestedRecipe}
               draft={draft} executionOnly={experimentMode} historyScope={workspaceRoot}
@@ -307,9 +304,10 @@ const SweepsTab = ({ mode = "sweeps", embedded = false, onCalibrationChange, ren
                 });
               }}
               onDismissHardware={() => setHardware(null)} message={message} error={error} />
-          ) : <Panel title="Project experiments" actions={!busy && !recipes.length && <Link className="text-xs text-[var(--accent)]" to="/">Open Compiler</Link>}>
+          ) : <Panel title={recipes.length ? "Choose an experiment" : "Saved experiments"}
+            actions={!busy && !recipes.length && <Link className="text-xs text-[var(--accent)]" to="/">Open Compiler</Link>}>
             <div className="space-y-2">
-              {!beforeBuilder && recipes.length > 0 && picker}
+              {!beforeBuilder && picker}
               <p role={!busy && error ? "alert" : "status"} className="break-words text-xs text-[var(--muted)]">{busy ? "Loading experiments…" : error ?? (run ? "The recorded experiment is no longer in this workspace." : "Register an experiment in Compiler to run it here.")}</p>
             </div>
           </Panel>}
@@ -327,28 +325,13 @@ const SweepsTab = ({ mode = "sweeps", embedded = false, onCalibrationChange, ren
             const selected = runs.find(item => item.id === id);
             if (!selected) return;
             const next = new URLSearchParams({ run: id });
-            if (chosenRecipe !== null) next.set("recipe", chosenRecipe);
+            const working = chosenRecipe ?? record?.path;
+            if (working) next.set("recipe", working);
             setSearch(next);
           },
           refresh: () => setRefreshVersion(version => version + 1),
         })}
       </div>
-
-      {!experimentMode && (
-        <section id="templates" className={part}>
-          <SectionHeader label="Experiments" title="Saved in this workspace" />
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {recipes.map(recipe => (
-              <button type="button" key={recipe.path} disabled={busy} aria-pressed={recipe.path === record?.path}
-                className="min-w-0 space-y-1 rounded-md border border-[var(--border)] bg-[var(--panel)] p-3 text-left hover:border-[var(--accent)] disabled:opacity-50"
-                onClick={() => chooseRecipe(recipe.path)}>
-                <span className="block break-words text-sm font-semibold">{recipe.name}</span>
-                <span className="block break-words text-xs text-[var(--muted)]">{recipe.path}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
 
       {!renderInspection && <section id={experimentMode ? "diagnostics" : "program"} className={part}>
         <SectionHeader label="Program" title="What this experiment executes" />
@@ -372,9 +355,9 @@ const SweepsTab = ({ mode = "sweeps", embedded = false, onCalibrationChange, ren
 
       {!renderInspection && (!experimentMode || runs.length > 0) && (
         <section id="queue" className={part}>
-          <SectionHeader label="Scheduler" title="Recorded and queued runs" />
-          <Panel title="Run history">
-            <RunHistory runs={runs} selectedId={run?.id} busy={busy} onChoose={item => chooseRecipe(item.recipe_path, item)} />
+          <Panel title={experimentMode ? "Run history" : "Sweep history"}>
+            <RunHistory runs={experimentMode ? runs : selectedRuns} selectedId={run?.id} busy={busy}
+              onChoose={item => chooseRecipe(item.recipe_path, item)} />
           </Panel>
         </section>
       )}

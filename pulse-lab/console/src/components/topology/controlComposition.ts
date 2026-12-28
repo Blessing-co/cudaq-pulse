@@ -197,3 +197,26 @@ export function renamePart(doc: Composition, oldId: string, newId: string): Comp
       ...(wire.via ? { via: replace(wire.via) } : {}) })),
   };
 }
+
+export function disconnectPart(doc: Composition, id: string): Composition {
+  return {
+    ...doc,
+    parts: doc.parts.filter(part => part.id !== id).map(part => {
+      const fields = { ...part.fields };
+      for (const field of partFields[part.kind]) {
+        const value = fields[field.name];
+        if (field.type === "ref" && value === id) delete fields[field.name];
+        if (field.type === "refs" && stringList(value)) fields[field.name] = value.filter(name => name !== id);
+      }
+      return { ...part, fields };
+    }),
+    lines: doc.lines.map(line => ({
+      ...line, terminal: line.terminal === id ? "" : line.terminal, stages: line.stages.filter(stage => stage !== id),
+    })),
+    wires: doc.wires.map(wire => {
+      const next = { ...wire, source: wire.source === id ? "" : wire.source, target: wire.target === id ? "" : wire.target };
+      if (next.via === id) delete next.via;
+      return next;
+    }),
+  };
+}

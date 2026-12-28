@@ -32,6 +32,29 @@ beforeAll(() => {
 });
 afterAll(() => { vi.unstubAllGlobals(); });
 
+it("waits for the selected experiment before deriving a rack", async () => {
+  vi.mocked(rpc).mockImplementation(async method => {
+    if (method === "list_files") return [] as never;
+    if (method === "preview_control_composition") return {
+      graph: "wiring graph", explanation: "Derived 28 ns of feedback", control_system: { controllers: [{}] },
+    } as never;
+    throw new Error(method);
+  });
+  const { rerender } = render(<ControlComposer workspace={workspace} experiment={experiment} />);
+  fireEvent.click(screen.getByRole("button", { name: "Load one-carrier feedback example" }));
+  rerender(<ControlComposer workspace={workspace} experiment={null} experimentPending />);
+  expect(screen.getByRole("button", { name: "Load shared readout example" })).toBeDisabled();
+  const derive = screen.getByRole("button", { name: "Derive control system" });
+  expect(derive).toBeDisabled();
+  fireEvent.click(derive);
+  expect(rpc).not.toHaveBeenCalledWith("preview_control_composition", expect.anything());
+
+  rerender(<ControlComposer workspace={workspace} experiment={experiment} />);
+  fireEvent.click(derive);
+  await screen.findByLabelText("Timing derivation");
+  expect(rpc).toHaveBeenCalledWith("preview_control_composition", { document: exampleComposition(), recipe_path: experiment.path });
+});
+
 it("edits shared references and measured delay, derives, saves, and attaches the saved composition", async () => {
   const onAttached = vi.fn();
   const attached = { ...experiment, revision: "attached-recipe" };

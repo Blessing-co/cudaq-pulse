@@ -119,19 +119,19 @@ export default function BrowserWorkspaceManager({ entries, currentRoot, onChange
   }
 
   return <div className="grid min-w-0 items-start gap-4 lg:grid-cols-2">
-    <Panel title="New browser project">
+    <Panel title="Add a browser workspace">
       <div className="space-y-3 text-xs">
         <button type="button" className={action} disabled={blocked} aria-expanded={showConstruction}
-          aria-controls={constructionId} onClick={() => setShowConstruction(open => !open)}>Create project</button>
+          aria-controls={constructionId} onClick={() => setShowConstruction(open => !open)}>Create workspace</button>
         <section id={constructionId} aria-labelledby={`${constructionId}-title`} hidden={!showConstruction}
           className="space-y-1 rounded-md border border-[var(--pl-line)] bg-[var(--pl-surface-1)] px-3 py-2">
           <h3 id={`${constructionId}-title`} className="text-sm font-semibold">Under construction</h3>
           <p className="text-[var(--muted)]">You can start a new workspace from a project folder in the local Pulse Lab.</p>
         </section>
         <details>
-          <summary className="cursor-pointer py-1 font-semibold">Import an existing project</summary>
-          <form aria-label="Import browser project" className="space-y-3 pt-2" onSubmit={importProject}>
-            <label className="grid gap-1">Project name
+          <summary className="cursor-pointer py-1 font-semibold">Import an existing workspace</summary>
+          <form aria-label="Import browser workspace" className="space-y-3 pt-2" onSubmit={importProject}>
+            <label className="grid gap-1">Workspace name
               <input className={field} value={name} onChange={event => setName(event.target.value)} required disabled={blocked} />
             </label>
             <label className="grid gap-1">Import from
@@ -157,15 +157,15 @@ export default function BrowserWorkspaceManager({ entries, currentRoot, onChange
               {!!source.bundle.history?.length && " · browser history included"}
             </p>}
             {importError && <p role="alert" className="break-words text-[var(--danger)]">{importError}</p>}
-            <button type="submit" className={primary} disabled={blocked || !name.trim() || source?.kind !== mode}>Import project</button>
+            <button type="submit" className={primary} disabled={blocked || !name.trim() || source?.kind !== mode}>Import workspace</button>
             <p className="text-[var(--muted)]">Files and runs are stored in this browser. Imported Pulse MLIR recipes can run on the browser CPU simulator.</p>
           </form>
         </details>
       </div>
     </Panel>
 
-    <Panel title="Your browser projects">
-      {projects.length === 0 ? <p className="text-xs text-[var(--muted)]">No custom projects yet.</p> :
+    <Panel title="Saved in this browser">
+      {projects.length === 0 ? <p className="text-xs text-[var(--muted)]">No saved workspaces yet.</p> :
         <ul className="space-y-2">
           {projects.map(project => <li key={project.id} className="min-w-0 space-y-2 rounded-md border border-[var(--border)] px-3 py-2">
             <div className="flex flex-wrap items-center justify-between gap-2">

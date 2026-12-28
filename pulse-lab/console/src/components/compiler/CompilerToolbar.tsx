@@ -46,7 +46,7 @@ const CompilerToolbar = ({
       </button>
       {isCompiling && <button type="button" disabled={!canCancel} onClick={onCancel} className="text-xs text-[var(--muted)] disabled:opacity-50">Cancel</button>}
       <label className="flex cursor-pointer items-center gap-1.5 text-xs text-[var(--muted)] hover:text-[var(--text)]">
-        <input type="checkbox" checked={autoCompile} disabled={!canCompile} onChange={(e) => setAutoCompile(e.target.checked)}
+        <input type="checkbox" aria-label="Auto compile" checked={autoCompile} disabled={!canCompile} onChange={(e) => setAutoCompile(e.target.checked)}
           className="h-3.5 w-3.5 rounded border-[var(--border)] accent-[var(--accent)]" />
         Auto
       </label>

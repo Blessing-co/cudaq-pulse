@@ -3,6 +3,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Icon, type IconName } from "./icons";
+import { searchPalette } from "./paletteSearch";
 
 export interface PaletteItem {
   id: string;
@@ -32,26 +33,9 @@ function pageActions(): PaletteItem[] {
   });
 }
 
-function score(item: PaletteItem, query: string) {
-  if (!query) return 1;
-  const haystack = `${item.label} ${item.group} ${item.keywords ?? ""}`.toLowerCase();
-  const needle = query.toLowerCase().trim();
-  if (haystack.startsWith(needle)) return 100;
-  const word = haystack.indexOf(" " + needle);
-  if (word >= 0) return 80 - word / 100;
-  const contains = haystack.indexOf(needle);
-  if (contains >= 0) return 60 - contains / 100;
-  let position = 0, gaps = 0;
-  for (const character of needle.replace(/\s+/g, "")) {
-    const found = haystack.indexOf(character, position);
-    if (found < 0) return 0;
-    gaps += found - position;
-    position = found + 1;
-  }
-  return Math.max(1, 40 - gaps);
-}
-
-export default function CommandPalette({ open, onClose, items }: { open: boolean; onClose: () => void; items: PaletteItem[] }) {
+export default function CommandPalette({ open, onClose, items, loading }: {
+  open: boolean; onClose: () => void; items: PaletteItem[]; loading?: boolean;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -72,18 +56,13 @@ export default function CommandPalette({ open, onClose, items }: { open: boolean
     } else if (!open && element.open) element.close();
   }, [open]);
 
-  const results = useMemo(() => {
-    const ranked = [...dynamic, ...items]
-      .map(item => ({ item, score: score(item, query) }))
-      .filter(entry => entry.score > 0);
-    if (query) ranked.sort((a, b) => b.score - a.score);
-    return ranked.slice(0, 60).map(entry => entry.item);
-  }, [dynamic, items, query]);
+  const results = useMemo(() => searchPalette([...dynamic, ...items], query), [dynamic, items, query]);
+  const activeIndex = Math.max(0, Math.min(active, results.length - 1));
 
   useEffect(() => { setActive(0); }, [query]);
   useEffect(() => {
-    list.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [active]);
+    list.current?.querySelector<HTMLElement>(`[data-index="${activeIndex}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex, results]);
 
   function choose(item: PaletteItem | undefined) {
     if (!item) return;
@@ -98,25 +77,28 @@ export default function CommandPalette({ open, onClose, items }: { open: boolean
       <div className="pl-palette__search">
         <Icon name="search" size={18} />
         <input ref={input} role="combobox" aria-expanded="true" aria-controls={listId} aria-autocomplete="list"
-          aria-activedescendant={results[active] ? `${listId}-${active}` : undefined} aria-label="Search commands"
-          placeholder="Go to, run, or change anything…" value={query} onChange={event => setQuery(event.target.value)}
+          aria-activedescendant={results[activeIndex] ? `${listId}-${activeIndex}` : undefined} aria-label="Search workspaces, experiments, files and commands"
+          placeholder="Find an experiment, file, or command…" value={query} onChange={event => setQuery(event.target.value)}
           onKeyDown={event => {
-            if (event.key === "ArrowDown") { event.preventDefault(); setActive(index => Math.min(results.length - 1, index + 1)); }
-            else if (event.key === "ArrowUp") { event.preventDefault(); setActive(index => Math.max(0, index - 1)); }
+            if (event.nativeEvent.isComposing || !results.length) return;
+            if (event.key === "ArrowDown") { event.preventDefault(); setActive(Math.min(results.length - 1, activeIndex + 1)); }
+            else if (event.key === "ArrowUp") { event.preventDefault(); setActive(Math.max(0, activeIndex - 1)); }
             else if (event.key === "Home") { event.preventDefault(); setActive(0); }
             else if (event.key === "End") { event.preventDefault(); setActive(results.length - 1); }
-            else if (event.key === "Enter") { event.preventDefault(); choose(results[active]); }
+            else if (event.key === "Enter") { event.preventDefault(); choose(results[activeIndex]); }
           }} />
         <kbd>Esc</kbd>
       </div>
-      <ul ref={list} id={listId} role="listbox" aria-label="Commands" className="pl-palette__list">
-        {results.length === 0 && <li className="pl-palette__empty" role="presentation">No matching command. Try a tab, section, or experiment name.</li>}
+      <ul ref={list} id={listId} role="listbox" aria-label="Search results" className="pl-palette__list" aria-busy={Boolean(loading)}>
+        {results.length === 0 && <li className="pl-palette__empty" role="presentation">
+          {loading ? "Searching workspace files…" : "No matches. Try a name, file path, or action."}
+        </li>}
         {results.map((item, index) => {
           const heading = item.group !== lastGroup && !query ? item.group : "";
           lastGroup = item.group;
           return <li key={item.id} role="presentation">
             {heading && <div className="pl-palette__group" role="presentation">{heading}</div>}
-            <div id={`${listId}-${index}`} role="option" aria-selected={index === active} data-index={index}
+            <div id={`${listId}-${index}`} role="option" aria-selected={index === activeIndex} data-index={index}
               className="pl-palette__item" onPointerMove={() => setActive(index)} onClick={() => choose(item)}>
               <span className="pl-palette__icon"><Icon name={item.icon ?? "chevronRight"} size={16} /></span>
               <span className="pl-palette__label">{item.label}{item.hint && <span className="pl-palette__hint">{item.hint}</span>}</span>

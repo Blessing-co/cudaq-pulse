@@ -146,6 +146,52 @@ it("guards edits to a preset's wiring and path before switching, even when a wir
   expect(partIds()).toContain("return-cable");
 });
 
+it("gives a reloaded preset an unused filename so an existing saved copy is safe", async () => {
+  const path = "devices/one-carrier-feedback.electronics.json";
+  const second = "devices/one-carrier-feedback-2.electronics.json";
+  vi.mocked(rpc).mockImplementation(async (method, params) => {
+    if (method === "list_files") return [path, second].map(path => ({ path })) as never;
+    if (method === "create_file") return { ...params, revision: "created" } as never;
+    throw new Error(method);
+  });
+  render(<ControlComposer workspace={workspace} experiment={null} />);
+  await screen.findByRole("option", { name: path });
+  fireEvent.click(screen.getByRole("button", { name: "Load one-carrier feedback example" }));
+  const next = "devices/one-carrier-feedback-3.electronics.json";
+  expect(screen.getByLabelText("Composition path")).toHaveValue(next);
+  fireEvent.click(screen.getByRole("button", { name: "Save composition" }));
+  await screen.findByText(`Saved ${next}.`);
+  expect(rpc).toHaveBeenCalledWith("create_file", expect.objectContaining({ path: next }));
+  expect(rpc).not.toHaveBeenCalledWith("write_file", expect.anything());
+});
+
+it("does not replace the current draft when a read from a closed Device view finishes", async () => {
+  let finishRead!: () => void;
+  vi.mocked(rpc).mockImplementation(async method => {
+    if (method === "list_files") return [{ path: saved }] as never;
+    if (method === "read_file") return new Promise(resolve => {
+      finishRead = () => resolve({ path: saved, revision: "r1", text: JSON.stringify(exampleComposition()) } as never);
+    });
+    throw new Error(method);
+  });
+  function view(open: boolean) {
+    return <ControlDraftProvider>{open && <ControlComposer workspace={workspace} experiment={null} />}</ControlDraftProvider>;
+  }
+  const { rerender } = render(view(true));
+  await screen.findByRole("option", { name: saved });
+  fireEvent.change(screen.getByLabelText("Saved composition"), { target: { value: saved } });
+  fireEvent.click(screen.getByRole("button", { name: "Open composition" }));
+  expect(screen.getByText("Opening composition…")).toBeVisible();
+
+  rerender(view(false));
+  rerender(view(true));
+  await screen.findByRole("option", { name: saved });
+  fireEvent.click(screen.getByRole("button", { name: "Load shared readout example" }));
+  await act(async () => { finishRead(); });
+  expect(screen.getByLabelText("Composition path")).toHaveValue("devices/shared-readout.electronics.json");
+  expect(partIds()).toContain("return-cable");
+});
+
 it("summarizes the derived system above the timing derivation", async () => {
   render(<ControlComposer workspace={workspace} experiment={null} />);
   fireEvent.click(screen.getByRole("button", { name: "Load one-carrier feedback example" }));
@@ -163,6 +209,46 @@ it("summarizes the derived system above the timing derivation", async () => {
   expect(card("Sample rate / grid")).toHaveTextContent("2 GS/s · grid 2Grid step 1 ns");
   expect(card("Measured delays")).toHaveTextContent("28 ns1 of 1 recorded");
   expect(screen.getByLabelText("Wiring graph")).toHaveTextContent("wiring graph");
+});
+
+it("removes a cable from each signal path before deriving and restores the paths with undo", async () => {
+  render(<ControlComposer workspace={workspace} experiment={null} />);
+  await screen.findByRole("option", { name: saved });
+  fireEvent.click(screen.getByRole("button", { name: "Load one-carrier feedback example" }));
+  const parts = screen.getByRole("list", { name: "Parts" });
+  fireEvent.click(within(parts).getByRole("button", { name: /^cable / }));
+  fireEvent.click(within(screen.getByRole("group", { name: "Part cable" })).getByRole("button", { name: "Remove part" }));
+  fireEvent.click(screen.getByRole("button", { name: "Derive control system" }));
+  await screen.findByLabelText("Derived system summary");
+  const example = exampleComposition();
+  const expected = {
+    ...example,
+    parts: example.parts.filter(part => part.id !== "cable"),
+    lines: example.lines.map(line => ({ ...line, stages: [] })),
+  };
+  expect(rpc).toHaveBeenCalledWith("preview_control_composition", { document: expected });
+
+  act(() => { expect(history.undo()).toBe(true); });
+  expect(partIds()).toContain("cable");
+  fireEvent.click(screen.getByRole("button", { name: "Derive control system" }));
+  await waitFor(() => expect(rpc).toHaveBeenLastCalledWith("preview_control_composition", { document: example }));
+});
+
+it("keeps feedback-wire measurements consistent through removal and undo", async () => {
+  render(<ControlComposer workspace={workspace} experiment={null} />);
+  await screen.findByRole("option", { name: saved });
+  fireEvent.click(screen.getByRole("button", { name: "Load one-carrier feedback example" }));
+  fireEvent.click(screen.getByRole("button", { name: "Measured delays (0)" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add measured delay" }));
+  fireEvent.change(screen.getByLabelText("Measured time (ns)"), { target: { value: "28" } });
+  fireEvent.click(screen.getByRole("button", { name: "Feedback wires (1)" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove wire" }));
+  expect(screen.getByRole("button", { name: "Measured delays (0)" })).toBeInTheDocument();
+
+  act(() => { expect(history.undo()).toBe(true); });
+  fireEvent.click(screen.getByRole("button", { name: "Measured delays (1)" }));
+  expect(screen.getByLabelText("Feedback wire")).toHaveValue("feedback");
+  expect(screen.getByLabelText("Measured time (ns)")).toHaveValue(28);
 });
 
 it("badges DAC settings, part delays, and measured delays", () => {

@@ -141,7 +141,7 @@ function MappingForm({ input, run, path }: { input: WorkingInputs; run: Recorded
 
   return <div className="space-y-2">
     <p className={muted}>{code.experiment} · {file.recipe.name}</p>
-    <p className={muted}>Choose a captured measurement for each check. Run the saved experiment to capture the mapping.</p>
+    <p className={muted}>Choose an acquisition for each check in each round. Saving updates the working experiment. Run it again to capture the mapping.</p>
     <fieldset disabled={pending} className="min-w-0 space-y-2">
       <div className="flex flex-wrap items-baseline gap-2">
         <label className="flex flex-wrap items-baseline gap-2">Mapping round
@@ -225,7 +225,7 @@ function MappingLoader({ run, point, path, pointMeasurements }: MappingSource) {
 
 export default function QecReadoutMappingEditor(source: MappingSource) {
   const [opened, setOpened] = useState(false);
-  return <details className="rounded border border-[var(--border)] px-3 py-2 text-xs"
+  return <details id="qec-readout-mapping" className="scroll-mt-24 rounded border border-[var(--border)] px-3 py-2 text-xs"
     onToggle={event => { if (event.currentTarget.open) setOpened(true); }}>
     <summary className="cursor-pointer font-semibold">Map recorded readouts</summary>
     {opened && <div className="mt-2"><MappingLoader {...source} /></div>}

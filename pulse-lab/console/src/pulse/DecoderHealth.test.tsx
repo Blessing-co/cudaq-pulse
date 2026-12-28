@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { Link, MemoryRouter } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import RecordedController from "../components/controller/ControllerTab";
+import type { RecordedRun } from "../components/controller/recordedTypes";
 import DecoderHealth from "./DecoderHealth";
 import { rpc } from "./rpc";
 
@@ -196,6 +198,52 @@ describe("Decoder health workspace", () => {
     expect(screen.queryByText("decoder_rounds")).not.toBeInTheDocument();
   });
 
+  it("links the retained hardware readout point from Run to QEC and back", async () => {
+    const run: RecordedRun = {
+      id: "partner-run", action: "run", status: "succeeded", recipe_path: "experiments/partners.lab.json",
+      execution: { mode: "hardware", backend: "hardware:partner" }, results: [{ index: 3 }, { index: 7 }],
+    };
+    vi.mocked(rpc).mockImplementation(async (method, params) => {
+      if (method === "list_runs") return [run] as never;
+      if (method === "get_run") return run as never;
+      if (method === "get_point") {
+        return { index: params?.index, artifacts: params?.index === 7 ? { shot_records: {} } : {} } as never;
+      }
+      throw new Error(method);
+    });
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    try {
+      render(<MemoryRouter initialEntries={["/run?recipe=experiments%2Fworking.lab.json&run=partner-run&point=3"]}
+        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <Routes>
+          <Route path="/run" element={<RecordedController run={run} runs={[run]} loading={false} selectRun={vi.fn()} refresh={vi.fn()} />} />
+          <Route path="/qec" element={<DecoderHealth />} />
+        </Routes>
+      </MemoryRouter>);
+      const picker = screen.getByRole("combobox", { name: "Recorded point" });
+      await waitFor(() => expect(rpc).toHaveBeenCalledWith("get_point", { id: run.id, index: 3 }));
+      expect(screen.queryByRole("link", { name: "Inspect in QEC" })).not.toBeInTheDocument();
+      fireEvent.change(picker, { target: { value: "7" } });
+      const openQec = await screen.findByRole("link", { name: "Inspect in QEC" });
+      expect(openQec).toHaveAttribute("href", "/qec?run=partner-run&point=7&working_recipe=experiments%2Fworking.lab.json#decoder");
+      fireEvent.click(openQec);
+      expect(await screen.findByText("Hardware recording")).toBeInTheDocument();
+      expect(screen.getByRole("combobox", { name: "Point" })).toHaveValue("7");
+      expect(await screen.findByRole("link", { name: "Map this point’s readouts" })).toHaveAttribute(
+        "href", "/qec?run=partner-run&point=7&working_recipe=experiments%2Fworking.lab.json#qec-readout-mapping",
+      );
+      expect(screen.getByRole("link", { name: "Inspect recorded point" })).toHaveAttribute(
+        "href", "/run?run=partner-run&point=7&view=measurements&recipe=experiments%2Fworking.lab.json#measurements",
+      );
+      fireEvent.click(screen.getByText("Set up a decoder or check code"));
+      expect(screen.getByRole("link", { name: "Control electronics" })).toHaveAttribute("href", "/device#control-composition");
+      expect(screen.getByRole("link", { name: "hardware adapter" })).toHaveAttribute("href", "/device#adapters");
+      expect(rpc).not.toHaveBeenCalledWith("submit", expect.anything());
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("shows the project empty state and excludes compile jobs from the selector", async () => {
     vi.mocked(rpc).mockImplementation(async method => {
       if (method === "list_runs") return [{ id: "compile", action: "compile", status: "succeeded" }] as never;
@@ -203,6 +251,7 @@ describe("Decoder health workspace", () => {
     });
     open();
     expect(await screen.findByText("No experiment runs are recorded in this project.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Run" })).toHaveAttribute("href", "/run#run");
     expect(screen.getByRole("combobox", { name: "Run" })).toBeDisabled();
     await waitFor(() => expect(screen.queryByText("Loading recorded decoder data…")).not.toBeInTheDocument());
   });

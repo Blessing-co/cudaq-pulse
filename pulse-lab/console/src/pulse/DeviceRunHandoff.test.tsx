@@ -62,6 +62,8 @@ it("returns from a recorded device to its measurement point and the separate wor
   fireEvent.click(screen.getByRole("link", { name: "View recorded device" }));
   expect(await screen.findByText("Device source scripts/previous.py")).toBeInTheDocument();
   expect(screen.getByText(`Recorded device ${run.id}`)).toBeInTheDocument();
+  expect(screen.getByText(previous.recipe.name)).toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "Experiment" })).not.toBeInTheDocument();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
   const back = screen.getByRole("link", { name: "Return to recorded run" });

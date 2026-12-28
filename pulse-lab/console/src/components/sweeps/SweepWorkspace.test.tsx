@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import CalibrationWorkspace from "../../pulse/CalibrationWorkspace";
 import PulseCalibration from "../../pulse/PulseCalibration";
 import { rpc } from "../../pulse/rpc";
 import SweepResults from "./SweepResults";
@@ -103,6 +104,61 @@ it("keeps a pinned inspection and the working recipe independent in Run", async 
   fireEvent.click(screen.getByRole("button", { name: "Inspect earlier run" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Run experiment" })).toBeEnabled());
   expect(screen.getByRole("combobox", { name: "Experiment" })).toHaveValue(recipe.path);
+});
+
+it("keeps the default experiment selected when inspecting another experiment's run", async () => {
+  const prior = { ...slicedRun, recipe_path: "experiments/earlier.lab.json",
+    recipe: { ...slicedRun.recipe, name: "Earlier experiment" } };
+  vi.mocked(rpc).mockImplementation(async method => {
+    if (method === "workspace") return { default_recipe: recipe.path } as never;
+    if (method === "list_recipes") return [{ path: recipe.path, name: recipe.recipe.name },
+      { path: prior.recipe_path, name: prior.recipe.name }] as never;
+    if (method === "list_runs") return [prior] as never;
+    if (method === "read_recipe") return recipe as never;
+    if (method === "get_run") return prior as never;
+    throw new Error(method);
+  });
+  open("/run", <SweepsTab mode="experiment" embedded renderInspection={({ run, selectRun }) => <>
+    <p>{run?.recipe.name}</p>
+    <button type="button" onClick={() => selectRun(prior.id)}>Inspect earlier run</button>
+  </>} />);
+
+  expect(await screen.findByRole("combobox", { name: "Experiment" })).toHaveValue(recipe.path);
+  fireEvent.click(screen.getByRole("button", { name: "Inspect earlier run" }));
+  expect(await screen.findByText("Earlier experiment", { selector: "p" })).toBeInTheDocument();
+  expect(screen.getByRole("combobox", { name: "Experiment" })).toHaveValue(recipe.path);
+  expect(rpc).not.toHaveBeenCalledWith("read_recipe", { path: prior.recipe_path });
+});
+
+it("uses one calibration experiment selector and shows history only for that experiment", async () => {
+  const another = { ...recipe, path: "experiments/second.lab.json" };
+  const anotherRun = { ...slicedRun, id: "second-sweep", recipe_path: another.path };
+  const workspace = { name: "Lab", root: "/lab", default_recipe: recipe.path, environment: {} };
+  vi.mocked(rpc).mockImplementation(async (method, params) => {
+    if (method === "workspace") return workspace as never;
+    if (method === "list_recipes") return [recipe, another].map(item => ({ path: item.path, name: item.recipe.name })) as never;
+    if (method === "list_runs") return [slicedRun, anotherRun] as never;
+    if (method === "list_files" || method === "list_calibrations") return [] as never;
+    if (method === "read_recipe") return (params?.path === recipe.path ? recipe : another) as never;
+    if (method === "get_run") return (params?.id === slicedRun.id ? slicedRun : anotherRun) as never;
+    if (method === "toolchain_readiness") return { status: "ready", adapter: "python", checks: [] } as never;
+    throw new Error(method);
+  });
+  open("/calibration#templates", <CalibrationWorkspace workspace={workspace}
+    toolchain={{ version: 0, openSettings: vi.fn() }} onRecipeSaved={vi.fn()} />);
+
+  const picker = await screen.findByRole("combobox", { name: "Experiment" });
+  expect(screen.getAllByRole("combobox", { name: "Experiment" })).toHaveLength(1);
+  expect(document.getElementById("templates")).toContainElement(picker);
+  expect(screen.getByRole("option", { name: `${recipe.recipe.name} · ${recipe.path}` })).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: `${another.recipe.name} · ${another.path}` })).toBeInTheDocument();
+  const history = within(screen.getByRole("heading", { name: "Sweep history" }).closest("section")!);
+  expect(history.getByRole("button", { name: /Real experiment sweep · run/ })).toBeInTheDocument();
+  expect(history.queryByRole("button", { name: /second-sweep/ })).not.toBeInTheDocument();
+
+  fireEvent.change(picker, { target: { value: another.path } });
+  expect(await history.findByRole("button", { name: /second-sweep/ })).toBeInTheDocument();
+  expect(history.queryByRole("button", { name: /Real experiment sweep · run/ })).not.toBeInTheDocument();
 });
 
 it("suppresses fit controls when a recorded sweep belongs to a different experiment", async () => {

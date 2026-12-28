@@ -17,7 +17,7 @@ export default function RunWorkspace({ toolchain, recipeRevision }: {
       <div className="pl-page-head">
         <div>
           <h1 className="pl-page-head__title">Run</h1>
-          <p className="pl-page-head__lede">Execute the saved recipe, then step through its recorded schedule, readout and artifacts.</p>
+          <p className="pl-page-head__lede">Run an experiment and inspect its recorded schedule and readout.</p>
         </div>
       </div>
       <SweepsTab mode="experiment" embedded toolchain={toolchain} recipeRevision={recipeRevision} renderInspection={({ recipe, ...selection }) => {

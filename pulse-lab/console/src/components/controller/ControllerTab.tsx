@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import SectionHeader from "../common/SectionHeader";
 import { rpc, scopedUrl } from "../../pulse/rpc";
 import { browserRuntime } from "../../pulse/runtimeMode";
+import { decoderBranchCalls, decoderEvidencePoint, decoderMetrics, isDecoderArtifact } from "../../pulse/decoderData";
 import RecordedAcquisitionWindows from "./RecordedAcquisitionWindows";
 import RecordedDensityMatrix from "./RecordedDensityMatrix";
 import RecordedIqScatter from "./RecordedIqScatter";
@@ -290,6 +291,11 @@ export default function RecordedController({ run, runs, loading, selectRun, refr
   }, [measurementLocation]);
   const source = run ? sourceQuery(run, point, selected) : undefined;
   const graph = run ? graphQuery(run, point, selected) : null;
+  const qecPoint = run?.action === "run" && run.status === "succeeded" && point &&
+    (shotsName || names.some(isDecoderArtifact) || getArtifacts(run.artifacts).some(isDecoderArtifact) ||
+      decoderEvidencePoint(run) === point.index || decoderMetrics(point.metrics).length ||
+      decoderBranchCalls(point.branches).length) ? point.index : undefined;
+  const workingRecipe = search.get("recipe");
   const statusError = pointState?.error ?? (run?.error === undefined ? undefined : message(run.error));
   const engine = record(schedule).engine;
 
@@ -410,7 +416,15 @@ export default function RecordedController({ run, runs, loading, selectRun, refr
       </section>
 
       <section id="measurements" ref={measurementSection} className="scroll-mt-36">
-        <SectionHeader label="Measurements" title="Readout and feedback" />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <SectionHeader label="Measurements" title="Readout and feedback" />
+          {run && qecPoint !== undefined && <Link className={controlStyle} to={{
+            pathname: "/qec",
+            search: new URLSearchParams({ run: run.id, point: String(qecPoint),
+              ...(workingRecipe && { working_recipe: workingRecipe }) }).toString(),
+            hash: "decoder",
+          }}>Inspect in QEC</Link>}
+        </div>
         <div className={panelStyle + " mt-2 space-y-3"}>
           <RecordedReadoutRouting routes={readoutRoutes} />
           <RecordedSharedOutputs key={`readout:${runId}:${index}`} role="readout" outputs={readoutOutputs} />

@@ -10,7 +10,7 @@ import PulseBuilderFrame from "../../pulse/PulseBuilderFrame";
 import VisualTimeline from "./timeline/VisualTimeline";
 import { browserRuntime } from "../../pulse/runtimeMode";
 import ToolchainReadiness, { type ToolchainAccess } from "../../pulse/ToolchainReadiness";
-import SourceEditor, { GateSourceEditor, type SourceJump } from "./SourceEditor";
+import SourceEditor, { GateSourceEditor, type LineFocus, type SourceJump } from "./SourceEditor";
 import OutputPanel from "./OutputPanel";
 import ProjectJsonOutput from "./ProjectJsonOutput";
 import CompilerToolbar from "./CompilerToolbar";
@@ -38,6 +38,7 @@ const MIN_FILES_WIDTH = 160;
 const DEFAULT_FILES_WIDTH = 232;
 const MAX_FILES_WIDTH = 352;
 type PaneView = "output" | "timeline" | "json";
+type CodeFocus = { pane: "source" | "output"; focus: LineFocus };
 const isJsonFile = (path: string) => /\.(?:jsonc?|json5|jsonl|ndjson)$/i.test(path);
 const stripButton = "rounded border border-[var(--border)] px-1.5 py-0.5 text-[10px] text-[var(--muted)] hover:text-[var(--text)]";
 
@@ -89,6 +90,14 @@ const CompilerTab = ({ active = true, toolchain, savedRevision }: {
     { type: "experiment"; source: string; editing?: boolean; generated?: GeneratedRoutine }
   >();
   const [mappedLines, setMappedLines] = useState<number[]>([]);
+  const [codeFocus, setCodeFocus] = useState<CodeFocus>();
+  const focusCode = useCallback((pane: CodeFocus["pane"], focus?: LineFocus) => {
+    setCodeFocus(current => {
+      if (!focus) return current?.pane === pane ? undefined : current;
+      return current?.pane === pane && current.focus.line === focus.line && current.focus.follow === focus.follow
+        ? current : { pane, focus };
+    });
+  }, []);
   const [localJump, setLocalJump] = useState<SourceJump>();
   const jumpCounter = useRef(0);
   const isPulse = mode === "pulse";
@@ -103,6 +112,11 @@ const CompilerTab = ({ active = true, toolchain, savedRevision }: {
   const view = projectJson
     ? !hasTimeline ? "json" : selectedView?.view ?? (directJson ? "json" : "output")
     : "output";
+  const sourceHighlight = codeFocus && view === "output"
+    ? { ...codeFocus.focus, follow: codeFocus.pane === "output" && codeFocus.focus.follow } : undefined;
+  const outputHighlight = codeFocus && view === "output"
+    ? { ...codeFocus.focus, follow: codeFocus.pane === "source" && codeFocus.focus.follow } : undefined;
+  useEffect(() => setCodeFocus(undefined), [active, paneKey, view]);
   const timelineMounted = hasTimeline && !compiler.loading && selectedView?.timelineOpened;
   const hasSourceTab = !compiler.snapshot && compiler.path && !projectJson;
   const tabs = [...new Set([...openFiles, ...(hasSourceTab ? [compiler.path] : [])])];
@@ -410,7 +424,7 @@ const CompilerTab = ({ active = true, toolchain, savedRevision }: {
             {isPulse ? <SourceEditor
               path={compiler.path}
               value={sourceText} snapshot={compiler.snapshot} loading={compiler.loading} notice={compiler.notice} fontSize={editorFontSize}
-              dirty={dirty} mappedLines={mappedLines} jump={jump} builderActive={builderActive} projectJson={projectJson}
+              dirty={dirty} mappedLines={mappedLines} highlight={sourceHighlight} onLineFocus={focus => focusCode("source", focus)} jump={jump} builderActive={builderActive} projectJson={projectJson}
               toggleBuilder={toggleBuilder} onPath={openWorkingFile}
               onNewSource={() => setAuthoring({ type: "source" })}
               capturedInput={compiler.sourceInput}
@@ -457,7 +471,8 @@ const CompilerTab = ({ active = true, toolchain, savedRevision }: {
                   if (projectJson) selectPaneView("json");
                 }
               }}
-              onMappedLines={setMappedLines} onController={compiler.showController}
+              onMappedLines={setMappedLines} highlight={outputHighlight} onLineFocus={focus => focusCode("output", focus)}
+              onController={compiler.showController}
               onSaveMlir={(text, run, point) => {
                 const suffix = point === undefined ? "" : `-point-${point + 1}`;
                 setAuthoring({ type: "source", recorded: { path: `routines/scheduled-${run.id.slice(0, 8)}${suffix}.mlir`, text } });

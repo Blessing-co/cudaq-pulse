@@ -5,9 +5,11 @@ import { useExperimentStore } from "../../stores/experimentStore";
 import { rpc, scopedUrl } from "../../pulse/rpc";
 import { browserRuntime } from "../../pulse/runtimeMode";
 import { registerMlir } from "./mlirLanguage";
+import { uniqueMlirOperationLines } from "./mlirLineLinks";
 import { monacoThemeFor } from "../../pulse/monacoTheme";
 import { describeError, type Result, type Run } from "./pulseCompiler";
 import ScheduleGantt, { linkLines } from "./gantt/ScheduleGantt";
+import type { LineFocus } from "./SourceEditor";
 
 const FILTER_KEYS: Array<{ key: keyof OutputFilters; label: string }> = [
   { key: "comments", label: "Comments" },
@@ -46,6 +48,8 @@ type OutputPanelProps = {
   snapshot: string;
   onJump: (path: string, line: number, runId: string, openSnapshot: boolean, point?: number) => void;
   onMappedLines: (lines: number[]) => void;
+  highlight?: LineFocus;
+  onLineFocus?: (focus?: LineFocus) => void;
   onController: (run: Run, point?: number) => void;
   onSaveMlir: (text: string, run: Run, point?: number) => void;
 };
@@ -94,7 +98,7 @@ function mapLocation(path: string | undefined, line: unknown, run: Run): SourceL
   return { path, line: Number(line) };
 }
 
-function irLines(text: string, run: Run): OutputLine[] {
+function irLines(text: string, run: Run, workingMlir?: { path: string; text: string }): OutputLine[] {
   const lines = text.split(/\r?\n/);
   const locations = new Map<string, SourceLocation>();
   const direct = (line: string) => {
@@ -106,9 +110,12 @@ function irLines(text: string, run: Run): OutputLine[] {
     const location = alias && direct(text);
     if (alias && location) locations.set(alias, location);
   }
+  const structural = workingMlir ? uniqueMlirOperationLines(workingMlir.text, lines, run.recipe?.routine.entry) : undefined;
   return lines.map((text, index) => {
+    const line = structural?.get(index + 1);
     const alias = text.match(/\bloc\((#[\w.$-]+)\)/)?.[1];
-    return { text, number: index + 1, source: direct(text) ?? (alias ? locations.get(alias) : undefined) };
+    return { text, number: index + 1, source: direct(text) ?? (alias ? locations.get(alias) : undefined) ??
+      (workingMlir && line ? { path: workingMlir.path, line } : undefined) };
   });
 }
 
@@ -148,7 +155,7 @@ function compileTime(run?: Run) {
   return Number.isFinite(duration) && duration >= 0 ? `${(duration / 1000).toFixed(2)} s` : "";
 }
 
-const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, selectedPoint, saved, sourceText, fontSize, snapshot, onJump, onMappedLines, onController, onSaveMlir }: OutputPanelProps) => {
+const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, selectedPoint, saved, sourceText, fontSize, snapshot, onJump, onMappedLines, highlight, onLineFocus, onController, onSaveMlir }: OutputPanelProps) => {
   const filters = useCompilerStore((state) => state.filters);
   const setFilter = useCompilerStore((state) => state.setFilter);
   const theme = useExperimentStore((state) => state.theme);
@@ -159,9 +166,11 @@ const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, se
   const [selectedLine, setSelectedLine] = useState(1);
   const [copyState, setCopyState] = useState("");
   const [linked, setLinked] = useState<number | null>(null);
+  const [editorReady, setEditorReady] = useState(false);
   const editorRef = useRef<Parameters<OnMount>[0]>();
   const monacoRef = useRef<Parameters<OnMount>[1]>();
   const decorations = useRef<string[]>([]);
+  const codeDecorations = useRef<ReturnType<Parameters<OnMount>[0]["createDecorationsCollection"]>>();
   const run = result?.run;
   const routine = run?.recipe?.routine;
   const python = routine?.kind === "python" || (routine?.kind === "visual" && routine.options?.language === "python");
@@ -210,13 +219,18 @@ const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, se
     (result?.draftText !== undefined ? sourceText === result.draftText : saved && run.source_revision === revision)));
   const loadedText = artifact?.encoding === "utf-8" ? artifact.text : selected?.local && run?.schedule && selected.name === "schedule" ?
     JSON.stringify(run.schedule, null, 2) : "";
+  const linkedMlir = currentSource && /\.mlir$/i.test(source) &&
+    (selected?.name === "pulse" || selected?.name === "scheduled_mlir") ? sourceText : undefined;
   const actualLines = useMemo(() => {
     if (!run || !selected) return [];
     if (selected.name === TRACE) return traceLines(run);
     if (!loadedText) return [];
-    if (selected.language === "mlir") return irLines(loadedText, run);
+    if (selected.language === "mlir") {
+      const workingMlir = linkedMlir === undefined ? undefined : { path: source, text: linkedMlir };
+      return irLines(loadedText, run, workingMlir);
+    }
     return loadedText.split(/\r?\n/).map((text, index) => ({ text, number: index + 1 }));
-  }, [loadedText, run, selected]);
+  }, [linkedMlir, loadedText, run, selected, source]);
   const visible = useMemo(() => filteredLines(actualLines, filters, selected?.language ?? ""), [actualLines, filters, selected]);
   const plain = useMemo(() => actualLines.map(({ text }) => text).join("\n"), [actualLines]);
   const display = useMemo(() => visible.map(({ text }) => text).join("\n"), [visible]);
@@ -235,15 +249,26 @@ const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, se
   };
   const jump = useRef(onOpen);
   jump.current = onOpen;
+  const lineFocus = useRef<(line?: number, follow?: boolean) => void>();
+  lineFocus.current = (line, follow = false) => {
+    const loc = line === undefined ? undefined : visible[line - 1]?.source;
+    onLineFocus?.(currentSource && loc?.path === source ? { line: loc.line, follow } : undefined);
+  };
   const handleEditorMount: OnMount = useCallback((editor, monaco) => {
     editorRef.current = editor;
     monacoRef.current = monaco;
+    codeDecorations.current = editor.createDecorationsCollection();
+    setEditorReady(true);
     editor.onMouseMove(({ target }) => {
+      lineFocus.current?.(target.position?.lineNumber);
       const event = target.position ? lineLinks.current.toEvent.get(target.position.lineNumber) : undefined;
       setLinked(current => current === (event ?? null) ? current : event ?? null);
     });
-    editor.onMouseLeave(() => setLinked(null));
-    editor.onDidChangeCursorPosition((event) => setSelectedLine(event.position.lineNumber));
+    editor.onMouseLeave(() => { setLinked(null); lineFocus.current?.(); });
+    editor.onDidChangeCursorPosition(event => {
+      setSelectedLine(event.position.lineNumber);
+      if (event.source !== "api") lineFocus.current?.(event.position.lineNumber, true);
+    });
     editor.onMouseDown(({ target }) => {
       if (target.type === monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS && target.position) jump.current(target.position.lineNumber);
     });
@@ -260,6 +285,18 @@ const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, se
     }]);
     if (lineForLink !== undefined) editor.revealLineInCenterIfOutsideViewport(lineForLink);
   }, [lineForLink, display]);
+
+  useEffect(() => {
+    const editor = editorRef.current;
+    const match = currentSource && highlight && !notice && !assetError
+      ? visible.flatMap(({ source: loc }, index) => loc?.path === source && loc.line === highlight.line ? [index + 1] : [])
+      : [];
+    codeDecorations.current?.set(match.map(line => ({
+      range: { startLineNumber: line, startColumn: 1, endLineNumber: line, endColumn: 1 },
+      options: { isWholeLine: true, className: "pulse-code-link", linesDecorationsClassName: "pulse-code-link-gutter" },
+    })));
+    if (highlight?.follow && match.length) editor?.revealLineInCenterIfOutsideViewport(match[0]);
+  }, [assetError, currentSource, editorReady, highlight, notice, source, visible]);
 
   const message = notice ? `Compilation error:\n\n${notice}` : assetError ||
     (artifact && artifact.encoding !== "utf-8" ? `Download this recorded artifact (${artifact.size ?? 0} bytes).`
@@ -309,6 +346,7 @@ const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, se
         const line = links.toLine.get(index);
         if (line === undefined) return;
         setSelectedLine(line);
+        lineFocus.current?.(line, true);
         editorRef.current?.setPosition({ lineNumber: line, column: 1 });
         editorRef.current?.revealLineInCenter(line);
       }} />}

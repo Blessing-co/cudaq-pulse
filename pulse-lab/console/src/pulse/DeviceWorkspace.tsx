@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import WorkspaceHardwareTab from "../components/topology/WorkspaceHardwareTab";
+import ExperimentPicker from "../components/sweeps/ExperimentPicker";
 import type { RecipeFile, RecipeSummary, SweepRun } from "../components/sweeps/sweepData";
 import { useExperimentStore } from "../stores/experimentStore";
 import { rpc } from "./rpc";
@@ -99,24 +100,21 @@ export default function DeviceWorkspace({ workspace, recipeRevision, refreshWork
     <header className="pl-page-head">
       <div className="min-w-0">
         <h1 className="pl-page-head__title">Device</h1>
-        <p className="pl-page-head__lede">Target profile, topology, control electronics and hardware adapters for the selected experiment.</p>
+        <p className="pl-page-head__lede">{pinned ? "Inspect the device configuration captured by this run." :
+          "Inspect topology and configure the controls for your experiment."}</p>
       </div>
       <div className="flex flex-wrap gap-2">
-        {pinned && runPath && recipes.some(item => item.path === runPath) &&
-          <Link className="pl-button" to={{ pathname: "/device", search: new URLSearchParams({ recipe: runPath }).toString() }}>Open working device</Link>}
+        {pinned && <Link className="pl-button" to={{ pathname: "/device",
+          search: runPath ? new URLSearchParams({ recipe: runPath }).toString() : "" }}>Open working device</Link>}
         {(path || pinned) && <Link className="pl-button" to={runLink}>{pinned ? "Return to recorded run" : "Open in Run"}</Link>}
       </div>
     </header>
-    {!!recipes.length && <label className="grid max-w-md gap-1 text-xs text-[var(--pl-fg-muted)]">
-      Experiment
-      <select value={requested ?? path ?? ""} disabled={loading}
-        className="min-w-0 rounded-[var(--pl-radius-md)] border border-[var(--pl-line)] bg-[var(--pl-surface-1)] px-2 py-1.5 text-xs text-[var(--pl-fg)]"
-        onChange={event => setQuery({ recipe: event.target.value })}>
-        {(requested ?? path) && !recipes.some(item => item.path === (requested ?? path)) &&
-          <option value={requested ?? path}>{pinned ? experiment?.recipe.name : "Choose an experiment"}</option>}
-        {recipes.map(recipe => <option key={recipe.path} value={recipe.path}>{recipe.name}</option>)}
-      </select>
-    </label>}
+    {pinned ? <p className="break-words text-xs text-[var(--pl-fg-muted)]">
+      Recorded experiment <strong className="text-[var(--pl-fg)]">{pinned.recipe.name}</strong>
+    </p> : recipes.length > 0 && (!requestedRun || error) && <div className="max-w-md">
+      <ExperimentPicker recipes={recipes} path={requested ?? path} busy={loading}
+        onChoose={recipe => setQuery({ recipe })} />
+    </div>}
     {needsRackRecipe && <p className="text-xs text-[var(--pl-fg-muted)]">
       Attaching a rack needs an experiment that still runs the scheduler.{" "}
       {alternate ? <Link className="font-semibold text-[var(--pl-accent-fg)] hover:underline"
@@ -133,6 +131,7 @@ export default function DeviceWorkspace({ workspace, recipeRevision, refreshWork
       </>}
     </div>}
     <WorkspaceHardwareTab workspace={workspace} experiment={experiment ?? null} run={run ?? null} recorded={Boolean(requestedRun)}
+      experimentPending={loading || (!current && !error)}
       targetEditor={!requestedRun && browserRuntime && browserDeviceEditable && experiment && experiment.path === (requested ?? path) &&
         <BrowserDeviceSetup key={experiment.path} experiment={experiment} onSaved={reload} />}
       onAttached={reload} onAdaptersChanged={refreshWorkspace} />

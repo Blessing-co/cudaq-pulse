@@ -8,6 +8,7 @@ import QecReadoutMappingEditor from "./QecReadoutMappingEditor";
 import QecMemoryPanel from "./QecMemoryPanel";
 import RecordedDetectorRounds from "./RecordedDetectorRounds";
 import StarterDetectorPanel from "./StarterDetectorPanel";
+import PulseEvidenceGuide from "./qec/PulseEvidenceGuide";
 import { showQecOverview } from "./qec/navigation";
 import { starterDetectorFixture } from "./starterDetectors";
 import {
@@ -218,10 +219,16 @@ export default function DecoderHealth({ starter, workspaceRevision, onInterprete
   const error = listing?.error ?? runState?.error ?? pointState?.error;
   const waiting = !listing || Boolean(runId && !runState) || Boolean(pointKey && !pointState) || Boolean(evidenceKey && !evidence);
   const source = run && point ? sourceQuery(run, point) : undefined;
-  const controller = run && point ? `/run?${new URLSearchParams({ run: run.id, point: String(point.index), view: "measurements" })}#measurements` : undefined;
-  const mode = run?.execution?.mode === "hardware" ? "Hardware" : run?.execution?.mode === "simulator" ? "Simulation" : undefined;
+  const workingRecipe = search.get("working_recipe");
+  const controller = run && point ? `/run?${new URLSearchParams({
+    run: run.id, point: String(point.index), view: "measurements", ...(workingRecipe && { recipe: workingRecipe }),
+  })}#measurements` : undefined;
+  const origin = run?.execution?.mode === "hardware" ? "Hardware recording" :
+    run?.execution?.mode === "simulator" ? "Pulse simulation recording" :
+      run?.execution?.mode === "recorded" ? "Imported recording" : undefined;
   const readoutMapping = run?.recipe?.routine?.options?.qec_readouts;
   const hasShots = artifacts.includes("shot_records");
+  const mappingPath = hasShots && run?.status === "succeeded" ? run.recipe_path : undefined;
   const overviewSearch = new URLSearchParams(search);
   overviewSearch.set("overview", "1");
   function inspectionSearch() {
@@ -240,22 +247,33 @@ export default function DecoderHealth({ starter, workspaceRevision, onInterprete
     next.set("point", value);
     setSearch(next);
   }
+  let mappingSearch: string | undefined;
+  if (mappingPath && runId && point) {
+    const selection = inspectionSearch();
+    selection.set("run", runId);
+    selection.set("point", String(point.index));
+    mappingSearch = selection.toString();
+  }
 
   return <div className="min-w-0 space-y-3">
     <div id="decoder" className="scroll-mt-24 space-y-3">
       <header className="pl-page-head">
         <div className="min-w-0">
           <h1 className="pl-page-head__title">Decoder health</h1>
-          <p className="pl-page-head__lede">Detector events and recorded decoder telemetry, one run and point at a time.</p>
+          <p className="pl-page-head__lede">Inspect detector events and decoder feedback from a Pulse run. The simulation and examples use modeled faults.</p>
         </div>
         {!showOverview && <Link className={button} to={{ search: overviewSearch.toString(), hash: "detector-simulation" }}>
           Show QEC simulation
         </Link>}
       </header>
+      <PulseEvidenceGuide runPoint={controller} mappingSearch={mappingSearch} />
       {showOverview && <QecMemoryPanel key={starter ?? "workspace"} starter={starter}
         workspaceRevision={workspaceRevision} onInterpreterSettings={onInterpreterSettings} />}
       {fixture && <StarterDetectorPanel key={fixture.name} fixture={fixture} />}
-      {showOverview && <h2 className="pl-section-title pt-2">Recorded runs</h2>}
+      <div className="flex flex-wrap items-center gap-2 pt-2">
+        <h2 className="pl-section-title">Recorded runs</h2>
+        {origin && <span className="pl-badge">{origin}</span>}
+      </div>
       <div className="flex flex-wrap items-end gap-2 rounded-md border border-[var(--pl-line)] bg-[var(--pl-surface-1)] p-2.5">
         <label className={`min-w-0 grow basis-64 space-y-1 text-xs ${muted}`}>Run
           <select aria-label="Run" className={`${input} block text-[var(--pl-fg)]`} value={runId ?? ""}
@@ -278,7 +296,7 @@ export default function DecoderHealth({ starter, workspaceRevision, onInterprete
       {waiting && !error && <p role="status" className={`text-xs ${muted}`}>Loading recorded decoder data…</p>}
       {!waiting && !error && !runs.length && !runId && <div className="pl-empty">
         <p className="pl-empty__title">No experiment runs are recorded in this project.</p>
-        <p>Decoder telemetry appears here after a run records feedback calls or decoder metrics.</p>
+        <p>Record a Pulse experiment in Run to inspect its readouts or decoder feedback here.</p>
       </div>}
       {run && requestedPoint !== null && index === undefined && (
         <p role="status" className={`text-xs ${muted}`}>The requested point has no recorded result. Choose another point to inspect it.</p>
@@ -288,7 +306,7 @@ export default function DecoderHealth({ starter, workspaceRevision, onInterprete
           <dt className={cardTitle}>Run status</dt>
           <dd className="mt-1 text-sm font-semibold">{statusLabel(run.status)}</dd>
           <dd className={`mt-1 break-words text-xs ${muted}`}>
-            {[mode, run.execution?.backend === "simulator" ? undefined : run.execution?.backend, run.recipe?.target].filter(Boolean).join(" · ")}
+            {[run.execution?.backend === "simulator" ? undefined : run.execution?.backend, run.recipe?.target].filter(Boolean).join(" · ")}
           </dd>
         </div>
         <div className={card}>
@@ -309,7 +327,7 @@ export default function DecoderHealth({ starter, workspaceRevision, onInterprete
 
     <div className="grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(15rem,23%)]">
       <div id="telemetry" className="min-w-0 scroll-mt-24">
-        <Panel title="Decoder telemetry" actions={controller && <Link className={`text-xs ${link}`} to={controller}>Inspect recorded point</Link>}>
+        <Panel title="Decoder telemetry">
           <div className="space-y-3">
             {evidence?.problems.map(problem => <p role="status" key={problem} className={`break-words text-xs ${muted}`}>{problem}</p>)}
             {evidence?.report && !pointDiagnostic && <p className={`text-xs ${muted}`}>Run-wide telemetry</p>}
@@ -336,9 +354,9 @@ export default function DecoderHealth({ starter, workspaceRevision, onInterprete
             {readoutMapping !== undefined && runId && point && run?.status === "succeeded" &&
               <RecordedDetectorRounds key={`readouts:${pointKey}:${revision}`} run={runId} point={point.index}
                 mapping={readoutMapping} hasShots={hasShots} pointMeasurements={point.measurements} />}
-            {hasShots && run?.status === "succeeded" && run.recipe_path && point &&
+            {run && mappingPath && point &&
               <QecReadoutMappingEditor key={`mapping:${pointKey}:${revision}`} run={run}
-                path={run.recipe_path} point={point.index} pointMeasurements={point.measurements} />}
+                path={mappingPath} point={point.index} pointMeasurements={point.measurements} />}
           </div>
         </Panel>
       </div>

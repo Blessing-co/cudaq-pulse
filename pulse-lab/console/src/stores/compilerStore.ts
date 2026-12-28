@@ -80,12 +80,19 @@ function applyFilters(raw: string, filters: OutputFilters): string {
   return filtered.join("\n");
 }
 
+const autoCompilePreference = "pulse-console-auto-compile";
+
+function initialAutoCompile() {
+  try { return localStorage.getItem(autoCompilePreference) !== "false"; }
+  catch { return true; }
+}
+
 export const useCompilerStore = create<CompilerState>((set, get) => ({
   source: "",
   language: "cpp",
   target: "quake",
   compilerFlags: "",
-  autoCompile: false,
+  autoCompile: initialAutoCompile(),
   selectedExample: "bell_state",
 
   output: "",
@@ -110,7 +117,11 @@ export const useCompilerStore = create<CompilerState>((set, get) => ({
   setLanguage: (language) => set({ language }),
   setTarget: (target) => set({ target }),
   setCompilerFlags: (compilerFlags) => set({ compilerFlags }),
-  setAutoCompile: (autoCompile) => set({ autoCompile }),
+  setAutoCompile: (autoCompile) => {
+    try { localStorage.setItem(autoCompilePreference, String(autoCompile)); }
+    catch { /* Auto compile still works when the browser blocks preference storage. */ }
+    set({ autoCompile });
+  },
   setSelectedExample: (selectedExample) => set({ selectedExample }),
 
   setFilter: (key, value) => {

@@ -58,20 +58,31 @@ export async function smokeCompilerLayout({ url, openWorkspace, navigate, rpc, e
       return true;
     })()`), "close the browser Assistant");
 
+    assert(!await evaluate('document.querySelector(".pl-topbar button[aria-label^=Current]")'));
     assert(!await evaluate('[...document.querySelectorAll(".pl-topbar button")].some(button => button.textContent.trim() === "Import Rust recorder")'));
-    await until(() => evaluate(`(() => {
-      const search = document.querySelector('button[aria-label="Search or run a command"]');
-      if (!search) return false;
-      search.click();
-      return true;
-    })()`), "the command palette trigger");
-    await until(() => evaluate(`(() => {
-      const command = [...document.querySelectorAll('dialog[aria-label="Command palette"][open] [role="option"]')]
-        .find(item => item.querySelector(".pl-palette__label")?.firstChild?.textContent === "Import Rust recorder");
-      if (!command) return false;
-      command.click();
-      return true;
-    })()`), "the Rust recorder palette command");
+    async function searchPalette(query, expected) {
+      await until(() => evaluate(`(() => {
+        const trigger = document.querySelector('button[aria-label="Search or run a command"]');
+        if (!trigger) return false;
+        trigger.click();
+        return true;
+      })()`), "the workspace search trigger");
+      await until(() => evaluate(`(() => {
+        const search = document.querySelector('dialog[aria-label="Command palette"][open] input');
+        if (!search) return false;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(search, ${JSON.stringify(query)});
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+        return true;
+      })()`), "the workspace search input");
+      await until(() => evaluate(`document.querySelector('dialog[aria-label="Command palette"][open] [role="option"] .pl-palette__label')
+        ?.firstChild?.textContent === ${JSON.stringify(expected)}`), `the best result for ${query}`);
+      await evaluate(`document.querySelector('dialog[aria-label="Command palette"][open] input')
+        .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))`);
+    }
+
+    await searchPalette("routines chevron mlir", "chevron.mlir");
+    await until(() => evaluate(`${selectedSource} === "routines/chevron.mlir"`), "open a source file by path from workspace search");
+    await searchPalette("import rust recodrer", "Import Rust recorder");
     await until(() => evaluate(`Boolean(document.querySelector('dialog[aria-label="Import precompiled Rust recorder"][open]'))`),
       "the precompiled Rust recorder import dialog");
     await clickButton("Close");
@@ -241,7 +252,7 @@ export async function smokeBrowserWorkspaceEntry({ url, openWorkspace, rpc, eval
   await until(() => evaluate('Boolean(document.querySelector(\'button[aria-label="Open Transmons"]\'))'),
     "starter workspaces in the browser picker");
   const before = await rpc("list_workspaces");
-  await clickButton("Create project");
+  await clickButton("Create workspace");
   await until(() => evaluate(`[...document.querySelectorAll("h3")]
     .some(heading => heading.textContent === "Under construction" && heading.getClientRects().length)`),
   "the browser project construction notice");
@@ -270,7 +281,7 @@ export async function smokeBrowserWorkspaceEntry({ url, openWorkspace, rpc, eval
 
   await until(() => evaluate(`(() => {
     const disclosure = [...document.querySelectorAll("summary")]
-      .find(summary => summary.textContent === "Import an existing project");
+      .find(summary => summary.textContent === "Import an existing workspace");
     if (!disclosure) return false;
     disclosure.click();
     const input = disclosure.parentElement.querySelector("input[type=file]");
@@ -280,7 +291,7 @@ export async function smokeBrowserWorkspaceEntry({ url, openWorkspace, rpc, eval
     input.dispatchEvent(new Event("change", { bubbles: true }));
     return true;
   })()`), "the workspace import disclosure");
-  await clickButton("Import project");
+  await clickButton("Import workspace");
   const imported = await until(() => evaluate(`(() => {
     const id = new URLSearchParams(location.search).get("workspace");
     return id?.startsWith("project-") && id;

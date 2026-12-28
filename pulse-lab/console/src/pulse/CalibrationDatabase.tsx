@@ -88,9 +88,8 @@ function Details({ entry }: { entry: Entry }) {
   </div>;
 }
 
-export default function CalibrationDatabase({ workspace, showExperimentPicker = true, recipeRevision, onRecipeSaved }: {
+export default function CalibrationDatabase({ workspace, recipeRevision, onRecipeSaved }: {
   workspace: Workspace;
-  showExperimentPicker?: boolean;
   recipeRevision?: number;
   onRecipeSaved?: () => void;
 }) {
@@ -291,17 +290,9 @@ export default function CalibrationDatabase({ workspace, showExperimentPicker = 
       <button type="button" className={button} onClick={() => setReload(version => version + 1)}>Reload sources</button>
     }>
       <div className="min-w-0 space-y-4">
-        <div className="grid gap-3 md:grid-cols-2">
-          {showExperimentPicker && recipes.length > 0 && <label className={`min-w-0 space-y-1 ${quiet}`}>
-            <span className="block">Experiment</span>
-            <select className={`${field} w-full`} value={recipePath} onChange={event => selectRecipe(event.target.value)}>
-              {(!recipePath || !recipes.some(row => row.path === recipePath)) &&
-                <option value={recipePath ?? ""}>{recipe?.recipe.name ?? "Choose an experiment"}</option>}
-              {recipes.map(row => <option key={row.path} value={row.path}>{row.name}</option>)}
-            </select>
-          </label>}
+        <div className="max-w-xl">
           {!requestedRun && !!library?.files.length && <label className={`min-w-0 space-y-1 ${quiet}`}>
-            <span className="block">Database file</span>
+            <span className="block">Calibration source</span>
             <select className={`${field} w-full`} value={manualSource} onChange={event => {
               setSourceChoice({ key: contextKey, path: event.target.value }); setSelection([]); setEntry(undefined);
             }}>

@@ -149,11 +149,12 @@ function Channels({ title, channels }: { title: string; channels: HardwareChanne
 const ghz = (value?: number) => value === undefined ? undefined : `${Number(value.toPrecision(8))} GHz`;
 const hz = (value?: number) => value === undefined ? undefined : ghz(value / 1e9);
 
-export default function WorkspaceHardwareTab({ workspace, experiment, run, recorded, targetEditor, onAttached, onAdaptersChanged }: {
+export default function WorkspaceHardwareTab({ workspace, experiment, run, recorded, experimentPending, targetEditor, onAttached, onAdaptersChanged }: {
   workspace: Workspace;
   experiment: RecipeFile | null;
   run: SweepRun | null;
   recorded: boolean;
+  experimentPending?: boolean;
   targetEditor?: ReactNode;
   onAttached?: () => void;
   onAdaptersChanged?: () => void;
@@ -292,7 +293,8 @@ export default function WorkspaceHardwareTab({ workspace, experiment, run, recor
       </section>
 
       {!recorded && <section id="control-composition" className="scroll-mt-24">
-        <ControlComposer key={workspace.root} workspace={workspace} experiment={experiment} onAttached={onAttached}
+        <ControlComposer key={workspace.root} workspace={workspace} experiment={experiment}
+          experimentPending={experimentPending} onAttached={onAttached}
           deviceCarriers={target?.carriers?.flatMap(carrier => typeof carrier.id === "number" ? [carrier.id] : [])} />
       </section>}
 

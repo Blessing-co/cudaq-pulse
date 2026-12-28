@@ -18,15 +18,13 @@ export default function CalibrationWorkspace({ workspace, toolchain, recipeRevis
       <header className="pl-page-head">
         <div className="min-w-0">
           <h1 className="pl-page-head__title">Calibration</h1>
-          <p className="pl-page-head__lede">Sweep a parameter, fit the response, and promote the result as a new calibration revision.</p>
+          <p className="pl-page-head__lede">Inspect qubit calibrations and fit new measurements from sweeps.</p>
         </div>
       </header>
       <SweepsTab embedded toolchain={toolchain} recipeRevision={recipeRevision}
-        onCalibrationChange={() => setArchiveVersion(version => version + 1)} beforeBuilder={picker => <>
-        {picker && <div className="max-w-md">{picker}</div>}
-        <CalibrationDatabase workspace={workspace} showExperimentPicker={false}
-          recipeRevision={recipeRevision} onRecipeSaved={onRecipeSaved} />
-      </>} />
+        onCalibrationChange={() => setArchiveVersion(version => version + 1)}
+        beforeBuilder={<CalibrationDatabase workspace={workspace}
+          recipeRevision={recipeRevision} onRecipeSaved={onRecipeSaved} />} />
       <PulseCalibration refreshKey={archiveVersion} />
     </div>
   );

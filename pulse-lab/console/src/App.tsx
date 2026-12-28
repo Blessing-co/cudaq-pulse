@@ -21,6 +21,8 @@ import { Icon } from "./design/icons";
 import { history, useHistory } from "./design/history";
 import { useMotionPreference, type MotionPreference } from "./design/motion";
 
+type SearchRecipe = { path: string; name: string; kind?: string; source?: string; target?: string };
+
 const RunWorkspace = lazy(() => import("./pulse/RunWorkspace"));
 const DeviceWorkspace = lazy(() => import("./pulse/DeviceWorkspace"));
 const CalibrationWorkspace = lazy(() => import("./pulse/CalibrationWorkspace"));
@@ -127,9 +129,10 @@ const AppShell = () => {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [rustRecorderImportOpen, setRustRecorderImportOpen] = useState(false);
   const [paletteFiles, setPaletteFiles] = useState<string[]>([]);
+  const [paletteLoading, setPaletteLoading] = useState(false);
   const [learnTerms, setLearnTerms] = useState<Array<[string, string]>>([]);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [recipes, setRecipes] = useState<Array<{ path: string; name: string; kind?: string }>>([]);
+  const [recipes, setRecipes] = useState<SearchRecipe[]>([]);
   const [motion, setMotion] = useMotionPreference();
   const undoState = useHistory();
   const starter = entries.find(entry => entry.root === workspace?.root)?.starter;
@@ -139,7 +142,6 @@ const AppShell = () => {
   const connectionLabel = error ? "Workspace unavailable" : workspace ? (browserRuntime ? "Browser CPU" : "Connected") : loading ? "Connecting" : "No workspace open";
   const statusTone = error ? "danger" : workspace ? "success" : "warning";
   const currentRecipe = workspaceRecipe || workspace?.default_recipe || "";
-  const recipeName = recipes.find(recipe => recipe.path === currentRecipe)?.name ?? currentRecipe.split("/").pop()?.replace(/\.lab\.json$/, "");
 
   useKeyboardShortcuts();
   useEffect(restoreSweepDrafts, []);
@@ -158,7 +160,7 @@ const AppShell = () => {
   useEffect(() => {
     if (!workspaceReady) return;
     let current = true;
-    rpc<Array<{ path: string; name: string; kind?: string }>>("list_recipes").then(list => { if (current) setRecipes(list); }).catch(() => {});
+    rpc<SearchRecipe[]>("list_recipes").then(list => { if (current) setRecipes(list); }).catch(() => {});
     return () => { current = false; };
   }, [workspaceReady, recipeRevision, paletteOpen]);
 
@@ -233,8 +235,12 @@ const AppShell = () => {
   useEffect(() => {
     if (!paletteOpen) return;
     let current = true;
-    if (workspace) void rpc<Array<{ path: string }>>("list_files")
-      .then(files => { if (current) setPaletteFiles(files.map(file => file.path)); }, () => undefined);
+    if (workspace) {
+      setPaletteLoading(true);
+      void rpc<Array<{ path: string }>>("list_files").then(files => {
+        if (current) setPaletteFiles(files.map(file => file.path).filter(path => !/\.(?:lab|pulsemap)\.json$/i.test(path)));
+      }, () => undefined).finally(() => { if (current) setPaletteLoading(false); });
+    } else setPaletteLoading(false);
     void import("./config/educationGlossary")
       .then(({ GLOSSARY }) => { if (current) setLearnTerms(Object.entries(GLOSSARY).map(([topic, entry]) => [topic, entry.term])); }, () => undefined);
     return () => { current = false; };
@@ -243,40 +249,44 @@ const AppShell = () => {
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = [];
     if (workspace) {
-      if (browserRuntime) items.push({
-        id: "import-rust-recorder", group: "Files", label: "Import Rust recorder", hint: "Capture a precompiled Wasm recorder", icon: "compiler",
-        run: () => setRustRecorderImportOpen(true),
-      });
       NAV_TABS.forEach((tab, index) => items.push({
-        id: `nav:${tab.to}`, group: "Go to", label: tab.label, hint: tab.hint, icon: tab.icon, shortcut: [String(index + 1)],
+        id: `nav:${tab.to}`, group: "Go to", label: tab.label, hint: tab.hint, keywords: tab.keywords, icon: tab.icon, shortcut: [String(index + 1)],
         run: () => navigate({ pathname: tab.to, search: workspaceRecipeSearch(tab.to, workspaceRecipe) }),
       }));
       for (const [route, sections] of Object.entries(SECTION_NAV)) {
         const tab = NAV_TABS.find(item => item.to === route);
         for (const section of sections) items.push({
-          id: `section:${route}#${section.id}`, group: "Sections", label: `${tab?.label} › ${section.label}`, icon: tab?.icon,
+          id: `section:${route}#${section.id}`, group: "Sections", label: `${tab?.label} › ${section.label}`, keywords: section.keywords, icon: tab?.icon,
           run: () => navigate({ pathname: route, search: workspaceRecipeSearch(route, workspaceRecipe), hash: section.id }),
         });
       }
-      for (const recipe of recipes) items.push({
-        id: `recipe:${recipe.path}`, group: "Experiments", label: recipe.name, hint: recipe.path, icon: "wave", keywords: recipe.kind,
+      const orderedRecipes = [...recipes].sort((left, right) =>
+        Number(right.path === currentRecipe) - Number(left.path === currentRecipe));
+      for (const recipe of orderedRecipes) items.push({
+        id: `recipe:${recipe.path}`, group: "Experiments", label: recipe.name, hint: recipe.path, icon: "wave",
+        keywords: [recipe.kind, recipe.source, recipe.target].filter(Boolean).join(" "),
         run: () => {
-          const target = pathname === "/qec" ? "/run" : pathname;
+          const target = ["/", "/device", "/calibration"].includes(pathname) ? pathname : "/run";
           navigate({ pathname: target, search: new URLSearchParams({ recipe: recipe.path }).toString() });
         },
       });
       items.push({ id: "assistant", group: "Workspace", label: "Open experiment assistant", icon: "assistant", run: openAssistant });
       items.push({ id: "switch", group: "Workspace", label: "Switch workspace", icon: "folder", run: () => setWorkspaceDialogOpen(true) });
-      for (const entry of entries) if (entry.root !== workspace.root) items.push({
-        id: `workspace:${entry.id}`, group: "Workspace", label: `Open ${entry.name}`, hint: entry.starter ? "Simulated" : entry.root, icon: "folder",
-        run: () => window.location.assign(workspaceUrl(entry.id)),
-      });
       if (!browserRuntime) items.push({ id: "environment", group: "Workspace", label: "Edit project environment", icon: "settings", run: () => openSettings("") });
       for (const path of paletteFiles) items.push({
         id: `file:${path}`, group: "Files", label: path.split("/").pop() ?? path, hint: path, icon: "compiler",
         run: () => navigate({ pathname: "/", search: new URLSearchParams({ source: path }).toString() }),
       });
     }
+    for (const entry of entries) if (entry.root !== workspace?.root) items.push({
+      id: `workspace:${entry.id}`, group: "Workspaces", label: `Open ${entry.name}`, hint: entry.starter ? "Simulated" : entry.root,
+      keywords: [entry.id, entry.starter, "switch workspace"].filter(Boolean).join(" "), icon: "folder",
+      run: () => window.location.assign(workspaceUrl(entry.id, entry.starter ? "/run" : "/")),
+    });
+    if (browserRuntime && workspace) items.push({
+      id: "import-rust-recorder", group: "Files", label: "Import Rust recorder", hint: "Capture a precompiled Wasm recorder", icon: "compiler",
+      run: () => setRustRecorderImportOpen(true),
+    });
     for (const [topic, term] of learnTerms) items.push({
       id: `learn:${topic}`, group: "Learn", label: `Learn: ${term}`, icon: "assistant", run: () => setLearnTopic(topic),
     });
@@ -295,7 +305,7 @@ const AppShell = () => {
     items.push({ id: "settings", group: "Help", label: "Open settings", icon: "settings", run: () => openSettings() });
     items.push({ id: "shortcuts", group: "Help", label: "Keyboard shortcuts", icon: "keyboard", shortcut: ["?"], run: () => setShortcutsOpen(true) });
     return items;
-  }, [workspace, recipes, entries, pathname, navigate, workspaceRecipe, openAssistant, openSettings, undoState, theme, setTheme, fontScale, setFontScale, motion, setMotion,
+  }, [workspace, recipes, entries, pathname, navigate, workspaceRecipe, currentRecipe, openAssistant, openSettings, undoState, theme, setTheme, fontScale, setFontScale, motion, setMotion,
     paletteFiles, learnTerms, setLearnTopic]);
 
   const assistantControl = <button ref={assistantToggle} type="button" className="pl-topbar__button"
@@ -353,7 +363,7 @@ const AppShell = () => {
   const searchButton = <button type="button" className="pl-search" onClick={() => setPaletteOpen(true)} aria-haspopup="dialog"
     aria-label="Search or run a command" aria-keyshortcuts="Meta+K Control+K">
     <Icon name="search" size={15} />
-    <span className="pl-search__text">Search or run a command</span>
+    <span className="pl-search__text">Search workspace</span>
     <span className="pl-search__keys" aria-hidden="true"><kbd>⌘</kbd><kbd>K</kbd></span>
   </button>;
 
@@ -366,10 +376,6 @@ const AppShell = () => {
         {starter && <span className="pl-badge">Simulated</span>}</span>
       <Icon name="chevronDown" size={14} />
     </button>}
-    {workspace && recipeName && <button type="button" className="pl-context pl-context--recipe pl-hide-tablet"
-      onClick={() => setPaletteOpen(true)} aria-label={`Current experiment: ${recipeName}. Search experiments`}>
-      <Icon name="wave" size={15} /><span className="pl-context__name">{recipeName}</span>
-    </button>}
     <div className="pl-topbar__spacer" />
     {searchButton}
     {browserRuntime && workspace && <Suspense><BrowserShare path={currentRecipe || undefined} /></Suspense>}
@@ -379,9 +385,6 @@ const AppShell = () => {
   </header>;
 
   const railUtilities = <>
-    <button type="button" className="pl-rail__utility" onClick={() => setPaletteOpen(true)} aria-label="Open command palette" title="Command palette · ⌘K">
-      <Icon name="command" size={18} />
-    </button>
     <button type="button" className="pl-rail__utility" onClick={() => history.undo()} disabled={!undoState.canUndo}
       aria-label={undoState.canUndo ? `Undo ${undoState.undoLabel}` : "Nothing to undo"} title={undoState.canUndo ? `Undo ${undoState.undoLabel} · ⌘Z` : "Nothing to undo"}>
       <Icon name="undo" size={18} />
@@ -473,7 +476,7 @@ const AppShell = () => {
       )}
       <ErrorToast />
       <Toaster />
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={paletteItems} />
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={paletteItems} loading={paletteLoading} />
       <ShortcutSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       {rustRecorderImportOpen && <Suspense fallback={null}>
         <RustRecorderImport onClose={() => setRustRecorderImportOpen(false)} />
