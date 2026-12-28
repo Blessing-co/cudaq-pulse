@@ -15,8 +15,21 @@ if TYPE_CHECKING:
 
 
 _KINDS = (
-    "Reference", "Sequencer", "DAC", "ADC", "Tones", "Memory", "Discriminator",
-    "DigitalLink", "FineDelay", "Output", "Input", "Stage", "Cable", "Attenuator", "Amplifier",
+    "Reference",
+    "Sequencer",
+    "DAC",
+    "ADC",
+    "Tones",
+    "Memory",
+    "Discriminator",
+    "DigitalLink",
+    "FineDelay",
+    "Output",
+    "Input",
+    "Stage",
+    "Cable",
+    "Attenuator",
+    "Amplifier",
 )
 _REFERENCES = {
     "Sequencer": ("reference",),
@@ -139,7 +152,9 @@ def _build_parts(api, entries):
         definitions[identifier] = constructors[kind], fields, references
         dependencies.add(identifier)
         for reference in references.values():
-            dependencies.add(identifier, *(reference if isinstance(reference, tuple) else (reference,)))
+            dependencies.add(
+                identifier, *(reference if isinstance(reference, tuple) else (reference,))
+            )
 
     parts = {}
     try:
@@ -147,7 +162,11 @@ def _build_parts(api, entries):
             constructor, fields, references = definitions[identifier]
             kwargs = dict(fields)
             for key, reference in references.items():
-                kwargs[key] = [parts[item] for item in reference] if isinstance(reference, tuple) else parts[reference]
+                kwargs[key] = (
+                    [parts[item] for item in reference]
+                    if isinstance(reference, tuple)
+                    else parts[reference]
+                )
             parts[identifier] = _construct(f"Part {identifier!r}", constructor, **kwargs)
     except CycleError as error:
         cycle = " -> ".join(error.args[1])
@@ -184,7 +203,9 @@ def _build_wires(api, entries, parts):
         where = f"Wire {identifier!r}"
         source = _lookup(parts, wire["source"], f"{where}.source", "part")
         target = _lookup(parts, wire["target"], f"{where}.target", "part")
-        via = None if wire.get("via") is None else _lookup(parts, wire["via"], f"{where}.via", "part")
+        via = (
+            None if wire.get("via") is None else _lookup(parts, wire["via"], f"{where}.via", "part")
+        )
         wires[identifier] = _construct(where, api.Wire, source, target, via=via)
     return wires
 
@@ -215,18 +236,28 @@ def _measurements(api, rows, wires):
 def build_system(document: object) -> System:
     """Resolve component IDs and let CUDA-Q Pulse derive the control system."""
     document = _object(document, "Electronics document")
-    _keys(document, "Electronics document", ("version", "parts", "lines"), ("wires", "measurements"))
+    _keys(
+        document, "Electronics document", ("version", "parts", "lines"), ("wires", "measurements")
+    )
     if type(document["version"]) is not int or document["version"] != 1:
         raise ValueError("Electronics document version must be 1")
 
     from cudaq_pulse import electronics as api
 
     parts = _build_parts(api, _entries(document, "parts", ("kind", "fields")))
-    lines = _build_lines(api, _entries(document, "lines", ("kind", "carrier", "terminal", "stages")), parts)
+    lines = _build_lines(
+        api, _entries(document, "lines", ("kind", "carrier", "terminal", "stages")), parts
+    )
     wires = _build_wires(api, _entries(document, "wires", ("source", "target"), ("via",)), parts)
     measured = _measurements(api, document.get("measurements", []), wires)
-    return _construct("Electronics system", api.System, parts=parts, lines=lines,
-                      wires=list(wires.values()), measured=measured)
+    return _construct(
+        "Electronics system",
+        api.System,
+        parts=parts,
+        lines=lines,
+        wires=list(wires.values()),
+        measured=measured,
+    )
 
 
 def describe_system(system: System) -> dict[str, object]:

@@ -13,12 +13,14 @@ from unittest.mock import patch
 
 from pulselab.codex_chat import Chat, CodexError
 
-
 RECIPE_PATH = "experiments/rabi.lab.json"
 SOURCE_PATH = "routines/drive.py"
 RECIPE = {
-    "name": "Drive", "target": "transmon", "backend": "simulator",
-    "routine": {"kind": "python", "source": SOURCE_PATH}, "axes": [{"name": "amplitude"}],
+    "name": "Drive",
+    "target": "transmon",
+    "backend": "simulator",
+    "routine": {"kind": "python", "source": SOURCE_PATH},
+    "axes": [{"name": "amplitude"}],
 }
 
 
@@ -35,9 +37,16 @@ class Lab:
         if method == "read_recipe":
             return {"recipe": copy.deepcopy(self.recipe), "revision": "original"}
         if method == "read_file":
-            return {"text": (self.workspace.root / params["path"]).read_text(encoding="utf-8"), "revision": "original"}
+            return {
+                "text": (self.workspace.root / params["path"]).read_text(encoding="utf-8"),
+                "revision": "original",
+            }
         if method == "get_run":
-            return {"id": "run", "status": "succeeded", "environment": {"secret_key": "should not leave the host"}}
+            return {
+                "id": "run",
+                "status": "succeeded",
+                "environment": {"secret_key": "should not leave the host"},
+            }
         if method == "get_point":
             return {"index": params["index"], "metrics": {"population": 0.5}}
         if method in {"agent_prepare", "agent_prepare_source"}:
@@ -48,7 +57,10 @@ class Lab:
 
 class Provider:
     account = {"type": "chatgpt", "email": "private@example.test"}
-    mcp_status = {"data": [{"name": "other", "runtimeStatus": "disabled", "tools": {}}], "nextCursor": None}
+    mcp_status = {
+        "data": [{"name": "other", "runtimeStatus": "disabled", "tools": {}}],
+        "nextCursor": None,
+    }
 
     def __init__(self, executable, on_event, on_request):
         self.directory = SimpleNamespace(name="/scratch")
@@ -65,7 +77,11 @@ class Provider:
         if method == "account/read":
             return {"account": self.account}
         if method == "account/login/start":
-            return {"type": "chatgpt", "loginId": "login", "authUrl": "https://auth.openai.com/oauth/authorize"}
+            return {
+                "type": "chatgpt",
+                "loginId": "login",
+                "authUrl": "https://auth.openai.com/oauth/authorize",
+            }
         if method == "config/read":
             return {"config": {"mcp_servers": {"other": {}}}}
         if method == "thread/start":
@@ -91,8 +107,12 @@ class CodexChatTests(unittest.TestCase):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-        for path, text in ((RECIPE_PATH, json.dumps(RECIPE)), (SOURCE_PATH, "pulse source"),
-                           ("routines/private.py", "private source"), ("pulse-lab.json", "private configuration")):
+        for path, text in (
+            (RECIPE_PATH, json.dumps(RECIPE)),
+            (SOURCE_PATH, "pulse source"),
+            ("routines/private.py", "private source"),
+            ("pulse-lab.json", "private configuration"),
+        ):
             file = self.root / path
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(text, encoding="utf-8")
@@ -121,7 +141,9 @@ class CodexChatTests(unittest.TestCase):
 
     def test_provider_isolation_is_checked_before_sending_a_prompt(self):
         chat = Chat(self.lab, "codex", RECIPE_PATH, None, None)
-        chat.server.mcp_status = {"data": [{"name": "other", "runtimeStatus": "starting", "tools": {}}]}
+        chat.server.mcp_status = {
+            "data": [{"name": "other", "runtimeStatus": "starting", "tools": {}}]
+        }
         with self.assertRaisesRegex(CodexError, "could not isolate"):
             chat.send_message("Inspect the experiment.")
         self.assertNotIn("turn/start", [method for method, _ in chat.server.requests])
@@ -130,7 +152,9 @@ class CodexChatTests(unittest.TestCase):
     def test_reopening_after_account_change_requires_a_new_chat(self):
         chat = Chat(self.lab, "codex", RECIPE_PATH, None, None)
         chat.send_message("Inspect the experiment.")
-        chat.event("turn/completed", {"threadId": "thread", "turn": {"id": "turn", "status": "completed"}})
+        chat.event(
+            "turn/completed", {"threadId": "thread", "turn": {"id": "turn", "status": "completed"}}
+        )
         chat.server.account = {"type": "chatgpt", "email": "another@example.test"}
         with self.assertRaisesRegex(CodexError, "account changed"):
             chat.send_message("Continue.")
@@ -152,9 +176,16 @@ class CodexChatTests(unittest.TestCase):
         self.assertNotIn("pulse_lab_list_files", names)
 
         def call(id, tool, arguments):
-            chat.tool_call(id, "item/tool/call", {
-                "threadId": "thread", "turnId": "turn", "tool": "pulse_lab_" + tool, "arguments": arguments,
-            })
+            chat.tool_call(
+                id,
+                "item/tool/call",
+                {
+                    "threadId": "thread",
+                    "turnId": "turn",
+                    "tool": "pulse_lab_" + tool,
+                    "arguments": arguments,
+                },
+            )
 
         call(1, "read_file", {"path": "pulse-lab.json"})
         self.assertFalse(chat.server.responses[-1][1]["success"])
@@ -163,12 +194,28 @@ class CodexChatTests(unittest.TestCase):
         call(3, "get_run", {"id": "run"})
         self.assertTrue(chat.server.responses[-1][1]["success"])
         self.assertNotIn("secret_key", json.dumps(chat.server.responses[-1]))
-        call(4, "agent_prepare", {"path": RECIPE_PATH, "revision": "original", "recipe": {**RECIPE, "backend": "hardware:bench"}})
+        call(
+            4,
+            "agent_prepare",
+            {
+                "path": RECIPE_PATH,
+                "revision": "original",
+                "recipe": {**RECIPE, "backend": "hardware:bench"},
+            },
+        )
         self.assertFalse(chat.server.responses[-1][1]["success"])
-        call(45, "agent_prepare", {"path": RECIPE_PATH, "revision": "original", "recipe": {**RECIPE, "extra": None}})
+        call(
+            45,
+            "agent_prepare",
+            {"path": RECIPE_PATH, "revision": "original", "recipe": {**RECIPE, "extra": None}},
+        )
         self.assertFalse(chat.server.responses[-1][1]["success"])
 
-        arguments = {"path": RECIPE_PATH, "revision": "original", "recipe": {**RECIPE, "axes": [{"name": "amplitude", "count": 5}]}}
+        arguments = {
+            "path": RECIPE_PATH,
+            "revision": "original",
+            "recipe": {**RECIPE, "axes": [{"name": "amplitude", "count": 5}]},
+        }
         call(5, "agent_prepare", arguments)
         self.assertIsNotNone(chat.snapshot()["draft"])
         self.assertEqual(self.lab.drafts, [])
@@ -177,10 +224,21 @@ class CodexChatTests(unittest.TestCase):
         call(6, "agent_prepare", arguments)
         chat.decide_draft(True)
         self.assertEqual(self.lab.drafts, [arguments])
-        self.assertEqual(chat.snapshot()["proposals"], [{"id": "prepared", "summary": "Adjusted amplitude"}])
-        chat.event("item/agentMessage/delta", {"threadId": "thread", "turnId": "turn", "itemId": "response",
-                                               "delta": "Draft is ready."})
-        chat.event("turn/completed", {"threadId": "thread", "turn": {"id": "turn", "status": "completed"}})
+        self.assertEqual(
+            chat.snapshot()["proposals"], [{"id": "prepared", "summary": "Adjusted amplitude"}]
+        )
+        chat.event(
+            "item/agentMessage/delta",
+            {
+                "threadId": "thread",
+                "turnId": "turn",
+                "itemId": "response",
+                "delta": "Draft is ready.",
+            },
+        )
+        chat.event(
+            "turn/completed", {"threadId": "thread", "turn": {"id": "turn", "status": "completed"}}
+        )
         self.assertFalse(chat.snapshot()["busy"])
         self.assertEqual(chat.snapshot()["messages"][-1]["text"], "Draft is ready.")
         with self.assertRaises(CodexError):
@@ -199,7 +257,10 @@ class CodexChatTests(unittest.TestCase):
         for kind, path in (("python", "routines/private.py"), ("rust", SOURCE_PATH)):
             with self.subTest(kind=kind, path=path):
                 self.lab.recipe["routine"] = {"kind": kind, "source": path}
-                for tool, arguments in (("read_file", {"path": path}), ("read_recipe", {"path": RECIPE_PATH})):
+                for tool, arguments in (
+                    ("read_file", {"path": path}),
+                    ("read_recipe", {"path": RECIPE_PATH}),
+                ):
                     self.tool_call(chat, tool, arguments)
                     _, response = chat.server.responses[-1]
                     self.assertFalse(response["success"])
@@ -258,7 +319,9 @@ class CodexChatTests(unittest.TestCase):
         os.link(self.root / "pulse-lab.json", source)
         chat.decide_draft(True)
         self.assertFalse(chat.server.responses[-1][1]["success"])
-        self.assertIn("workspace configuration", chat.server.responses[-1][1]["contentItems"][0]["text"])
+        self.assertIn(
+            "workspace configuration", chat.server.responses[-1][1]["contentItems"][0]["text"]
+        )
         self.assertEqual(self.lab.drafts, [])
         source.unlink()
         source.write_text("pulse source", encoding="utf-8")

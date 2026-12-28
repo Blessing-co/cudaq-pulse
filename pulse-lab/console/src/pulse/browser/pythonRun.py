@@ -103,9 +103,19 @@ async def read_artifact(run_id, name, *, point=0):
 
 
 async def _execute_recipe(action, path, revision, point=None):
-    return json.loads(await request("execute_recipe", json.dumps({
-        "action": action, "path": path, "revision": revision, "index": point,
-    })))
+    return json.loads(
+        await request(
+            "execute_recipe",
+            json.dumps(
+                {
+                    "action": action,
+                    "path": path,
+                    "revision": revision,
+                    "index": point,
+                }
+            ),
+        )
+    )
 
 
 async def compile_experiment(path, *, point=0, revision=None):

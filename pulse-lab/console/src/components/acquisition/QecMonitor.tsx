@@ -179,6 +179,3 @@ const QecMonitor = () => {
 };
 
 export default memo(QecMonitor);
-
-
-

@@ -18,7 +18,16 @@ def _finite(value):
 
 
 def _require_rabi_amplitude_axis(axis):
-    names = {"amp", "amplitude", "driveamp", "driveamplitude", "drivegain", "rabiamplitude", "rabirate", "rabiratehz"}
+    names = {
+        "amp",
+        "amplitude",
+        "driveamp",
+        "driveamplitude",
+        "drivegain",
+        "rabiamplitude",
+        "rabirate",
+        "rabiratehz",
+    }
     if axis and axis.get("type", "float") in {"float", "integer"}:
         if axis.get("analysis_role") == "drive_amplitude" or any(
             re.sub(r"[^a-z0-9]", "", axis.get(field, "").lower()) in names
@@ -34,7 +43,7 @@ def _fit_rabi(samples):
     if len(samples) < 5 or samples[0][0] < 0 or samples[-1][0] <= 0:
         raise ValueError("A Rabi fit needs at least five distinct nonnegative amplitudes")
     x_span = samples[-1][0] - samples[0][0]
-    spacing = min(right[0] - left[0] for left, right in zip(samples, samples[1:]))
+    spacing = min(right[0] - left[0] for left, right in zip(samples, samples[1:], strict=False))
     lower = max(x_span / 5, 1.1 * spacing)
     upper = 2 * samples[-1][0]
 
@@ -45,11 +54,20 @@ def _fit_rabi(samples):
         variance = sum((value - xs) ** 2 for value in wave)
         if variance <= 1e-12:
             return math.inf, 0, 0
-        contrast = sum((value - xs) * (sample[1] - ys) for value, sample in zip(wave, samples)) / variance
+        contrast = (
+            sum(
+                (value - xs) * (sample[1] - ys)
+                for value, sample in zip(wave, samples, strict=False)
+            )
+            / variance
+        )
         if contrast <= 0:
             return math.inf, 0, 0
         offset = ys - contrast * xs
-        rss = sum((sample[1] - (offset + contrast * value)) ** 2 for value, sample in zip(wave, samples))
+        rss = sum(
+            (sample[1] - (offset + contrast * value)) ** 2
+            for value, sample in zip(wave, samples, strict=False)
+        )
         return rss, offset, contrast
 
     bounds = (lower, upper)
@@ -62,10 +80,28 @@ def _fit_rabi(samples):
     if not math.isfinite(rss) or value <= bounds[0] + step or value >= bounds[1] - step:
         raise ValueError("The sweep does not resolve a Rabi pi amplitude")
     delta = max(step, value * 1e-4)
-    curvature = (evaluate(value + delta)[0] + evaluate(value - delta)[0] - 2 * rss) / delta ** 2
-    stderr = math.sqrt(2 * rss / ((len(samples) - 3) * curvature)) if curvature > 0 and math.isfinite(curvature) else None
-    fit = [{"x": x, "observed": y, "fitted": offset + contrast * math.sin(math.pi * x / (2 * value)) ** 2} for x, y in samples]
-    return {"value": value, "stderr": stderr, "offset": offset, "contrast": contrast, "rmse": math.sqrt(rss / len(samples)), "samples": fit}
+    curvature = (evaluate(value + delta)[0] + evaluate(value - delta)[0] - 2 * rss) / delta**2
+    stderr = (
+        math.sqrt(2 * rss / ((len(samples) - 3) * curvature))
+        if curvature > 0 and math.isfinite(curvature)
+        else None
+    )
+    fit = [
+        {
+            "x": x,
+            "observed": y,
+            "fitted": offset + contrast * math.sin(math.pi * x / (2 * value)) ** 2,
+        }
+        for x, y in samples
+    ]
+    return {
+        "value": value,
+        "stderr": stderr,
+        "offset": offset,
+        "contrast": contrast,
+        "rmse": math.sqrt(rss / len(samples)),
+        "samples": fit,
+    }
 
 
 def analyze_run(run, *, metric, axis, method, point_index=None, fixed=None):
@@ -75,8 +111,11 @@ def analyze_run(run, *, metric, axis, method, point_index=None, fixed=None):
     if method not in {"peak", "rabi"}:
         raise ValueError("Analysis method must be peak or rabi")
     rows = run.get("results") or run.get("points") or []
-    candidates = [(row.get("index", index), row) for index, row in enumerate(rows)
-                  if isinstance(row, dict) and _finite(row.get("metrics", {}).get(metric))]
+    candidates = [
+        (row.get("index", index), row)
+        for index, row in enumerate(rows)
+        if isinstance(row, dict) and _finite(row.get("metrics", {}).get(metric))
+    ]
     if not candidates:
         raise ValueError(f"The run does not contain a numeric {metric!r} result")
     axes = {item["name"]: item for item in run["recipe"].get("axes", [])}
@@ -88,14 +127,26 @@ def analyze_run(run, *, metric, axis, method, point_index=None, fixed=None):
         _require_rabi_amplitude_axis(axes.get(axis))
     if fixed is not None:
         if not isinstance(fixed, dict) or any(
-            name not in axes or name == axis or (type(value) not in (str, bool) and not _finite(value))
+            name not in axes
+            or name == axis
+            or (type(value) not in (str, bool) and not _finite(value))
             for name, value in fixed.items()
         ):
-            raise ValueError("A fixed sweep slice needs scalar values on axes other than the fit axis")
-        candidates = [(index, row) for index, row in candidates if all(
-            row.get("display_point", row.get("point", {})).get(name) == value for name, value in fixed.items())]
+            raise ValueError(
+                "A fixed sweep slice needs scalar values on axes other than the fit axis"
+            )
+        candidates = [
+            (index, row)
+            for index, row in candidates
+            if all(
+                row.get("display_point", row.get("point", {})).get(name) == value
+                for name, value in fixed.items()
+            )
+        ]
         if not candidates:
-            raise ValueError(f"The selected sweep slice does not contain a numeric {metric!r} result")
+            raise ValueError(
+                f"The selected sweep slice does not contain a numeric {metric!r} result"
+            )
     best_index, best = max(candidates, key=lambda item: item[1]["metrics"][metric])
     if point_index is not None:
         chosen = next((row for index, row in candidates if index == point_index), None)
@@ -105,9 +156,17 @@ def analyze_run(run, *, metric, axis, method, point_index=None, fixed=None):
         chosen = best
     basis = chosen.get("display_point", chosen.get("point", {}))
     coordinates = best.get("display_point", best.get("point", {}))
-    result = {"point_index": best_index, "point": coordinates, "metric": metric,
-              "peak": best["metrics"][metric], "method": method, "axis": axis,
-              "unit": axes.get(axis, {}).get("unit", ""), "value": coordinates.get(axis), "stderr": None}
+    result = {
+        "point_index": best_index,
+        "point": coordinates,
+        "metric": metric,
+        "peak": best["metrics"][metric],
+        "method": method,
+        "axis": axis,
+        "unit": axes.get(axis, {}).get("unit", ""),
+        "value": coordinates.get(axis),
+        "stderr": None,
+    }
     if fixed:
         result["fixed"] = fixed
     if method == "rabi":
@@ -115,7 +174,9 @@ def analyze_run(run, *, metric, axis, method, point_index=None, fixed=None):
         samples = {}
         for _, row in candidates:
             point = row.get("display_point", row.get("point", {}))
-            if all(point.get(name) == value for name, value in fit_slice.items()) and _finite(point.get(axis)):
+            if all(point.get(name) == value for name, value in fit_slice.items()) and _finite(
+                point.get(axis)
+            ):
                 samples[point[axis]] = row["metrics"][metric]
         result |= _fit_rabi(sorted(samples.items()))
         result["fixed"] = fit_slice
@@ -129,12 +190,20 @@ class Calibrations:
         self.runner = runner
 
     def list(self):
-        records = [json.loads(path.read_text(encoding="utf-8")) for path in self.directory.glob("*.json")]
+        records = [
+            json.loads(path.read_text(encoding="utf-8")) for path in self.directory.glob("*.json")
+        ]
         return sorted(records, key=lambda record: record["created_at"], reverse=True)
 
     def _latest(self, parameter, target, backend):
-        records = [record for record in self.list() if record["parameter"] == parameter
-                   and record["target"] == target and record["backend"] == backend and record["status"] == "promoted"]
+        records = [
+            record
+            for record in self.list()
+            if record["parameter"] == parameter
+            and record["target"] == target
+            and record["backend"] == backend
+            and record["status"] == "promoted"
+        ]
         return max(records, key=lambda record: record["promoted_at"], default=None)
 
     def _path(self, id):
@@ -150,10 +219,18 @@ class Calibrations:
         run = self.runner.get(run_id)
         target, backend = run["recipe"]["target"], run["recipe"].get("backend", "simulator")
         previous = self._latest(parameter, target, backend)
-        record = {"id": uuid.uuid4().hex, "parameter": parameter, "status": "proposed", "created_at": time.time(),
-                  "run_id": run_id, "recipe_revision": run["recipe_revision"], "analysis": analysis,
-                  "base_revision": previous["id"] if previous else None,
-                  "backend": backend, "target": target}
+        record = {
+            "id": uuid.uuid4().hex,
+            "parameter": parameter,
+            "status": "proposed",
+            "created_at": time.time(),
+            "run_id": run_id,
+            "recipe_revision": run["recipe_revision"],
+            "analysis": analysis,
+            "base_revision": previous["id"] if previous else None,
+            "backend": backend,
+            "target": target,
+        }
         atomic_json(self._path(record["id"]), record)
         return record
 
@@ -167,12 +244,20 @@ class Calibrations:
             raise ValueError("This calibration proposal is already promoted")
         if record["analysis"]["method"] == "rabi":
             run = self.runner.get(record["run_id"])
-            axis = next((axis for axis in run["recipe"].get("axes", [])
-                         if axis["name"] == record["analysis"]["axis"]), None)
+            axis = next(
+                (
+                    axis
+                    for axis in run["recipe"].get("axes", [])
+                    if axis["name"] == record["analysis"]["axis"]
+                ),
+                None,
+            )
             _require_rabi_amplitude_axis(axis)
         previous = self._latest(record["parameter"], record["target"], record["backend"])
         if record["base_revision"] != (previous["id"] if previous else None):
-            raise ValueError("This parameter has a newer revision. Prepare a fresh calibration proposal.")
+            raise ValueError(
+                "This parameter has a newer revision. Prepare a fresh calibration proposal."
+            )
         record["status"] = "promoted"
         record["promoted_at"] = time.time()
         atomic_json(path, record)

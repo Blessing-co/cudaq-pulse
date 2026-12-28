@@ -64,4 +64,3 @@ describe("useWebSocket", () => {
     expect(onMessage).toHaveBeenCalledWith({ hello: "world" });
   });
 });
-

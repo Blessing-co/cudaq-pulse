@@ -22,7 +22,7 @@ const WaveformViewer = () => {
   const architecture = useExperimentStore((state) => state.architecture);
   const waveformFocus = useExperimentStore((state) => state.waveformFocus);
   const clearWaveformFocus = useExperimentStore((state) => state.clearWaveformFocus);
-  
+
   const [visibleLines, setVisibleLines] = useState<Set<string>>(new Set());
   const [isPlaying, setIsPlaying] = useState(false);
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
@@ -32,7 +32,7 @@ const WaveformViewer = () => {
   const [showReadout, setShowReadout] = useState(true);
   const [showDrive, setShowDrive] = useState(true);
   const [showReadoutOverlay, setShowReadoutOverlay] = useState(true);
-  
+
   // Refs for smooth animation without jitter
   const currentSampleRef = useRef(0);
   const displaySampleRef = useRef(0);
@@ -41,11 +41,11 @@ const WaveformViewer = () => {
   const lastTimeRef = useRef<number>();
 
   const { readoutLines, driveOnlyLines, maxSamples, sampleRateGHz } = useMemo(() => {
-    if (!schedule || !qpuModel) return { 
+    if (!schedule || !qpuModel) return {
       readoutLines: [] as DriveLineData[],
       driveOnlyLines: [] as DriveLineData[],
-      maxSamples: 0, 
-      sampleRateGHz: 2 
+      maxSamples: 0,
+      sampleRateGHz: 2
     };
 
     const driveLines: DriveLineData[] = [];
@@ -108,17 +108,17 @@ const WaveformViewer = () => {
 
   const filteredLines = useMemo(() => {
     if (viewType === "qubit") return driveOnlyLines;
-    
+
     const qubits = [...new Set(driveOnlyLines.map(l => l.qubit))].sort((a, b) => a - b);
     const coupled: DriveLineData[] = [];
-    
+
     for (const q of qubits) {
       const driveLine = driveOnlyLines.find(l => l.qubit === q);
       const readoutLine = readoutLines.find(l => l.qubit === q);
       if (showDrive && driveLine) coupled.push(driveLine);
       if (showReadout && readoutLine) coupled.push(readoutLine);
     }
-    
+
     return coupled;
   }, [viewType, showDrive, showReadout, driveOnlyLines, readoutLines]);
 
@@ -213,7 +213,7 @@ const WaveformViewer = () => {
     const timeoutId = setTimeout(() => {
       clearWaveformFocus();
     }, 300);
-    
+
     return () => clearTimeout(timeoutId);
   }, [waveformFocus, schedule, maxSamples, driveOnlyLines, clearWaveformFocus]);
 
@@ -227,18 +227,18 @@ const WaveformViewer = () => {
 
     const targetFrameTime = 16.67;
     let accumulator = 0;
-    
+
     const animate = (timestamp: number) => {
       if (lastTimeRef.current !== undefined) {
         const delta = Math.min(timestamp - lastTimeRef.current, 100);
         accumulator += delta;
-        
+
         while (accumulator >= targetFrameTime) {
           const samplesPerFrame = (sampleRateGHz * playbackSpeed) * targetFrameTime * 0.1;
           currentSampleRef.current = (currentSampleRef.current + samplesPerFrame) % maxSamples;
           accumulator -= targetFrameTime;
         }
-        
+
         const newDisplaySample = Math.round(currentSampleRef.current);
         if (newDisplaySample !== displaySampleRef.current) {
           displaySampleRef.current = newDisplaySample;

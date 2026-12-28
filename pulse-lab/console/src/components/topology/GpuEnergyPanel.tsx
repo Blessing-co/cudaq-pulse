@@ -362,6 +362,3 @@ const GpuEnergyPanel = () => {
 };
 
 export default GpuEnergyPanel;
-
-
-

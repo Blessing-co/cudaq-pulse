@@ -1,9 +1,9 @@
 /**
  * NVQConsole Pulse Types
- * 
+ *
  * These interfaces MIRROR the cudaq-pulse C++ structs exactly.
  * Do not add fields that don't exist in the C++ source.
- * 
+ *
  * Source files:
  * - pulse_schedule.h: DriveEvent, PulseSegment, PulseSchedule
  * - iq_discriminator.h: IQPoint, IQCalibrationData
@@ -157,7 +157,7 @@ export interface BackendConfig {
 // NVQConsole-specific (WebSocket streaming)
 // ============================================================================
 
-export type WSMessageType = 
+export type WSMessageType =
   | 'state_update'
   | 'measurement'
   | 'segment_complete'
@@ -209,14 +209,10 @@ export interface ExperimentResultMessage {
   error?: string;
 }
 
-export type WSMessage = 
+export type WSMessage =
   | StateUpdateMessage
   | MeasurementMessage
   | SegmentCompleteMessage
   | ExperimentCompleteMessage
   | ExperimentProgressMessage
   | ExperimentResultMessage;
-
-
-
-

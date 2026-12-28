@@ -33,7 +33,7 @@ const generateMockChannels = (): Channel[] => {
 
   const numPoints = 100;
   const x = Array.from({ length: numPoints }, (_, i) => i * 2);
-  
+
   return [
     {
       id: "ch1",
@@ -107,7 +107,7 @@ const MultiPanelGraph = () => {
   const [syncY, setSyncY] = useState(false);
   const [showLegend, setShowLegend] = useState(true);
   const [cursorX, setCursorX] = useState<number | null>(null);
-  
+
   const canvasRefs = useRef<(HTMLCanvasElement | null)[]>([]);
   const channels = useMemo(() => generateMockChannels(), []);
 
@@ -261,7 +261,7 @@ const MultiPanelGraph = () => {
       const legendY = 8;
       let legendX = padding.left + 5;
       ctx.font = "10px sans-serif";
-      
+
       panelChannels.forEach(ch => {
         ctx.fillStyle = ch.color;
         ctx.fillRect(legendX, legendY, 12, 3);
@@ -297,7 +297,7 @@ const MultiPanelGraph = () => {
     const padding = { left: 45, right: 10 };
     const plotW = rect.width - padding.left - padding.right;
     const relX = e.clientX - rect.left - padding.left;
-    
+
     if (relX >= 0 && relX <= plotW) {
       const xRange = globalXMax - globalXMin;
       const xVal = globalXMin + (relX / plotW) * xRange;
@@ -339,9 +339,9 @@ const MultiPanelGraph = () => {
               {opt.label}
             </button>
           ))}
-          
+
           <span className="text-[var(--border)]">|</span>
-          
+
           <label className="flex items-center gap-1 text-[var(--muted)] cursor-pointer">
             <input
               type="checkbox"
@@ -448,4 +448,3 @@ const MultiPanelGraph = () => {
 };
 
 export default MultiPanelGraph;
-

@@ -4,9 +4,9 @@
 """Check the selected recipe's setup without executing its project code."""
 
 import json
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 from unittest.mock import patch
 
 from pulselab.__main__ import create_example
@@ -29,7 +29,9 @@ class ToolchainReadinessTests(unittest.TestCase):
         self.profile_path.write_text(json.dumps({**profile, **fields, "environment": environment}))
 
     def readiness(self, recipe, action="run"):
-        return self.service.call("toolchain_readiness", {"path": f"experiments/{recipe}.lab.json", "action": action})
+        return self.service.call(
+            "toolchain_readiness", {"path": f"experiments/{recipe}.lab.json", "action": action}
+        )
 
     def make_executable(self, path):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -50,16 +52,22 @@ class ToolchainReadinessTests(unittest.TestCase):
         package = package_root / "cudaq_pulse"
         extension = package / "_native"
         extension.mkdir(parents=True)
-        (package / "__init__.py").write_text("raise RuntimeError('Package should not be imported')\n")
+        (package / "__init__.py").write_text(
+            "raise RuntimeError('Package should not be imported')\n"
+        )
         (extension / "_cudaq_pulse_native.cpython-311-darwin.so").touch()
-        self.write_profile({"python": "tools/bin/python3.12", "variables": {"PYTHONPATH": str(package_root)}})
+        self.write_profile(
+            {"python": "tools/bin/python3.12", "variables": {"PYTHONPATH": str(package_root)}}
+        )
         self.assertEqual(self.readiness("rabi-python")["status"], "missing")
 
         (extension / "_cudaq_pulse_native.cpython-312-darwin.so").touch()
         before = self.profile_path.read_bytes()
         readiness = self.readiness("rabi-python")
         self.assertEqual(readiness["status"], "ready")
-        self.assertEqual({check["id"] for check in readiness["checks"]}, {"python", "python_extension"})
+        self.assertEqual(
+            {check["id"] for check in readiness["checks"]}, {"python", "python_extension"}
+        )
         self.assertEqual(self.profile_path.read_bytes(), before)
         self.assertFalse((self.directory / "ran-tool").exists())
         self.assertFalse(self.service.call("list_runs"))
@@ -72,33 +80,56 @@ class ToolchainReadinessTests(unittest.TestCase):
         library.touch()
         cargo = self.project / "tools" / "bin" / "cargo"
         self.make_executable(cargo)
-        self.write_profile({"capi_library": "install/lib/libcudaq_pulse_c.so", "cargo": "tools/bin/cargo"})
+        self.write_profile(
+            {"capi_library": "install/lib/libcudaq_pulse_c.so", "cargo": "tools/bin/cargo"}
+        )
         self.assertEqual(self.readiness("rabi", "compile")["status"], "ready")
 
         readiness = self.readiness("rabi-rust")
         self.assertEqual(readiness["status"], "missing")
-        self.assertEqual([check["field"] for check in readiness["checks"] if check["status"] == "missing"], ["rust_crate"])
+        self.assertEqual(
+            [check["field"] for check in readiness["checks"] if check["status"] == "missing"],
+            ["rust_crate"],
+        )
         crate = self.project / "rust" / "cudaq-pulse"
         crate.mkdir(parents=True)
         (crate / "Cargo.toml").write_text('[package]\nname = "cudaq-pulse"\n')
-        self.write_profile({"rust_crate": "rust/cudaq-pulse", "cargo": "tools/bin/cargo",
-                            "variables": {"CUDAQ_PULSE_CAPI_LIBRARY": str(library)}})
+        self.write_profile(
+            {
+                "rust_crate": "rust/cudaq-pulse",
+                "cargo": "tools/bin/cargo",
+                "variables": {"CUDAQ_PULSE_CAPI_LIBRARY": str(library)},
+            }
+        )
         self.assertEqual(self.readiness("rabi-rust")["status"], "ready")
         self.assertFalse((self.directory / "ran-tool").exists())
 
     def test_external_workers_and_hardware_runs_keep_dependencies_unchecked(self):
         recipe = self.service.call("read_recipe", {"path": "experiments/rabi.lab.json"})["recipe"]
         recipe["routine"].update(kind="command", command=["unavailable-command"])
-        self.service.call("create_recipe", {"path": "experiments/command.lab.json", "recipe": recipe})
+        self.service.call(
+            "create_recipe", {"path": "experiments/command.lab.json", "recipe": recipe}
+        )
         self.assertEqual(self.readiness("command")["status"], "unchecked")
 
-        self.write_profile({"capi_library": "missing.dylib"}, hardware_backends={
-            "lab": {"command": ["instrument-command"], "targets": [recipe["target"]],
-                    "max_points": 153, "max_shots": 1},
-        })
+        self.write_profile(
+            {"capi_library": "missing.dylib"},
+            hardware_backends={
+                "lab": {
+                    "command": ["instrument-command"],
+                    "targets": [recipe["target"]],
+                    "max_points": 153,
+                    "max_shots": 1,
+                },
+            },
+        )
         recipe["backend"] = "hardware:lab"
         recipe["routine"].update(kind="mlir")
-        self.service.call("create_recipe", {"path": "experiments/hardware.lab.json", "recipe": recipe})
+        self.service.call(
+            "create_recipe", {"path": "experiments/hardware.lab.json", "recipe": recipe}
+        )
         self.assertEqual(self.readiness("hardware")["adapter"], "hardware")
         self.assertEqual(self.readiness("hardware")["status"], "unchecked")
-        self.assertEqual(self.readiness("hardware", "compile")["checks"][0]["field"], "capi_library")
+        self.assertEqual(
+            self.readiness("hardware", "compile")["checks"][0]["field"], "capi_library"
+        )

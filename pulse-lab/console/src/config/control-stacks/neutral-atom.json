@@ -94,4 +94,3 @@
     { "from": "camera", "to": "host", "direction": "up", "protocol": "10GbE", "active": true }
   ]
 }
-

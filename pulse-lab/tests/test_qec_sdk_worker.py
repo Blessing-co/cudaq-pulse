@@ -1,14 +1,14 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-from copy import deepcopy
 import json
 import os
+import sys
+import unittest
+from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-import sys
-import unittest
 from unittest.mock import Mock, patch
 
 from pulselab.qec_sdk_worker import _retry_with_wheel_libraries, check_decoder
@@ -33,28 +33,42 @@ class StockDecoderScopeTests(unittest.TestCase):
                 (root / library).touch()
             wheels = {
                 "cudaq-qec-cu13": SimpleNamespace(),
-                "nvidia-cuda-runtime": SimpleNamespace(files=[runtime], locate_file=lambda path: root / path),
-                "custabilizer-cu13": SimpleNamespace(files=[stabilizer], locate_file=lambda path: root / path),
+                "nvidia-cuda-runtime": SimpleNamespace(
+                    files=[runtime], locate_file=lambda path: root / path
+                ),
+                "custabilizer-cu13": SimpleNamespace(
+                    files=[stabilizer], locate_file=lambda path: root / path
+                ),
             }
-            error = ImportError("libcudart.so.13: cannot open shared object file: No such file or directory")
-            with (patch("pulselab.qec_sdk_worker.sys.platform", "linux"),
-                  patch.dict(os.environ, {"LD_LIBRARY_PATH": "/sdk/custom"}, clear=True),
-                  patch("pulselab.qec_sdk_worker._installed_wheel", side_effect=wheels.get),
-                  patch("pulselab.qec_sdk_worker.os.execve") as restart):
+            error = ImportError(
+                "libcudart.so.13: cannot open shared object file: No such file or directory"
+            )
+            with (
+                patch("pulselab.qec_sdk_worker.sys.platform", "linux"),
+                patch.dict(os.environ, {"LD_LIBRARY_PATH": "/sdk/custom"}, clear=True),
+                patch("pulselab.qec_sdk_worker._installed_wheel", side_effect=wheels.get),
+                patch("pulselab.qec_sdk_worker.os.execve") as restart,
+            ):
                 _retry_with_wheel_libraries(error)
                 executable, arguments, environment = restart.call_args.args
                 self.assertEqual(executable, sys.executable)
-                expected = getattr(sys, "orig_argv", [sys.executable, "-m", "pulselab.qec_sdk_worker"])
+                expected = getattr(
+                    sys, "orig_argv", [sys.executable, "-m", "pulselab.qec_sdk_worker"]
+                )
                 self.assertEqual(arguments, [sys.executable, *expected[1:]])
-                self.assertEqual(environment["LD_LIBRARY_PATH"],
-                                 f"/sdk/custom:{root / runtime.parent}:{root / stabilizer.parent}")
+                self.assertEqual(
+                    environment["LD_LIBRARY_PATH"],
+                    f"/sdk/custom:{root / runtime.parent}:{root / stabilizer.parent}",
+                )
                 self.assertEqual(os.environ["LD_LIBRARY_PATH"], "/sdk/custom")
                 with patch.dict(os.environ, environment, clear=True):
                     _retry_with_wheel_libraries(error)
                 restart.assert_called_once()
 
     def test_unsupported_platform_and_unrelated_sdk_errors_leave_loader_alone(self):
-        missing_runtime = ImportError("libcudart.so.13: cannot open shared object file: No such file or directory")
+        missing_runtime = ImportError(
+            "libcudart.so.13: cannot open shared object file: No such file or directory"
+        )
         with patch("pulselab.qec_sdk_worker._installed_wheel") as installed:
             with patch("pulselab.qec_sdk_worker.sys.platform", "darwin"):
                 _retry_with_wheel_libraries(missing_runtime)
@@ -70,14 +84,24 @@ class StockDecoderReportTests(unittest.TestCase):
         directory = Path(temporary.name)
         project = directory / "project"
         project.mkdir()
-        (project / "pulse-lab.json").write_text(json.dumps({"version": 1, "name": "Stock decoder check"}))
+        (project / "pulse-lab.json").write_text(
+            json.dumps({"version": 1, "name": "Stock decoder check"})
+        )
         self.service = Service(project, directory / "state")
         self.addCleanup(self.service.runs.close)
         self.report = {
-            "decoder": "single_error_lut", "code": "repetition", "qubit_count": 3,
+            "decoder": "single_error_lut",
+            "code": "repetition",
+            "qubit_count": 3,
             "checks": [[0, 1], [1, 2]],
             "cases": [
-                {"qubit": 0, "syndrome": [1, 0], "correction": [1, 2], "matched": True, "time_ns": 20},
+                {
+                    "qubit": 0,
+                    "syndrome": [1, 0],
+                    "correction": [1, 2],
+                    "matched": True,
+                    "time_ns": 20,
+                },
                 {"qubit": 1, "syndrome": [1, 1], "correction": [1], "matched": True, "time_ns": 21},
                 {"qubit": 2, "syndrome": [0, 1], "correction": [], "matched": False, "time_ns": 22},
             ],
@@ -107,16 +131,27 @@ class StockDecoderReportTests(unittest.TestCase):
             with self.subTest(environment=environment):
                 current = self.service.call("read_file", {"path": "pulse-lab.json"})
                 config = {**json.loads(current["text"]), "environment": environment}
-                self.service.call("write_file", {
-                    "path": "pulse-lab.json", "text": json.dumps(config), "revision": current["revision"],
-                })
+                self.service.call(
+                    "write_file",
+                    {
+                        "path": "pulse-lab.json",
+                        "text": json.dumps(config),
+                        "revision": current["revision"],
+                    },
+                )
                 completed = SimpleNamespace(stdout=json.dumps({"result": self.report}).encode())
                 with patch("pulselab.service.subprocess.run", return_value=completed) as launch:
-                    report = self.service.call("check_qec_decoder", {"code": "cat-qubits", "basis": "X"})
+                    report = self.service.call(
+                        "check_qec_decoder", {"code": "cat-qubits", "basis": "X"}
+                    )
                 self.assertEqual(report, self.report)
-                self.assertEqual(launch.call_args.args[0], [interpreter, "-m", "pulselab.qec_sdk_worker"])
-                self.assertEqual(self.service.call("hardware_adapters", {})["python"],
-                                 str(project / workspace_python) if environment else sys.executable)
+                self.assertEqual(
+                    launch.call_args.args[0], [interpreter, "-m", "pulselab.qec_sdk_worker"]
+                )
+                self.assertEqual(
+                    self.service.call("hardware_adapters", {})["python"],
+                    str(project / workspace_python) if environment else sys.executable,
+                )
 
     def test_missing_faults_and_inconsistent_matches_are_rejected(self):
         missing = deepcopy(self.report)
@@ -134,36 +169,78 @@ class StockDecoderReportTests(unittest.TestCase):
 
     def test_workspace_code_checks_saved_parity_and_distinguishes_logical_flips(self):
         document = {
-            "version": 1, "name": "Custom phase detector", "qubits": 2, "memory_basis": "X",
+            "version": 1,
+            "name": "Custom phase detector",
+            "qubits": 2,
+            "memory_basis": "X",
             "checks": [{"id": "X01", "basis": "X", "support": [1, 0]}],
             "logical": {"X": [0], "Z": [0, 1]},
         }
-        source = self.service.call("create_file", {"path": "qec/memory.json", "text": json.dumps(document)})
+        source = self.service.call(
+            "create_file", {"path": "qec/memory.json", "text": json.dumps(document)}
+        )
         request = {"code": "workspace", "basis": "X", "revision": source["revision"]}
         report = {
-            "decoder": "single_error_lut", "code": document["name"], "qubit_count": 2,
-            "checks": [[0, 1]], "check_ids": ["X01"], "cases": [
-                {"qubit": 0, "syndrome": [1], "correction": [0], "matched": True, "time_ns": 1, "logical_flip": False},
-                {"qubit": 1, "syndrome": [1], "correction": [0], "matched": True, "time_ns": 1, "logical_flip": True},
+            "decoder": "single_error_lut",
+            "code": document["name"],
+            "qubit_count": 2,
+            "checks": [[0, 1]],
+            "check_ids": ["X01"],
+            "cases": [
+                {
+                    "qubit": 0,
+                    "syndrome": [1],
+                    "correction": [0],
+                    "matched": True,
+                    "time_ns": 1,
+                    "logical_flip": False,
+                },
+                {
+                    "qubit": 1,
+                    "syndrome": [1],
+                    "correction": [0],
+                    "matched": True,
+                    "time_ns": 1,
+                    "logical_flip": True,
+                },
             ],
         }
-        with patch("pulselab.service.subprocess.run", return_value=SimpleNamespace(stdout=json.dumps({"result": report}))) as launch:
+        with patch(
+            "pulselab.service.subprocess.run",
+            return_value=SimpleNamespace(stdout=json.dumps({"result": report})),
+        ) as launch:
             self.assertEqual(self.service.call("check_qec_decoder", request), report)
         sent = json.loads(launch.call_args.kwargs["input"])
-        self.assertEqual(sent["workspace_code"], {
-            "code": document["name"], "qubit_count": 2, "checks": [[0, 1]], "check_ids": ["X01"], "logical": [0],
-        })
+        self.assertEqual(
+            sent["workspace_code"],
+            {
+                "code": document["name"],
+                "qubit_count": 2,
+                "checks": [[0, 1]],
+                "check_ids": ["X01"],
+                "logical": [0],
+            },
+        )
 
-        for altered in ({"check_ids": ["other"]}, {"cases": [report["cases"][0], {**report["cases"][1], "logical_flip": False}]}):
+        for altered in (
+            {"check_ids": ["other"]},
+            {"cases": [report["cases"][0], {**report["cases"][1], "logical_flip": False}]},
+        ):
             response = {"result": {**report, **altered}}
             with (
-                patch("pulselab.service.subprocess.run", return_value=SimpleNamespace(stdout=json.dumps(response))),
+                patch(
+                    "pulselab.service.subprocess.run",
+                    return_value=SimpleNamespace(stdout=json.dumps(response)),
+                ),
                 self.assertRaises(ApiError) as error,
             ):
                 self.service.call("check_qec_decoder", request)
             self.assertEqual(error.exception.code, "qec_sdk_failed")
 
-        with patch("pulselab.service.subprocess.run") as launch, self.assertRaises(ApiError) as error:
+        with (
+            patch("pulselab.service.subprocess.run") as launch,
+            self.assertRaises(ApiError) as error,
+        ):
             self.service.call("check_qec_decoder", {**request, "revision": "stale"})
         self.assertEqual(error.exception.code, "conflict")
         launch.assert_not_called()

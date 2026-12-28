@@ -3,7 +3,7 @@ import Panel from "../common/Panel";
 import LearnButton from "../common/LearnButton";
 import { EXP_OPTIMIZATION } from "../../data/experimentData";
 
-type OptimizerMethod = 
+type OptimizerMethod =
   | "nelder_mead"
   | "gradient_descent"
   | "bfgs"
@@ -124,7 +124,7 @@ const Optimizer = () => {
   const [tolerance, setTolerance] = useState(1e-6);
   const [history, setHistory] = useState<OptimizationResult[]>([]);
   const [hyperparams, setHyperparams] = useState<Record<string, number>>({});
-  
+
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const config = OPTIMIZERS[method];
@@ -143,7 +143,7 @@ const Optimizer = () => {
     const a = params.Amplitude ?? 0.5;
     const f = params.Frequency ?? 5.0;
     const p = params.Phase ?? 0;
-    
+
     // Target: a=0.8, f=5.05, p=0.5
     const cost = Math.pow(0.8 - a, 2) + 10 * Math.pow(5.05 - f, 2) + Math.pow(0.5 - p, 2);
     return cost + (Math.random() - 0.5) * 0.001; // Add noise
@@ -200,11 +200,11 @@ const Optimizer = () => {
 
   useEffect(() => {
     if (status !== "running") return;
-    
+
     const interval = setInterval(() => {
       runOptimizationRef.current();
     }, 16);
-    
+
     return () => clearInterval(interval);
   }, [status]);
 
@@ -425,7 +425,7 @@ const Optimizer = () => {
                 <input
                   type="text"
                   value={param.name}
-                  onChange={(e) => setParameters(prev => prev.map((p, i) => 
+                  onChange={(e) => setParameters(prev => prev.map((p, i) =>
                     i === idx ? { ...p, name: e.target.value } : p
                   ))}
                   disabled={status === "running"}
@@ -551,4 +551,3 @@ const Optimizer = () => {
 };
 
 export default Optimizer;
-

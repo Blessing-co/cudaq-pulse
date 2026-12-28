@@ -18,7 +18,7 @@ export const GLOSSARY: Record<string, GlossaryEntry> = {
       "T1 (energy relaxation time) measures how long a qubit maintains its excited state before decaying to ground state via spontaneous emission. It sets the fundamental timescale for quantum computation — all gate operations must complete within a fraction of T1. Typical values: 50–200 μs for transmons, 0.1–100 s for trapped ions.",
     relatedConcepts: ["t2", "decoherence", "fidelity"],
     labContext:
-      `To measure $T_1$ in the lab, **prepare the qubit in the excited state $|1\\rangle$** using a calibrated $\\pi$-pulse, then introduce a variable wait time before readout. You will observe an exponential decay of the excited-state population. 
+      `To measure $T_1$ in the lab, **prepare the qubit in the excited state $|1\\rangle$** using a calibrated $\\pi$-pulse, then introduce a variable wait time before readout. You will observe an exponential decay of the excited-state population.
 
 * **Plot $P(|1\\rangle)$** against the delay and fit it to a decaying exponential.
 * If $T_1$ suddenly drops, check for TLS defects by detuning the qubit slightly (e.g., $\\pm 50$ MHz).
@@ -101,7 +101,7 @@ export const GLOSSARY: Record<string, GlossaryEntry> = {
       `To measure anharmonicity in the lab:
 
 * **Locate $\\omega_{01}$** using standard single-tone spectroscopy.
-* **Execute a two-tone experiment**: Prepare the qubit in the $|1\\rangle$ state using a $\\pi$-pulse, then sweep a second microwave tone to pinpoint the $|1\\rangle \\rightarrow |2\\rangle$ transition at $\\omega_{12}$. 
+* **Execute a two-tone experiment**: Prepare the qubit in the $|1\\rangle$ state using a $\\pi$-pulse, then sweep a second microwave tone to pinpoint the $|1\\rangle \\rightarrow |2\\rangle$ transition at $\\omega_{12}$.
 * The anharmonicity is then simply $\\alpha = \\omega_{12} - \\omega_{01}$ (which is negative for a transmon).
 * Alternatively, $\\alpha$ can be extracted by analyzing the distortion in high-power Rabi oscillations. Beware: if $|\\alpha|$ is below 150 MHz, fast gate operations will inevitably suffer from severe leakage.`,
     keyEquations: [
@@ -195,7 +195,7 @@ export const GLOSSARY: Record<string, GlossaryEntry> = {
     typicalValues:
       `State-of-the-art single-qubit gate fidelities reliably reach **99.9% to 99.99%**. Two-qubit gates are more challenging, generally achieving **99.0% to 99.8%** in transmons and **>99.5%** in trapped ions. Measurement fidelity typically lags slightly behind, clustering in the **95% to 99.5%** range.`,
     commonPitfalls:
-      `It is crucial to remember that **Randomized Benchmarking (RB) only reports an average error rate**, often masking severe coherent errors that will devastate specific algorithmic circuits. While State Preparation and Measurement (SPAM) errors do not skew the RB decay rate, they do alter the fit offsets ($A$ and $B$). 
+      `It is crucial to remember that **Randomized Benchmarking (RB) only reports an average error rate**, often masking severe coherent errors that will devastate specific algorithmic circuits. While State Preparation and Measurement (SPAM) errors do not skew the RB decay rate, they do alter the fit offsets ($A$ and $B$).
 
 If you observe a distinct bump or kink in your RB decay curve, you are likely suffering from **state leakage or non-Markovian noise**. Furthermore, interleaved RB can dangerously underestimate gate errors if the target gate introduces different noise correlations than the surrounding reference Cliffords.`,
     references: [

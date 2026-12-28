@@ -473,6 +473,3 @@ const TrapEditor = () => {
 };
 
 export default TrapEditor;
-
-
-

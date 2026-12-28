@@ -72,4 +72,3 @@ const PopulationMonitor = () => {
 };
 
 export default memo(PopulationMonitor);
-

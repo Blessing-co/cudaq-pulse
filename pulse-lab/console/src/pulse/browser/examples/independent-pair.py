@@ -5,7 +5,12 @@ import cudaq_pulse as pulse
 
 
 @pulse.kernel(schedule="asap")
-def independent_pair(left: pulse.Qudit, right: pulse.Qudit, left_amplitude: float = 0.125, right_amplitude: float = 0.25):
+def independent_pair(
+    left: pulse.Qudit,
+    right: pulse.Qudit,
+    left_amplitude: float = 0.125,
+    right_amplitude: float = 0.25,
+):
     left_port = get_drive_line(left)
     right_port = get_drive_line(right)
     drive(left_port, square(8, left_amplitude))

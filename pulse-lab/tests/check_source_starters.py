@@ -4,16 +4,15 @@
 """Compile and simulate the shipped source experiments with an installed Pulse profile."""
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import json
 import math
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from pulselab.starters import STARTERS, read_toolchain
 from pulselab.workspace import WorkspaceError
 from pulselab.workspace_registry import WorkspaceRegistry
-
 
 EXPECTED_DURATIONS_NS = {
     "transmons": {"lattice-rabi": 24, "lattice-ramsey": 108},
@@ -30,10 +29,14 @@ def run_recipe(service, path, family, duration=None):
     if routine["options"].get("compile_only") is True:
         return compile_transport(service, path, recipe)
     language = routine["options"].get("language", routine["kind"])
-    inventory = json.loads(service.call("read_file", {"path": routine["options"]["device_profile"]})["text"])
+    inventory = json.loads(
+        service.call("read_file", {"path": routine["options"]["device_profile"]})["text"]
+    )
     assert len(inventory["qudits"]) == EXPECTED_DEVICE_SIZES[family], path
     for action in ("compile", "run"):
-        job = service.call("submit", {"path": path, "revision": recipe["revision"], "action": action})
+        job = service.call(
+            "submit", {"path": path, "revision": recipe["revision"], "action": action}
+        )
         result = service.runs.wait(job["id"], 90)
         if result["status"] != "succeeded":
             log = service.workspace.root / ".pulse-lab" / "runs" / job["id"] / "worker.log"
@@ -46,9 +49,15 @@ def run_recipe(service, path, family, duration=None):
     for summary in result["results"]:
         point = service.call("get_point", {"id": job["id"], "index": summary["index"]})
         if language == "python":
-            assert point["simulation_modes"] == [0] and point["population_qudit"] == 0, (path, point)
+            assert point["simulation_modes"] == [0] and point["population_qudit"] == 0, (
+                path,
+                point,
+            )
         else:
-            assert routine["options"]["modes"] == [0] and len(point["populations"]) == EXPECTED_LEVELS[family], (path, point)
+            assert (
+                routine["options"]["modes"] == [0]
+                and len(point["populations"]) == EXPECTED_LEVELS[family]
+            ), (path, point)
     return [point["metrics"]["population"] for point in result["results"]]
 
 
@@ -59,17 +68,29 @@ def compile_transport(service, path, recipe):
         assert error.code == "unsupported_action", error
     else:
         raise AssertionError("The transport inspection recipe accepted Run.")
-    job = service.call("submit", {"path": path, "revision": recipe["revision"], "action": "compile"})
+    job = service.call(
+        "submit", {"path": path, "revision": recipe["revision"], "action": "compile"}
+    )
     result = service.runs.wait(job["id"], 30)
     assert result["status"] == "succeeded", result.get("error")
     point = service.call("get_point", {"id": job["id"], "index": 0})
     assert point["schedule"]["duration_ns"] == 80_100
     assert "scheduled_mlir" in point["artifacts"]
-    routes = [{key: event[key] for key in ("start_cycles", "duration_cycles", "moves")}
-              for event in point["schedule"]["motion_events"]]
+    routes = [
+        {key: event[key] for key in ("start_cycles", "duration_cycles", "moves")}
+        for event in point["schedule"]["motion_events"]
+    ]
     assert routes == [
-        {"start_cycles": 0, "duration_cycles": 40_000, "moves": [{"carrier": 0, "from": 0, "to": 16}]},
-        {"start_cycles": 40_100, "duration_cycles": 40_000, "moves": [{"carrier": 0, "from": 16, "to": 0}]},
+        {
+            "start_cycles": 0,
+            "duration_cycles": 40_000,
+            "moves": [{"carrier": 0, "from": 0, "to": 16}],
+        },
+        {
+            "start_cycles": 40_100,
+            "duration_cycles": 40_000,
+            "moves": [{"carrier": 0, "from": 16, "to": 0}],
+        },
     ]
     target = recipe["recipe"]["routine"]["options"]["target_profile"]
     captured = service.call("read_snapshot_file", {"id": job["id"], "path": target})
@@ -85,10 +106,20 @@ def check_family(starter, environment, scratch):
             service = registry.service(opened["id"])
             curves = {}
             for experiment, duration in EXPECTED_DURATIONS_NS[starter.id].items():
-                python, rust = [run_recipe(service, f"experiments/{experiment}-{language}.lab.json", starter.id, duration)
-                                for language in ("python", "rust")]
+                python, rust = [
+                    run_recipe(
+                        service,
+                        f"experiments/{experiment}-{language}.lab.json",
+                        starter.id,
+                        duration,
+                    )
+                    for language in ("python", "rust")
+                ]
                 assert len(python) == len(rust), experiment
-                assert all(math.isclose(a, b, abs_tol=1e-7, rel_tol=0) for a, b in zip(python, rust)), experiment
+                assert all(
+                    math.isclose(a, b, abs_tol=1e-7, rel_tol=0)
+                    for a, b in zip(python, rust, strict=True)
+                ), experiment
                 assert max(python) - min(python) > 0.5, (experiment, python)
                 if experiment.endswith("ramsey"):
                     assert python[0] > 0.9 and python[len(python) // 2] < 0.05, (experiment, python)
@@ -110,7 +141,9 @@ def main():
     args = parser.parse_args()
     environment = read_toolchain(args.profile)
     with ThreadPoolExecutor(max_workers=len(STARTERS)) as pool:
-        checks = [pool.submit(check_family, starter, environment, args.scratch) for starter in STARTERS]
+        checks = [
+            pool.submit(check_family, starter, environment, args.scratch) for starter in STARTERS
+        ]
         print(json.dumps(dict(check.result() for check in checks), indent=2))
 
 

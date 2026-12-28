@@ -159,7 +159,7 @@ const GpuEnergyDashboard = () => {
 
     segments.forEach((seg) => {
       const angle = (seg.value / total) * Math.PI * 2;
-      
+
       ctx.beginPath();
       ctx.moveTo(centerX, centerY);
       ctx.arc(centerX, centerY, radius, startAngle, startAngle + angle);
@@ -387,7 +387,7 @@ const GpuEnergyDashboard = () => {
         <div className="col-span-12 lg:col-span-3">
           <div className="rounded-lg border border-[var(--border)] p-3 h-full">
             <div className="text-xs text-[var(--muted)] mb-2">System Power</div>
-            
+
             <div className="flex justify-center mb-3">
               <canvas ref={canvasRef} style={{ width: 120, height: 120 }} />
             </div>

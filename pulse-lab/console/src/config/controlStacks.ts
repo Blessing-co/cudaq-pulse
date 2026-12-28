@@ -80,4 +80,3 @@ const CONTROL_STACKS: Record<ArchitectureType, ControlStackConfig> = {
 export const getControlStack = (
   architecture: ArchitectureType
 ): ControlStackConfig => CONTROL_STACKS[architecture] ?? CONTROL_STACKS.superconducting;
-

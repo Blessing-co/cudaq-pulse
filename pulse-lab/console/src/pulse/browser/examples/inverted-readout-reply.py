@@ -10,7 +10,9 @@ def invert(bit: pulse.Bits) -> bool:
 
 
 @pulse.kernel(schedule="asap")
-def inverted_readout_reply(q: pulse.Qudit, amplitude: float = 0.125, correction_amplitude: float = 0.25):
+def inverted_readout_reply(
+    q: pulse.Qudit, amplitude: float = 0.125, correction_amplitude: float = 0.25
+):
     drive_line = get_drive_line(q)
     readout_line = get_readout_line(q)
     drive(drive_line, square(16, amplitude))

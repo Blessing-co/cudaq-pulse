@@ -40,8 +40,9 @@ class Handler(BaseHTTPRequestHandler):
         ancestors = "'self'" if embedded else "'none'"
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'self'; img-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; "
-            f"worker-src 'self' blob:; frame-src 'self'; object-src 'none'; frame-ancestors {ancestors}; base-uri 'none'",
+            "default-src 'self'; img-src 'self' data:; font-src 'self' data:; "
+            "style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; frame-src 'self'; "
+            f"object-src 'none'; frame-ancestors {ancestors}; base-uri 'none'",
         )
         for header, value in additional.items():
             self.send_header(header.replace("_", "-"), value)
@@ -55,7 +56,15 @@ class Handler(BaseHTTPRequestHandler):
     def _accept(self):
         if self._verify_local_request():
             return True
-        self._respond(403, {"error": {"message": "Pulse Lab accepts requests from its own loopback origin", "code": "origin"}})
+        self._respond(
+            403,
+            {
+                "error": {
+                    "message": "Pulse Lab accepts requests from its own loopback origin",
+                    "code": "origin",
+                }
+            },
+        )
         return False
 
     def do_POST(self):
@@ -73,13 +82,23 @@ class Handler(BaseHTTPRequestHandler):
             request = json.loads(self.rfile.read(length))
             if not isinstance(request, dict):
                 raise ApiError("Expected a JSON object")
-            result = self.server.registry.call(request.get("method"), request.get("params"), request.get("workspace"))
+            result = self.server.registry.call(
+                request.get("method"), request.get("params"), request.get("workspace")
+            )
             self._respond(200, {"result": result})
         except (ValueError, LookupError, OSError) as exc:
             self._respond(400, {"error": error_payload(exc)})
         except Exception as exc:
             self.log_error("Unexpected API exception: %r", exc)
-            self._respond(500, {"error": {"message": "Pulse Lab could not complete this operation", "code": "internal_error"}})
+            self._respond(
+                500,
+                {
+                    "error": {
+                        "message": "Pulse Lab could not complete this operation",
+                        "code": "internal_error",
+                    }
+                },
+            )
 
     def do_GET(self):
         if not self._accept():
@@ -91,8 +110,14 @@ class Handler(BaseHTTPRequestHandler):
         if route.path == "/artifact":
             self._download(parse_qs(route.query, keep_blank_values=True))
             return
-        console = "console/index.html" if (WEB_ROOT / "console" / "index.html").is_file() else "index.html"
-        filename = {"/": console, "/index.html": console, "/lab": "index.html"}.get(route.path, route.path.removeprefix("/"))
+        console = (
+            "console/index.html"
+            if (WEB_ROOT / "console" / "index.html").is_file()
+            else "index.html"
+        )
+        filename = {"/": console, "/index.html": console, "/lab": "index.html"}.get(
+            route.path, route.path.removeprefix("/")
+        )
         file = (WEB_ROOT / filename).resolve()
         if not file.is_relative_to(WEB_ROOT) or not file.is_file():
             self._respond(404, {"error": {"message": "Page not found", "code": "not_found"}})
@@ -110,12 +135,18 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError("Choose one workspace for this artifact.")
             service = self.server.registry.service(workspaces[0] if workspaces else None)
             path = service.runs.artifact(
-                params.get("id", [None])[0], params.get("name", [None])[0],
+                params.get("id", [None])[0],
+                params.get("name", [None])[0],
                 index=int(index) if index is not None else None,
             )
             with path.open("rb") as file:
                 disposition = f"attachment; filename*=UTF-8''{quote(path.name)}"
-                self._headers(200, "application/octet-stream", path.stat().st_size, Content_Disposition=disposition)
+                self._headers(
+                    200,
+                    "application/octet-stream",
+                    path.stat().st_size,
+                    Content_Disposition=disposition,
+                )
                 shutil.copyfileobj(file, self.wfile)
         except (ValueError, LookupError, OSError) as exc:
             self._respond(404, {"error": error_payload(exc)})
@@ -135,15 +166,22 @@ def serve(project, state, port, *, open_browser=False, starter_profile=None):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise ValueError(f"Another Pulse Lab process is using {directory}") from exc
-        registry = WorkspaceRegistry(directory, project, starter_environment=read_toolchain(starter_profile))
+        registry = WorkspaceRegistry(
+            directory, project, starter_environment=read_toolchain(starter_profile)
+        )
         try:
             with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
                 server.registry = registry
                 url = f"http://127.0.0.1:{server.server_port}"
-                title = registry.projects[registry.default].name if registry.default else "Workspace hub"
+                title = (
+                    registry.projects[registry.default].name
+                    if registry.default
+                    else "Workspace hub"
+                )
                 print(f"Pulse Lab · {title} · {url}", flush=True)
                 if open_browser:
                     import webbrowser
+
                     webbrowser.open(url)
                 try:
                     server.serve_forever()

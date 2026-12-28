@@ -3,9 +3,9 @@
 
 """Inspect ideal checkpoint metrics and native CPU window options."""
 
-import ctypes as C
-from types import SimpleNamespace
+import ctypes
 import unittest
+from types import SimpleNamespace
 
 from native.capi import Complex, CpuOptions, PulseABI, ideal_expectation, size
 
@@ -38,13 +38,22 @@ class NativeExpectationTests(unittest.TestCase):
         flags = []
 
         def call(method, module, options, result, result_count, dimension):
-            native = C.cast(options, C.POINTER(CpuOptions)).contents
+            native = ctypes.cast(options, ctypes.POINTER(CpuOptions)).contents
             flags.append((native.bounded_classical_window, native.window.contents.end_ns))
-            C.cast(dimension, C.POINTER(size)).contents.value = 2
+            ctypes.cast(dimension, ctypes.POINTER(size)).contents.value = 2
 
         abi.call = call
-        settings = {name: [] for name in ("anharmonicity_hz", "t1_ns", "t2_ns", "drive_scale_rad_per_ns",
-                                         "thermal_populations", "qudit_frequency_hz")}
+        settings = {
+            name: []
+            for name in (
+                "anharmonicity_hz",
+                "t1_ns",
+                "t2_ns",
+                "drive_scale_rad_per_ns",
+                "thermal_populations",
+                "qudit_frequency_hz",
+            )
+        }
         settings.update(modes=[0], level_counts=[2], dt_ns=0.025)
         abi.evolve(None, settings, 10, window=(0, 10))
         abi.evolve(None, settings, 10, window=(0, 10), bounded_classical=True)

@@ -185,4 +185,3 @@ const DeviceAnalytics = () => {
 };
 
 export default memo(DeviceAnalytics);
-

@@ -18,8 +18,14 @@ class ClientError(ValueError):
 class Client:
     def __init__(self, url, *, workspace=None):
         location = urlsplit(url)
-        if (location.scheme != "http" or location.hostname not in {"127.0.0.1", "localhost"}
-                or location.path not in {"", "/"} or location.query or location.fragment or location.username):
+        if (
+            location.scheme != "http"
+            or location.hostname not in {"127.0.0.1", "localhost"}
+            or location.path not in {"", "/"}
+            or location.query
+            or location.fragment
+            or location.username
+        ):
             raise ClientError("Use a local Pulse Lab URL such as http://127.0.0.1:8765")
         self.url = url.rstrip("/") + "/api"
         self.workspace = workspace
@@ -36,8 +42,11 @@ class Client:
         payload = {"method": method, "params": params or {}}
         if self.workspace is not None:
             payload["workspace"] = self.workspace
-        request = Request(self.url, data=json.dumps(payload, allow_nan=False).encode(),
-                          headers={"Content-Type": "application/json"})
+        request = Request(
+            self.url,
+            data=json.dumps(payload, allow_nan=False).encode(),
+            headers={"Content-Type": "application/json"},
+        )
         try:
             with urlopen(request, timeout=30) as response:
                 result = json.load(response)
@@ -48,5 +57,7 @@ class Client:
                 raise ClientError(f"Pulse Lab returned HTTP {exc.code}") from invalid
             raise ClientError(error["message"], error["code"]) from exc
         except (URLError, TimeoutError) as exc:
-            raise ClientError(f"Cannot reach Pulse Lab at {self.url.removesuffix('/api')}: {exc}") from exc
+            raise ClientError(
+                f"Cannot reach Pulse Lab at {self.url.removesuffix('/api')}: {exc}"
+            ) from exc
         return result["result"]

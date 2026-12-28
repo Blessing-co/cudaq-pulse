@@ -71,4 +71,3 @@
     { "from": "waveguide", "to": "qpu", "direction": "bidirectional", "protocol": "Photonic", "active": true }
   ]
 }
-

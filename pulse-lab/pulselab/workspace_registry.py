@@ -19,7 +19,15 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 from .service import ApiError, Service
 from .starters import STARTERS, install_starter_updates, managed_starter, starter_workspace
 from .toolchain import worker_profile
-from .workspace import PROJECT_FILE, TEXT_LIMIT, atomic_write, format_json, json_object, safe_path, string
+from .workspace import (
+    PROJECT_FILE,
+    TEXT_LIMIT,
+    atomic_write,
+    format_json,
+    json_object,
+    safe_path,
+    string,
+)
 from .workspace_transfer import export_workspace_bundle, verify_workspace_bundle
 
 
@@ -33,7 +41,9 @@ class Project:
 class WorkspaceRegistry:
     """Reuse one service per project and keep the registry separate from project files."""
 
-    def __init__(self, directory: Path, default_project: Path | None = None, *, starter_environment=None) -> None:
+    def __init__(
+        self, directory: Path, default_project: Path | None = None, *, starter_environment=None
+    ) -> None:
         self.directory = directory
         self.starters_directory = directory.resolve() / "starters"
         self.path = directory / "workspaces.json"
@@ -51,7 +61,10 @@ class WorkspaceRegistry:
         if default_project is not None:
             root = str(default_project.resolve(strict=True))
             if self.store_root and self.store_root != root:
-                raise ApiError("This state directory belongs to another project. Choose a different --state.", "store_busy")
+                raise ApiError(
+                    "This state directory belongs to another project. Choose a different --state.",
+                    "store_busy",
+                )
             self.store_root = root
             self.default = self.open_workspace(root)["id"]
 
@@ -65,9 +78,14 @@ class WorkspaceRegistry:
                 raise ApiError("Invalid entry in the workspace registry.")
             identifier = item.get("id")
             root = item.get("root")
-            if (not isinstance(identifier, str) or not re.fullmatch(r"[0-9a-f]{32}", identifier)
-                    or not isinstance(root, str) or not Path(root).is_absolute()
-                    or identifier in self.projects or root in seen_roots):
+            if (
+                not isinstance(identifier, str)
+                or not re.fullmatch(r"[0-9a-f]{32}", identifier)
+                or not isinstance(root, str)
+                or not Path(root).is_absolute()
+                or identifier in self.projects
+                or root in seen_roots
+            ):
                 raise ApiError("Invalid project identity in the workspace registry.")
             name = string(item.get("name"), "Project name")
             self.projects[identifier] = Project(identifier, name, root)
@@ -77,9 +95,15 @@ class WorkspaceRegistry:
             raise ApiError("The workspace registry has an invalid run-store owner.")
 
     def _save(self, project: Project) -> None:
-        projects = {project.id: project, **{key: item for key, item in self.projects.items() if key != project.id}}
-        document = {"version": 1, "store_root": self.store_root,
-                    "workspaces": [asdict(item) for item in projects.values()]}
+        projects = {
+            project.id: project,
+            **{key: item for key, item in self.projects.items() if key != project.id},
+        }
+        document = {
+            "version": 1,
+            "store_root": self.store_root,
+            "workspaces": [asdict(item) for item in projects.values()],
+        }
         atomic_write(self.path, format_json(document).encode("utf-8"))
         self.projects = projects
 
@@ -92,7 +116,9 @@ class WorkspaceRegistry:
             try:
                 parent = path.parent.resolve(strict=True)
             except FileNotFoundError as exc:
-                raise ApiError("The parent project folder must already exist.", "not_found") from exc
+                raise ApiError(
+                    "The parent project folder must already exist.", "not_found"
+                ) from exc
             if not parent.is_dir():
                 raise ApiError("The parent project folder must already exist.", "invalid_path")
             if path.is_symlink():
@@ -135,7 +161,9 @@ class WorkspaceRegistry:
         directory = self.directory if project.root == self.store_root else root / ".pulse-lab"
         if directory == self.directory and project.root != self.store_root:
             raise ApiError("Use a separate state directory for the workspace hub.", "store_busy")
-        if directory.is_symlink() or any((directory / child).is_symlink() for child in ("runs", "proposals", "calibrations")):
+        if directory.is_symlink() or any(
+            (directory / child).is_symlink() for child in ("runs", "proposals", "calibrations")
+        ):
             raise ApiError("Project run storage cannot use symbolic links.", "invalid_path")
         install_starter_updates(root, self.starters_directory)
         return Service(root, directory)
@@ -148,14 +176,22 @@ class WorkspaceRegistry:
 
     def list_workspaces(self) -> dict:
         with self.lock:
-            return {"default": self.default,
-                    "workspaces": [self._entry(item) for item in self.projects.values()]}
+            return {
+                "default": self.default,
+                "workspaces": [self._entry(item) for item in self.projects.values()],
+            }
 
     def list_starters(self) -> list[dict]:
         with self.lock:
             roots = {item.root for item in self.projects.values()}
-            return [{**asdict(starter), "simulated": True, "opened": str(self.starters_directory / starter.id) in roots}
-                    for starter in STARTERS]
+            return [
+                {
+                    **asdict(starter),
+                    "simulated": True,
+                    "opened": str(self.starters_directory / starter.id) in roots,
+                }
+                for starter in STARTERS
+            ]
 
     def open_starter(self, id: str) -> dict:
         selected = next((starter for starter in STARTERS if starter.id == id), None)
@@ -174,13 +210,18 @@ class WorkspaceRegistry:
         with self.lock:
             self._check_open()
             path = self._resolve_project(root, initialize)
-            existing = next((item for item in self.projects.values() if item.root == str(path)), None)
+            existing = next(
+                (item for item in self.projects.values() if item.root == str(path)), None
+            )
             project_name = name or path.name or str(path)
             project = existing or Project(uuid.uuid4().hex, project_name, str(path))
             if initialize:
                 self._initialize(path, project_name)
             elif not (path / PROJECT_FILE).is_file():
-                raise ApiError(f"No {PROJECT_FILE} in {path}. Initialize the folder to use it with Pulse Lab.", "project_not_initialized")
+                raise ApiError(
+                    f"No {PROJECT_FILE} in {path}. Initialize the folder to use it with Pulse Lab.",
+                    "project_not_initialized",
+                )
             service = self.services.get(project.id)
             start = service is None
             if start:
@@ -205,7 +246,9 @@ class WorkspaceRegistry:
         with service.lock:
             return export_workspace_bundle(service.workspace)
 
-    def import_workspace_bundle(self, bundle: dict, parent: str | None = None, toolchain_workspace: str | None = None) -> dict:
+    def import_workspace_bundle(
+        self, bundle: dict, parent: str | None = None, toolchain_workspace: str | None = None
+    ) -> dict:
         name, default, files = verify_workspace_bundle(bundle)
         with self.lock:
             self._check_open()
@@ -246,7 +289,9 @@ class WorkspaceRegistry:
             if key is None:
                 raise ApiError("Open a project to use Pulse Lab.", "workspace_required")
             if not isinstance(key, str) or key not in self.projects:
-                raise ApiError("This workspace is not registered with Pulse Lab.", "workspace_not_found")
+                raise ApiError(
+                    "This workspace is not registered with Pulse Lab.", "workspace_not_found"
+                )
             project = self.projects[key]
             if Path(project.root).resolve(strict=True) != Path(project.root):
                 raise ApiError("This project folder moved. Open its current path.", "invalid_path")

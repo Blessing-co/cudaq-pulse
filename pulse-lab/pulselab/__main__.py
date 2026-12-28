@@ -13,46 +13,77 @@ from pathlib import Path
 
 from .client import Client, ClientError
 
-
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_URL = "http://127.0.0.1:8765"
 TERMINAL = {"succeeded", "failed", "cancelled", "interrupted"}
 
 
 def parser():
-    result = argparse.ArgumentParser(prog="python -m pulselab", description="CUDA-Q Pulse Lab workspace and experiment tools")
+    result = argparse.ArgumentParser(
+        prog="python -m pulselab", description="CUDA-Q Pulse Lab workspace and experiment tools"
+    )
     result.add_argument("--url", default=os.environ.get("PULSE_LAB_URL", DEFAULT_URL))
-    result.add_argument("--workspace", default=os.environ.get("PULSE_LAB_WORKSPACE"), help="Workspace ID for a shared Pulse Lab server")
+    result.add_argument(
+        "--workspace",
+        default=os.environ.get("PULSE_LAB_WORKSPACE"),
+        help="Workspace ID for a shared Pulse Lab server",
+    )
     commands = result.add_subparsers(dest="command", required=True)
     start = commands.add_parser("serve", help="Open a local project or start the workspace hub")
     start.add_argument("project", nargs="?", type=Path, help="Optional default project directory")
-    start.add_argument("--state", type=Path, help="State directory, required when starting without a default project")
+    start.add_argument(
+        "--state",
+        type=Path,
+        help="State directory, required when starting without a default project",
+    )
     start.add_argument("--port", type=int, default=8765)
     start.add_argument(
-        "--starter-profile", type=Path, default=os.environ.get("PULSE_LAB_STARTER_PROFILE") or None,
+        "--starter-profile",
+        type=Path,
+        default=os.environ.get("PULSE_LAB_STARTER_PROFILE") or None,
         help="Pulse Lab profile supplying toolchain paths for new starter workspaces",
     )
     start.add_argument("--open", action="store_true", help="Open the browser after starting")
-    init = commands.add_parser("example", help="Copy the bundled Rabi example into an editable project")
+    init = commands.add_parser(
+        "example", help="Copy the bundled Rabi example into an editable project"
+    )
     init.add_argument("destination", type=Path)
     init.add_argument("--capi", type=Path, help="Path to libcudaq_pulse_c")
     init.add_argument("--python", type=Path, help="Python interpreter with CUDA-Q Pulse installed")
-    init.add_argument("--rust-crate", type=Path, help="Checkout directory containing the cudaq-pulse Cargo.toml")
+    init.add_argument(
+        "--rust-crate", type=Path, help="Checkout directory containing the cudaq-pulse Cargo.toml"
+    )
     init.add_argument("--cargo", type=Path, help="Cargo executable for the Rust project profile")
-    init.add_argument("--cargo-home", type=Path, help="Cargo dependency cache for the Rust project profile")
-    init.add_argument("--cargo-target-dir", type=Path, help="Optional reusable Rust build directory")
-    emit = commands.add_parser("visual-emit", help="Generate editable source from a local visual program")
+    init.add_argument(
+        "--cargo-home", type=Path, help="Cargo dependency cache for the Rust project profile"
+    )
+    init.add_argument(
+        "--cargo-target-dir", type=Path, help="Optional reusable Rust build directory"
+    )
+    emit = commands.add_parser(
+        "visual-emit", help="Generate editable source from a local visual program"
+    )
     emit.add_argument("path", type=Path)
     emit.add_argument("--language", choices=("python", "rust", "mlir"), required=True)
-    emit.add_argument("--target-profile", type=Path, help="Captured CUDA-Q Pulse profile for calibrated Pulse MLIR")
-    emit.add_argument("--metadata", action="store_true", help="Write JSON with source, bindings, and operation ranges")
+    emit.add_argument(
+        "--target-profile",
+        type=Path,
+        help="Captured CUDA-Q Pulse profile for calibrated Pulse MLIR",
+    )
+    emit.add_argument(
+        "--metadata",
+        action="store_true",
+        help="Write JSON with source, bindings, and operation ranges",
+    )
     setup = commands.add_parser("init", help="Add a Lab profile to an existing project directory")
     setup.add_argument("project", type=Path)
     setup.add_argument("--name")
     setup.add_argument("--python", type=Path)
     setup.add_argument("--capi", type=Path)
     for operation in ("compile", "run"):
-        task = commands.add_parser(operation, help=f"{operation.capitalize()} a recipe on the running lab service")
+        task = commands.add_parser(
+            operation, help=f"{operation.capitalize()} a recipe on the running lab service"
+        )
         task.add_argument("path")
         task.add_argument("--detach", action="store_true")
         if operation == "compile":
@@ -75,7 +106,9 @@ def create_example(destination, capi=None, **profile):
         raise ValueError(f"Destination already exists: {destination}")
     if capi is not None and not capi.resolve().is_file():
         raise ValueError(f"C ABI library does not exist: {capi}")
-    environment = {key: str(value.absolute()) for key, value in profile.items() if value is not None}
+    environment = {
+        key: str(value.absolute()) for key, value in profile.items() if value is not None
+    }
     if capi is not None:
         environment["capi_library"] = str(capi.resolve())
     shutil.copytree(ROOT / "examples" / "transmon", destination)
@@ -95,19 +128,38 @@ def create_example(destination, capi=None, **profile):
 def execute(args):
     if args.command == "serve":
         from .server import serve
+
         if args.project is None and args.state is None:
             raise ValueError("Use --state to choose where Pulse Lab stores the workspace registry.")
         state = args.state if args.state is not None else args.project / ".pulse-lab"
-        serve(args.project, state, args.port, open_browser=args.open, starter_profile=args.starter_profile)
+        serve(
+            args.project,
+            state,
+            args.port,
+            open_browser=args.open,
+            starter_profile=args.starter_profile,
+        )
         return None
     if args.command == "example":
-        return create_example(args.destination, args.capi, python=args.python, rust_crate=args.rust_crate,
-                              cargo=args.cargo, cargo_home=args.cargo_home, cargo_target_dir=args.cargo_target_dir)
+        return create_example(
+            args.destination,
+            args.capi,
+            python=args.python,
+            rust_crate=args.rust_crate,
+            cargo=args.cargo,
+            cargo_home=args.cargo_home,
+            cargo_target_dir=args.cargo_target_dir,
+        )
     if args.command == "visual-emit":
         from .visual_execution import calibrated_options
         from .visual_workspace import VisualWorkspace, parse_visual
+
         program = parse_visual(args.path.read_text(encoding="utf-8"))
-        options = calibrated_options({}, args.target_profile.read_bytes()) if args.target_profile else None
+        options = (
+            calibrated_options({}, args.target_profile.read_bytes())
+            if args.target_profile
+            else None
+        )
         generated = VisualWorkspace.generate(args.language, program, target_options=options)
         if args.metadata:
             return generated
@@ -124,12 +176,17 @@ def execute(args):
         if args.capi is not None:
             environment["capi_library"] = str(args.capi.absolute())
         with path.open("x", encoding="utf-8") as file:
-            json.dump({"version": 1, "name": args.name or project.name, "environment": environment}, file, indent=2)
+            json.dump(
+                {"version": 1, "name": args.name or project.name, "environment": environment},
+                file,
+                indent=2,
+            )
             file.write("\n")
         return {"project": str(project), "profile": str(path)}
     client = Client(args.url, workspace=args.workspace)
     if args.command == "mcp":
         from .mcp import bridge
+
         bridge(client)
         return None
     if args.command in {"compile", "run"}:
@@ -145,10 +202,16 @@ def execute(args):
             time.sleep(0.25)
             run = client.call("get_run", {"id": run["id"]})
         if run["status"] != "succeeded":
-            raise ClientError(f"Run {run['id']} {run['status']}: {run.get('error', '')}", run["status"])
+            raise ClientError(
+                f"Run {run['id']} {run['status']}: {run.get('error', '')}", run["status"]
+            )
         return run
     if args.command == "get-run":
-        return client.call("get_run", {"id": args.id}) if args.point is None else client.call("get_point", {"id": args.id, "index": args.point})
+        return (
+            client.call("get_run", {"id": args.id})
+            if args.point is None
+            else client.call("get_point", {"id": args.id, "index": args.point})
+        )
     if args.command == "list-runs":
         return client.call("list_runs")
     if args.command == "cancel":

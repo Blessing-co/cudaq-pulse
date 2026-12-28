@@ -112,12 +112,12 @@ const QCCDTrapView = () => {
     const interval = setInterval(() => {
       // Randomly initiate shuttle operations
       if (Math.random() < 0.1 && shuttleOps.length < 3) {
-        const availableIons = ions.filter(ion => 
+        const availableIons = ions.filter(ion =>
           !shuttleOps.some(op => op.ionId === ion.id)
         );
         if (availableIons.length > 0) {
           const ion = availableIons[Math.floor(Math.random() * availableIons.length)];
-          const currentZone = zones.find(z => 
+          const currentZone = zones.find(z =>
             ion.position.x >= z.x && ion.position.x <= z.x + z.width &&
             ion.position.y >= z.y && ion.position.y <= z.y + z.height
           );
@@ -126,7 +126,7 @@ const QCCDTrapView = () => {
               .filter(c => c.includes(currentZone.id))
               .map(c => c.find(z => z !== currentZone.id))
               .filter(Boolean) as string[];
-            
+
             if (connectedZones.length > 0) {
               const targetZoneId = connectedZones[Math.floor(Math.random() * connectedZones.length)];
               setShuttleOps(prev => [...prev, {
@@ -268,7 +268,7 @@ const QCCDTrapView = () => {
       // Ion glow
       ctx.shadowColor = color;
       ctx.shadowBlur = isSelected ? 20 : 10;
-      
+
       // Ion body
       ctx.fillStyle = color;
       ctx.beginPath();
@@ -494,8 +494,8 @@ const QCCDTrapView = () => {
                 <div className="flex justify-between">
                   <span className="text-[var(--muted)]">Ions</span>
                   <span className="font-mono">
-                    {ions.filter(i => 
-                      i.position.x >= selectedZoneData.x && 
+                    {ions.filter(i =>
+                      i.position.x >= selectedZoneData.x &&
                       i.position.x <= selectedZoneData.x + selectedZoneData.width
                     ).length}
                   </span>
@@ -523,6 +523,3 @@ const QCCDTrapView = () => {
 };
 
 export default memo(QCCDTrapView);
-
-
-

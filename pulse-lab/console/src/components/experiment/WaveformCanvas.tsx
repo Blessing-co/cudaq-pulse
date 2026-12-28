@@ -98,9 +98,9 @@ const WaveformCanvas = ({
 
     const visibleSamples = endSample - startSample;
     if (visibleSamples <= 0) return;
-    
+
     const samplesPerPixel = visibleSamples / plotWidth;
-    
+
     // Auto-scale amplitude based on actual data in visible range
     let maxVal = 0;
     for (let px = 0; px < plotWidth; px += 2) {
@@ -148,7 +148,7 @@ const WaveformCanvas = ({
           ? line.envelope_i[sampleIdx] || 0
           : 0;
       const y = padding.top + plotHeight / 2 - (val / maxAmplitude) * (plotHeight / 2);
-      
+
       // Step function for clean envelope display
       if (px > 0) {
         ctx.lineTo(padding.left + px, lastY);
@@ -160,7 +160,7 @@ const WaveformCanvas = ({
     ctx.lineTo(padding.left + plotWidth, zeroY);
     ctx.closePath();
     ctx.fill();
-    
+
     // Stroke I envelope
     ctx.beginPath();
     ctx.moveTo(padding.left, zeroY);
@@ -192,7 +192,7 @@ const WaveformCanvas = ({
           : 0;
       if (val !== 0) hasQData = true;
       const y = padding.top + plotHeight / 2 - (val / maxAmplitude) * (plotHeight / 2);
-      
+
       if (px === 0) {
         ctx.moveTo(padding.left + px, y);
       } else {
@@ -233,7 +233,7 @@ const WaveformCanvas = ({
       ctx.moveTo(playheadX, padding.top);
       ctx.lineTo(playheadX, height - padding.bottom);
       ctx.stroke();
-      
+
       // Playhead time indicator (inside the plot area)
       ctx.fillStyle = "#ff6b6b";
       ctx.font = "bold 10px monospace";

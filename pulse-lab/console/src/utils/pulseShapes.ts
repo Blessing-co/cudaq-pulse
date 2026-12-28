@@ -74,7 +74,7 @@ export function generateEnvelope(params: PulseParams): { i: number[]; q: number[
         // Flat top with cosine ramps
         const flatDuration = Math.floor(duration * flatFraction);
         const rampDuration = Math.floor((duration - flatDuration) / 2);
-        
+
         if (t < rampDuration) {
           // Rising edge
           envI = amplitude * (1 - Math.cos(Math.PI * t / rampDuration)) / 2;
@@ -151,7 +151,7 @@ export function generateEnvelope(params: PulseParams): { i: number[]; q: number[
         const steepness = 2 / safeRise;
         const riseCenter = safeRise;
         const fallCenter = duration - safeRise;
-        
+
         const riseVal = 0.5 * (1 + erf(steepness * (t - riseCenter)));
         const fallVal = 0.5 * (1 - erf(steepness * (t - fallCenter)));
         envI = amplitude * riseVal * fallVal * 2;
@@ -223,7 +223,7 @@ export function calculateMetrics(i: number[], q: number[], sampleRateGHz: number
   const threshold10 = peakAmplitude * 0.1;
   const threshold90 = peakAmplitude * 0.9;
   const threshold50 = peakAmplitude * 0.5;
-  
+
   let riseStart = 0, riseEnd = 0, fallStart = 0, fallEnd = magnitude.length - 1;
   let fwhmStart = 0, fwhmEnd = magnitude.length - 1;
 

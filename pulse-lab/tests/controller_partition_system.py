@@ -36,30 +36,42 @@ def acquire_rounds(qudit):
 
 
 def main():
-    control = pulse.ControlSystem(controllers=[
-        pulse.Controller(
-            drive_lines=[0],
-            readout_lines=[0, ReadoutLine(0, name="alternate0", transition=(1, 2))],
-        ),
-        pulse.Controller(
-            drive_lines=[1],
-            readout_lines=[
-                1,
-                ReadoutLine(1, name="middle", transition=(0, 2)),
-                ReadoutLine(1, name="alternate1", transition=(1, 2)),
-            ],
-        ),
-    ])
+    control = pulse.ControlSystem(
+        controllers=[
+            pulse.Controller(
+                drive_lines=[0],
+                readout_lines=[0, ReadoutLine(0, name="alternate0", transition=(1, 2))],
+            ),
+            pulse.Controller(
+                drive_lines=[1],
+                readout_lines=[
+                    1,
+                    ReadoutLine(1, name="middle", transition=(0, 2)),
+                    ReadoutLine(1, name="alternate1", transition=(1, 2)),
+                ],
+            ),
+        ]
+    )
     system = pulse.quantum_system("transmon_surface17", layout=[0, 1], control_system=control)
     programs = {}
     for kernel, count in ((default, 1), (alternate, 1), (both, 2)):
         program = pulse.compile(kernel, quantum_system=system).lower(*system.qudits[:count])
         programs[kernel.__name__] = program.mlir()
-    single = pulse.quantum_system("transmon_surface17", layout=[0], control_system=pulse.ControlSystem(controllers=[
-        pulse.Controller(drive_lines=[0], readout_lines=[0]),
-    ]))
-    programs["default_single"] = pulse.compile(default, quantum_system=single).lower(single.qudits[0]).mlir()
-    programs["acquire_rounds"] = pulse.compile(acquire_rounds, quantum_system=single).lower(single.qudits[0]).mlir()
+    single = pulse.quantum_system(
+        "transmon_surface17",
+        layout=[0],
+        control_system=pulse.ControlSystem(
+            controllers=[
+                pulse.Controller(drive_lines=[0], readout_lines=[0]),
+            ]
+        ),
+    )
+    programs["default_single"] = (
+        pulse.compile(default, quantum_system=single).lower(single.qudits[0]).mlir()
+    )
+    programs["acquire_rounds"] = (
+        pulse.compile(acquire_rounds, quantum_system=single).lower(single.qudits[0]).mlir()
+    )
     print(json.dumps({"system": system.as_dict(), "target": export(system), "programs": programs}))
 
 

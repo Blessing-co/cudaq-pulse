@@ -235,6 +235,3 @@ const MeasurementProgram = () => {
 };
 
 export default MeasurementProgram;
-
-
-

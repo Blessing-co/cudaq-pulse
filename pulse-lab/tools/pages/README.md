@@ -73,8 +73,11 @@ In Compiler Explorer, open **Python example** or select a workspace `.py` file. 
 ```python
 import cudaq_pulse as pulse
 
+
 @pulse.kernel(schedule="asap")
-def ramsey(q: pulse.Qudit, amplitude: float = 0.125, detuning_hz: float = 0.0, phase_rad: float = 0.125):
+def ramsey(
+    q: pulse.Qudit, amplitude: float = 0.125, detuning_hz: float = 0.0, phase_rad: float = 0.125
+):
     port = get_drive_line(q)
     shift_frequency(port.tone, detuning_hz)
     drive(port, gaussian(16, amplitude, 4))

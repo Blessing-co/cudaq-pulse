@@ -3,15 +3,14 @@
 
 """Exercise a stock CUDA-Q QEC decoder in the selected interpreter."""
 
-from contextlib import redirect_stdout
-from importlib.metadata import PackageNotFoundError, distribution
 import json
 import os
-from pathlib import Path
 import re
 import sys
+from contextlib import redirect_stdout
+from importlib.metadata import PackageNotFoundError, distribution
+from pathlib import Path
 from time import perf_counter_ns
-
 
 STOCK_CODES = {
     "transmons": ("surface_code", {"distance": 3, "orientation": "ZH"}),
@@ -21,8 +20,14 @@ STOCK_CODES = {
 STOCK_DECODER = "single_error_lut"
 WORKSPACE_MEMORY_PATH = "qec/memory.json"
 WHEEL_LIBRARIES = {
-    "cu12": (("nvidia-cuda-runtime-cu12", "libcudart.so.12"), ("custabilizer-cu12", "libcustabilizer.so.0")),
-    "cu13": (("nvidia-cuda-runtime", "libcudart.so.13"), ("custabilizer-cu13", "libcustabilizer.so.0")),
+    "cu12": (
+        ("nvidia-cuda-runtime-cu12", "libcudart.so.12"),
+        ("custabilizer-cu12", "libcustabilizer.so.0"),
+    ),
+    "cu13": (
+        ("nvidia-cuda-runtime", "libcudart.so.13"),
+        ("custabilizer-cu13", "libcustabilizer.so.0"),
+    ),
 }
 
 
@@ -37,7 +42,9 @@ def _retry_with_wheel_libraries(error):
     message = str(error)
     if sys.platform != "linux" or "cannot open shared object file" not in message:
         return
-    flavors = [flavor for flavor in WHEEL_LIBRARIES if _installed_wheel(f"cudaq-qec-{flavor}") is not None]
+    flavors = [
+        flavor for flavor in WHEEL_LIBRARIES if _installed_wheel(f"cudaq-qec-{flavor}") is not None
+    ]
     if len(flavors) != 1:
         return
     libraries = WHEEL_LIBRARIES[flavors[0]]
@@ -57,13 +64,22 @@ def _retry_with_wheel_libraries(error):
                 continue
             library = Path(str(wheel.locate_file(record))).absolute()
             directory = str(library.parent)
-            if library.is_file() and directory not in paths and ":" not in directory and ";" not in directory:
+            if (
+                library.is_file()
+                and directory not in paths
+                and ":" not in directory
+                and ";" not in directory
+            ):
                 paths.add(directory)
                 additions.append(directory)
     if not additions:
         return
-    environment["LD_LIBRARY_PATH"] = ":".join(([original_path] if original_path else []) + additions)
-    original_arguments = getattr(sys, "orig_argv", [sys.executable, "-m", "pulselab.qec_sdk_worker"])
+    environment["LD_LIBRARY_PATH"] = ":".join(
+        ([original_path] if original_path else []) + additions
+    )
+    original_arguments = getattr(
+        sys, "orig_argv", [sys.executable, "-m", "pulselab.qec_sdk_worker"]
+    )
     try:
         # The ELF loader reads LD_LIBRARY_PATH when this process starts.
         os.execve(sys.executable, [sys.executable, *original_arguments[1:]], environment)
@@ -73,17 +89,27 @@ def _retry_with_wheel_libraries(error):
 
 
 def _valid_indices(values, count):
-    return (isinstance(values, list) and all(type(value) is int and 0 <= value < count for value in values)
-            and len(set(values)) == len(values))
+    return (
+        isinstance(values, list)
+        and all(type(value) is int and 0 <= value < count for value in values)
+        and len(set(values)) == len(values)
+    )
 
 
 def workspace_decoder_input(document, basis):
     """Select the measured checks and logical operator from a saved CSS code."""
     name = document.get("name")
     qubits = document.get("qubits")
-    if (type(document.get("version")) is not int or document["version"] != 1
-            or not isinstance(name, str) or not name.strip() or len(name) > 80
-            or type(qubits) is not int or not 2 <= qubits <= 16 or document.get("memory_basis") not in ("X", "Z")):
+    if (
+        type(document.get("version")) is not int
+        or document["version"] != 1
+        or not isinstance(name, str)
+        or not name.strip()
+        or len(name) > 80
+        or type(qubits) is not int
+        or not 2 <= qubits <= 16
+        or document.get("memory_basis") not in ("X", "Z")
+    ):
         raise ValueError("Provide version 1, a name, 2–16 data qubits, and an X or Z memory_basis.")
     checks = document.get("checks")
     if not isinstance(checks, list) or not 1 <= len(checks) < qubits:
@@ -94,9 +120,18 @@ def workspace_decoder_input(document, basis):
         if not isinstance(check, dict):
             raise ValueError("Each stabilizer check must be an object.")
         label, check_basis, indices = check.get("id"), check.get("basis"), check.get("support")
-        if (not isinstance(label, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,16}", label) or label in ids
-                or check_basis not in ("X", "Z") or not _valid_indices(indices, qubits) or not indices):
-            raise ValueError("Each check needs a unique id, an X or Z basis, and distinct zero-based qubit indices.")
+        if (
+            not isinstance(label, str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,16}", label)
+            or label in ids
+            or check_basis not in ("X", "Z")
+            or not _valid_indices(indices, qubits)
+            or not indices
+        ):
+            raise ValueError(
+                "Each check needs a unique id, an X or Z basis, and distinct zero-based "
+                "qubit indices."
+            )
         ids.add(label)
         supports[check_basis].append((label, sorted(indices)))
 
@@ -104,19 +139,31 @@ def workspace_decoder_input(document, basis):
         return len(set(left).intersection(right)) % 2 != 0
 
     logical = document.get("logical")
-    if (not isinstance(logical, dict)
-            or not all(_valid_indices(logical.get(key), qubits) and logical[key] for key in ("X", "Z"))
-            or not anticommutes(logical["X"], logical["Z"])
-            or any(anticommutes(indices, logical[other])
-                   for key, other in (("X", "Z"), ("Z", "X")) for _, indices in supports[key])):
-        raise ValueError("Logical X and Z must anticommute with one another and commute with every check.")
+    if (
+        not isinstance(logical, dict)
+        or not all(_valid_indices(logical.get(key), qubits) and logical[key] for key in ("X", "Z"))
+        or not anticommutes(logical["X"], logical["Z"])
+        or any(
+            anticommutes(indices, logical[other])
+            for key, other in (("X", "Z"), ("Z", "X"))
+            for _, indices in supports[key]
+        )
+    ):
+        raise ValueError(
+            "Logical X and Z must anticommute with one another and commute with every check."
+        )
     if any(anticommutes(x, z) for _, x in supports["X"] for _, z in supports["Z"]):
         raise ValueError("All stabilizer checks must commute.")
     if not supports[basis]:
         raise ValueError(f"The saved code has no {basis}-basis parity checks.")
-    check_ids, selected = zip(*supports[basis])
-    return {"code": name.strip(), "qubit_count": qubits, "checks": list(selected),
-            "check_ids": list(check_ids), "logical": logical[basis]}
+    check_ids, selected = zip(*supports[basis], strict=False)
+    return {
+        "code": name.strip(),
+        "qubit_count": qubits,
+        "checks": list(selected),
+        "check_ids": list(check_ids),
+        "logical": logical[basis],
+    }
 
 
 def _logical_flip(logical, fault, correction, matched):
@@ -126,15 +173,26 @@ def _logical_flip(logical, fault, correction, matched):
 def validate_decoder_report(report, preset, workspace_code=None):
     """Check the fault coverage and recompute each reported syndrome match."""
     code_name = workspace_code["code"] if workspace_code else STOCK_CODES[preset][0]
-    if not isinstance(report, dict) or (report.get("code"), report.get("decoder")) != (code_name, STOCK_DECODER):
+    if not isinstance(report, dict) or (report.get("code"), report.get("decoder")) != (
+        code_name,
+        STOCK_DECODER,
+    ):
         raise ValueError("Expected the requested stock code and decoder.")
     qubits = report.get("qubit_count")
     checks = report.get("checks")
-    if (type(qubits) is not int or qubits < 1 or not isinstance(checks, list) or not checks
-            or not all(_valid_indices(row, qubits) for row in checks)):
+    if (
+        type(qubits) is not int
+        or qubits < 1
+        or not isinstance(checks, list)
+        or not checks
+        or not all(_valid_indices(row, qubits) for row in checks)
+    ):
         raise ValueError("Expected valid parity check supports.")
     if workspace_code and (qubits, checks, report.get("check_ids")) != (
-            workspace_code["qubit_count"], workspace_code["checks"], workspace_code["check_ids"]):
+        workspace_code["qubit_count"],
+        workspace_code["checks"],
+        workspace_code["check_ids"],
+    ):
         raise ValueError("The reported checks differ from the saved workspace code.")
     supports = [set(row) for row in checks]
     detectable = set().union(*supports)
@@ -152,7 +210,11 @@ def validate_decoder_report(report, preset, workspace_code=None):
         reported.add(qubit)
         syndrome = case.get("syndrome")
         expected = [int(qubit in support) for support in supports]
-        if not isinstance(syndrome, list) or syndrome != expected or any(type(bit) is not int for bit in syndrome):
+        if (
+            not isinstance(syndrome, list)
+            or syndrome != expected
+            or any(type(bit) is not int for bit in syndrome)
+        ):
             raise ValueError("A fault syndrome does not match the parity checks.")
         correction = case.get("correction")
         elapsed = case.get("time_ns")
@@ -163,20 +225,27 @@ def validate_decoder_report(report, preset, workspace_code=None):
         matched = case.get("matched")
         if type(matched) is not bool or matched != (reproduced == expected):
             raise ValueError("A reported match disagrees with the correction syndrome.")
-        if workspace_code and ("logical_flip" not in case or
-                               case["logical_flip"] is not _logical_flip(workspace_code["logical"], qubit, correction, matched)):
+        if workspace_code and (
+            "logical_flip" not in case
+            or case["logical_flip"]
+            is not _logical_flip(workspace_code["logical"], qubit, correction, matched)
+        ):
             raise ValueError("A reported logical flip disagrees with the residual error.")
     return report
 
 
 def check_decoder(qec, np, preset, basis, workspace_code=None):
     if preset == "cat-qubits" and basis != "X":
-        raise ValueError("The cat starter defines X-basis repetition checks. Select X memory for its SDK check.")
+        raise ValueError(
+            "The cat starter defines X-basis repetition checks. Select X memory for its SDK check."
+        )
     if workspace_code is None:
         code_name, options = STOCK_CODES[preset]
         code = qec.get_code(code_name, **options)
         # The cat workspace rotates the stock ZZ repetition checks into X.
-        parity = code.get_parity_x() if basis == "X" and preset != "cat-qubits" else code.get_parity_z()
+        parity = (
+            code.get_parity_x() if basis == "X" and preset != "cat-qubits" else code.get_parity_z()
+        )
     else:
         code_name = workspace_code["code"]
         checks = workspace_code["checks"]
@@ -206,13 +275,25 @@ def check_decoder(qec, np, preset, basis, workspace_code=None):
         reproduced = (parity @ correction.astype(np.uint8)) % 2
         corrected = np.flatnonzero(correction).tolist()
         matched = bool(np.array_equal(reproduced, syndrome))
-        case = {"qubit": qubit, "syndrome": syndrome.tolist(), "correction": corrected,
-                "matched": matched, "time_ns": elapsed}
+        case = {
+            "qubit": qubit,
+            "syndrome": syndrome.tolist(),
+            "correction": corrected,
+            "matched": matched,
+            "time_ns": elapsed,
+        }
         if workspace_code:
-            case["logical_flip"] = _logical_flip(workspace_code["logical"], qubit, corrected, matched)
+            case["logical_flip"] = _logical_flip(
+                workspace_code["logical"], qubit, corrected, matched
+            )
         cases.append(case)
-    report = {"decoder": STOCK_DECODER, "code": code_name, "qubit_count": parity.shape[1],
-              "checks": [np.flatnonzero(row).tolist() for row in parity], "cases": cases}
+    report = {
+        "decoder": STOCK_DECODER,
+        "code": code_name,
+        "qubit_count": parity.shape[1],
+        "checks": [np.flatnonzero(row).tolist() for row in parity],
+        "cases": cases,
+    }
     if workspace_code:
         report["check_ids"] = workspace_code["check_ids"]
     return report
@@ -230,10 +311,20 @@ def main():
 
             # Keep the request unread until the interpreter can load the SDK.
             request = json.load(sys.stdin)
-            response = {"result": check_decoder(cudaq_qec, numpy, request["code"], request["basis"], request.get("workspace_code"))}
+            response = {
+                "result": check_decoder(
+                    cudaq_qec,
+                    numpy,
+                    request["code"],
+                    request["basis"],
+                    request.get("workspace_code"),
+                )
+            }
     except ImportError:
-        response = {"error": "Install CUDA-Q QEC and NumPy in the Python selected for this SDK check.",
-                    "code": "qec_sdk_missing"}
+        response = {
+            "error": "Install CUDA-Q QEC and NumPy in the Python selected for this SDK check.",
+            "code": "qec_sdk_missing",
+        }
     except (RuntimeError, ValueError) as error:
         response = {"error": str(error), "code": "qec_decoder_failed"}
     print(json.dumps(response, allow_nan=False))

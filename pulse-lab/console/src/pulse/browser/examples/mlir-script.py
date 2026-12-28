@@ -20,14 +20,19 @@ options = {
     "simulation": {"record_density_matrix": True},
 }
 compile_run = await compile_mlir(
-    source, entry="chevron", options=options,
+    source,
+    entry="chevron",
+    options=options,
     parameters={"amplitude": 0.115, "detuning_hz": 3.5e6},
 )
 controller = json.loads(await read_artifact(compile_run["id"], "controller"))
 print(controller["format"], controller["sample_rate_ghz"], "GSa/s")
 
 run = await simulate_mlir(
-    source, entry="chevron", options=options, parameters={"detuning_hz": 3.5e6},
+    source,
+    entry="chevron",
+    options=options,
+    parameters={"detuning_hz": 3.5e6},
     axes=[{"name": "amplitude", "spacing": "values", "values": [0.08, 0.115, 0.16]}],
 )
 for result in run["results"]:

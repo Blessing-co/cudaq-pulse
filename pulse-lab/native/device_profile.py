@@ -5,32 +5,56 @@
 
 import math
 
-
 FLOAT_FIELDS = (
-    "drive_frequencies_hz", "readout_frequencies_hz", "qudit_frequency_hz",
-    "anharmonicity_hz", "t1_ns", "t2_ns", "drive_scale_rad_per_ns", "thermal_populations", "readout_depletion_ns",
+    "drive_frequencies_hz",
+    "readout_frequencies_hz",
+    "qudit_frequency_hz",
+    "anharmonicity_hz",
+    "t1_ns",
+    "t2_ns",
+    "drive_scale_rad_per_ns",
+    "thermal_populations",
+    "readout_depletion_ns",
 )
 
 
 def profile_options(profile, configured):
     """Convert the captured profile's scalar device properties to C ABI settings."""
     name = profile.get("format")
-    if name not in ("cudaq-pulse.system/1", "cudaq-pulse.system/2", "cudaq-pulse.system/3", "cudaq-pulse.target/1"):
-        raise ValueError("Choose a captured CUDA-Q Pulse system or target profile for direct MLIR execution.")
+    if name not in (
+        "cudaq-pulse.system/1",
+        "cudaq-pulse.system/2",
+        "cudaq-pulse.system/3",
+        "cudaq-pulse.target/1",
+    ):
+        raise ValueError(
+            "Choose a captured CUDA-Q Pulse system or target profile for direct MLIR execution."
+        )
     clock = profile.get("clock_ghz")
     if type(clock) not in (float, int) or not math.isfinite(clock) or clock <= 0:
         raise ValueError("The target profile must provide a positive clock_ghz.")
-    if "clock_ghz" in configured and not math.isclose(configured["clock_ghz"], clock, rel_tol=1e-12):
-        raise ValueError(f"Set the experiment's pulse clock to {clock:g} GHz to use its attached target profile.")
+    if "clock_ghz" in configured and not math.isclose(
+        configured["clock_ghz"], clock, rel_tol=1e-12
+    ):
+        raise ValueError(
+            f"Set the experiment's pulse clock to {clock:g} GHz to use its attached target profile."
+        )
     if name == "cudaq-pulse.target/1":
         ids = profile.get("carrier_ids", [])
         frequencies = profile.get("qudit_frequencies_hz", [])
         readout = profile.get("readout_frequencies_hz", [])
-        if not isinstance(ids, list) or not isinstance(frequencies, list) or not isinstance(readout, list):
+        if (
+            not isinstance(ids, list)
+            or not isinstance(frequencies, list)
+            or not isinstance(readout, list)
+        ):
             raise ValueError("The target profile must contain carrier and frequency arrays.")
-        values = {"drive_frequencies_hz": frequencies, "qudit_frequency_hz": frequencies,
-                  "readout_frequencies_hz": readout or frequencies,
-                  "readout_depletion_ns": profile.get("readout_depletion_ns", [])}
+        values = {
+            "drive_frequencies_hz": frequencies,
+            "qudit_frequency_hz": frequencies,
+            "readout_frequencies_hz": readout or frequencies,
+            "readout_depletion_ns": profile.get("readout_depletion_ns", []),
+        }
         levels = {}
     else:
         qudits = profile.get("qudits")
@@ -67,7 +91,9 @@ def profile_options(profile, configured):
             if set(carriers).issubset(active):
                 strength = term.get("strength_hz")
                 if strength is None:
-                    raise ValueError(f"Set a measured exchange strength for active carriers {carriers}.")
+                    raise ValueError(
+                        f"Set a measured exchange strength for active carriers {carriers}."
+                    )
                 exchange.append({"carriers": carriers, "strength_hz": strength})
         zz = []
         for term in profile.get("residual_zz", []):
@@ -80,18 +106,28 @@ def profile_options(profile, configured):
     extent = profile_extent(ids)
     required = set(configured.get("carriers", ())) | set(configured.get("modes", ()))
     if not required.issubset(ids):
-        raise ValueError("The graph uses a physical carrier absent from its attached target profile.")
+        raise ValueError(
+            "The graph uses a physical carrier absent from its attached target profile."
+        )
     available = set(ids)
-    values["level_counts"] = [levels.get(str(index), 2) if index in available else 0 for index in range(extent)]
+    values["level_counts"] = [
+        levels.get(str(index), 2) if index in available else 0 for index in range(extent)
+    ]
     control = profile.get("control_system") or {}
     if not isinstance(control, dict):
         raise ValueError("The device control system must be an object.")
-    return {"clock_ghz": clock, **values,
-            "controller_profile_metadata": bool(control.get("controllers") or control.get("links"))}
+    return {
+        "clock_ghz": clock,
+        **values,
+        "controller_profile_metadata": bool(control.get("controllers") or control.get("links")),
+    }
 
 
 def profile_extent(ids):
-    if (not ids or any(type(index) is not int or not 0 <= index <= 1_000_000 for index in ids)
-            or len(ids) != len(set(ids))):
+    if (
+        not ids
+        or any(type(index) is not int or not 0 <= index <= 1_000_000 for index in ids)
+        or len(ids) != len(set(ids))
+    ):
         raise ValueError("Device profile carriers must have distinct, nonnegative physical IDs.")
     return max(ids) + 1

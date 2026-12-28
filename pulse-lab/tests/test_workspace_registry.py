@@ -22,7 +22,9 @@ from pathlib import Path
 request = json.load(sys.stdin)
 Path(request["artifacts_dir"], "capture.txt").write_text(str(VALUE))
 results = [{"point": point, "metrics": {"signal": VALUE}} for point in request["points"]]
-print(json.dumps({"version": 1, "ok": True, "results": results, "artifacts": {"capture": "capture.txt"}}))
+print(json.dumps({
+    "version": 1, "ok": True, "results": results, "artifacts": {"capture": "capture.txt"},
+}))
 """
 
 
@@ -40,9 +42,15 @@ class WorkspaceRegistryTest(unittest.TestCase):
         return registry
 
     def open(self, registry, name):
-        return registry.call("open_workspace", {
-            "root": str(self.root / name), "name": name, "initialize": True,
-        }, None)
+        return registry.call(
+            "open_workspace",
+            {
+                "root": str(self.root / name),
+                "name": name,
+                "initialize": True,
+            },
+            None,
+        )
 
     def test_empty_hub_and_exclusive_profile_creation(self):
         registry = self.registry()
@@ -61,17 +69,29 @@ class WorkspaceRegistryTest(unittest.TestCase):
         reopened = registry.open_workspace(str(project), initialize=True, name="Other name")
         self.assertEqual(item, reopened)
         self.assertEqual(profile.read_bytes(), saved)
-        self.assertEqual(json.loads(saved), {"version": 1, "name": "oscillators", "environment": {}})
+        self.assertEqual(
+            json.loads(saved), {"version": 1, "name": "oscillators", "environment": {}}
+        )
 
     def test_workspace_transfer_preserves_sources_and_uses_the_local_toolchain(self):
         registry = self.registry()
         known = self.open(registry, "Configured")
         root = Path(known["root"])
         profile = root / "pulse-lab.json"
-        profile.write_text(json.dumps({
-            "version": 1, "name": "Configured", "default_recipe": "sweep.lab.json",
-            "environment": {"python": "./bin/python", "variables": {"LOCAL_TOOLCHAIN": "configured"}},
-        }), encoding="utf-8")
+        profile.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "name": "Configured",
+                    "default_recipe": "sweep.lab.json",
+                    "environment": {
+                        "python": "./bin/python",
+                        "variables": {"LOCAL_TOOLCHAIN": "configured"},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
         (root / "sweep.lab.json").write_text("{}", encoding="utf-8")
         (root / "routines").mkdir()
         (root / "routines/pulse.py").write_bytes(b"\xef\xbb\xbfVALUE = 42\r\n")
@@ -83,14 +103,25 @@ class WorkspaceRegistryTest(unittest.TestCase):
         self.assertNotIn("pulse-lab.json", files)
         self.assertIn("routines/pulse.mlir.pulsemap.json", files)
         self.assertNotIn("LOCAL_TOOLCHAIN", json.dumps(transfer))
-        imported = registry.call("import_workspace_bundle", {
-            "bundle": transfer["bundle"], "parent": str(self.root), "toolchain_workspace": known["id"],
-        }, None)
+        imported = registry.call(
+            "import_workspace_bundle",
+            {
+                "bundle": transfer["bundle"],
+                "parent": str(self.root),
+                "toolchain_workspace": known["id"],
+            },
+            None,
+        )
         self.assertNotEqual(imported["id"], known["id"])
         received = Path(imported["root"])
         self.assertEqual(received.parent, self.root)
-        self.assertEqual(json.loads((received / "pulse-lab.json").read_text())["environment"]["python"], str(root / "bin/python"))
-        self.assertEqual(registry.call("workspace", None, imported["id"])["default_recipe"], "sweep.lab.json")
+        self.assertEqual(
+            json.loads((received / "pulse-lab.json").read_text())["environment"]["python"],
+            str(root / "bin/python"),
+        )
+        self.assertEqual(
+            registry.call("workspace", None, imported["id"])["default_recipe"], "sweep.lab.json"
+        )
         for path, revision in files.items():
             self.assertEqual(content_revision((received / path).read_bytes()), revision)
         self.assertEqual(registry.call("list_runs", None, imported["id"]), [])
@@ -100,11 +131,17 @@ class WorkspaceRegistryTest(unittest.TestCase):
         bundle = {"format": "cudaq-pulse.lab.workspace/1", "name": "Untrusted", "files": []}
         text = "saved\n"
         valid = {"path": "pulse.py", "text": text, "revision": content_revision(text.encode())}
-        for files in ([{**valid, "path": "../pulse.py"}], [{**valid, "path": "PULSE-LAB.JSON"}],
-                      [valid, {**valid, "path": "PULSE.py"}], [valid, {**valid, "path": "pulse.py/code.py"}],
-                      [{**valid, "text": "changed"}]):
+        for files in (
+            [{**valid, "path": "../pulse.py"}],
+            [{**valid, "path": "PULSE-LAB.JSON"}],
+            [valid, {**valid, "path": "PULSE.py"}],
+            [valid, {**valid, "path": "pulse.py/code.py"}],
+            [{**valid, "text": "changed"}],
+        ):
             with self.subTest(files=files), self.assertRaises(WorkspaceError):
-                registry.call("import_workspace_bundle", {"bundle": {**bundle, "files": files}}, None)
+                registry.call(
+                    "import_workspace_bundle", {"bundle": {**bundle, "files": files}}, None
+                )
         self.assertFalse((self.root / "pulse.py").exists())
         self.assertFalse((self.state / "imports").exists())
         self.assertEqual(registry.list_workspaces()["workspaces"], [])
@@ -116,14 +153,33 @@ class WorkspaceRegistryTest(unittest.TestCase):
         first_id, second_id = first["id"], second["id"]
 
         def submit(identifier, value):
-            registry.call("create_file", {"path": "worker.py", "text": f"VALUE = {value}\n" + WORKER}, identifier)
-            recipe = registry.call("create_recipe", {"path": "sweep.lab.json", "recipe": {
-                "version": 1, "name": "Signal", "target": "local",
-                "routine": {"kind": "command", "source": "worker.py", "entry": "main",
-                            "command": [sys.executable, "{source}"]},
-                "axes": [],
-            }}, identifier)
-            return registry.call("submit", {"path": recipe["path"], "revision": recipe["revision"]}, identifier)["id"]
+            registry.call(
+                "create_file",
+                {"path": "worker.py", "text": f"VALUE = {value}\n" + WORKER},
+                identifier,
+            )
+            recipe = registry.call(
+                "create_recipe",
+                {
+                    "path": "sweep.lab.json",
+                    "recipe": {
+                        "version": 1,
+                        "name": "Signal",
+                        "target": "local",
+                        "routine": {
+                            "kind": "command",
+                            "source": "worker.py",
+                            "entry": "main",
+                            "command": [sys.executable, "{source}"],
+                        },
+                        "axes": [],
+                    },
+                },
+                identifier,
+            )
+            return registry.call(
+                "submit", {"path": recipe["path"], "revision": recipe["revision"]}, identifier
+            )["id"]
 
         run_a, run_b = submit(first_id, 11), submit(second_id, 22)
         for identifier, run, value in ((first_id, run_a, 11), (second_id, run_b, 22)):
@@ -132,7 +188,9 @@ class WorkspaceRegistryTest(unittest.TestCase):
             self.assertEqual(result["results"][0]["metrics"], {"signal": value})
             artifact = registry.call("read_artifact", {"id": run, "name": "capture"}, identifier)
             self.assertEqual(artifact["text"], str(value))
-            self.assertEqual(parse_qs(urlsplit(artifact["downloadUrl"]).query)["workspace"], [identifier])
+            self.assertEqual(
+                parse_qs(urlsplit(artifact["downloadUrl"]).query)["workspace"], [identifier]
+            )
 
         with self.assertRaises(WorkspaceError):
             registry.call("read_artifact", {"id": run_a, "name": "capture"}, second_id)

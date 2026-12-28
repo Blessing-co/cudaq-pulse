@@ -13,7 +13,6 @@ from pathlib import Path
 from pulselab.service import Service
 from pulselab.workspace import WorkspaceError
 
-
 WORKER = """
 import json
 import time
@@ -50,12 +49,31 @@ class TypedSweepTest(unittest.TestCase):
 
     def recipe(self):
         return {
-            "version": 1, "name": "Typed sweep", "target": "test",
-            "routine": {"kind": "command", "source": "routines/worker.py", "entry": "main", "command": [sys.executable, "{source}"]},
+            "version": 1,
+            "name": "Typed sweep",
+            "target": "test",
+            "routine": {
+                "kind": "command",
+                "source": "routines/worker.py",
+                "entry": "main",
+                "command": [sys.executable, "{source}"],
+            },
             "axes": [
                 {"name": "gain", "type": "integer", "spacing": "values", "values": [3, 5]},
-                {"name": "enabled", "type": "boolean", "spacing": "values", "values": [False, True]},
-                {"name": "offset_hz", "unit": "MHz", "spacing": "log", "start": 1, "stop": 16, "count": 3},
+                {
+                    "name": "enabled",
+                    "type": "boolean",
+                    "spacing": "values",
+                    "values": [False, True],
+                },
+                {
+                    "name": "offset_hz",
+                    "unit": "MHz",
+                    "spacing": "log",
+                    "start": 1,
+                    "stop": 16,
+                    "count": 3,
+                },
             ],
         }
 

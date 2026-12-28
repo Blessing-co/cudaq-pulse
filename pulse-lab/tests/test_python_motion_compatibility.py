@@ -9,9 +9,15 @@ from pulselab.python_worker import recorded_motion_rows
 
 class PythonMotionCompatibilityTests(unittest.TestCase):
     def test_legacy_route_replaces_the_corresponding_schedule_event(self):
-        program = SimpleNamespace(_module=SimpleNamespace(), _concrete=lambda: SimpleNamespace(site_tree=lambda: (
-            [("move", 0)], [("move", 4, 0, None, 0, 4200, (), None, [1], [1], [2])],
-        )))
+        program = SimpleNamespace(
+            _module=SimpleNamespace(),
+            _concrete=lambda: SimpleNamespace(
+                site_tree=lambda: (
+                    [("move", 0)],
+                    [("move", 4, 0, None, 0, 4200, (), None, [1], [1], [2])],
+                )
+            ),
+        )
         move = {"operation": "move", "line": 0, "start_cycles": 0, "duration_cycles": 4200}
         drive = {"operation": "drive"}
         events = [move, drive]

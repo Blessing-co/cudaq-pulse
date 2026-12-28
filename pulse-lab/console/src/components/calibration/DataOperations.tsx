@@ -4,7 +4,7 @@ import LearnButton from "../common/LearnButton";
 import { getCssVar } from "../../utils/themeColors";
 import { EXP_MULTI_TONE } from "../../data/experimentData";
 
-type Operation = 
+type Operation =
   | "none"
   | "fft"
   | "derivative"
@@ -25,15 +25,15 @@ const OPERATIONS: Record<Operation, OperationDef> = {
   none: { name: "None", description: "Raw data" },
   fft: { name: "FFT", description: "Fourier transform (magnitude)" },
   derivative: { name: "d/dx", description: "Numerical derivative" },
-  smooth: { 
-    name: "Smooth", 
+  smooth: {
+    name: "Smooth",
     description: "Running average",
     params: [{ name: "Window", default: 5, min: 3, max: 21 }]
   },
   normalize: { name: "Normalize", description: "(y - mean) / std" },
   subtract_mean: { name: "y - ⟨y⟩", description: "Subtract average" },
-  histogram: { 
-    name: "Histogram", 
+  histogram: {
+    name: "Histogram",
     description: "Bin data distribution",
     params: [{ name: "Bins", default: 20, min: 5, max: 100 }]
   },
@@ -48,24 +48,24 @@ const generateMockSignal = (numPoints: number = 200): { x: number[]; y: number[]
 
   const x: number[] = [];
   const y: number[] = [];
-  
+
   for (let i = 0; i < numPoints; i++) {
     const t = i * 0.5;
     x.push(t);
-    const signal = Math.exp(-t / 40) * Math.cos(2 * Math.PI * t * 0.05) + 
+    const signal = Math.exp(-t / 40) * Math.cos(2 * Math.PI * t * 0.05) +
                    0.3 * Math.sin(2 * Math.PI * t * 0.15) +
                    (Math.random() - 0.5) * 0.1;
     y.push(signal);
   }
-  
+
   return { x, y };
 };
 
 // Apply operations
 const applyOperation = (
-  x: number[], 
-  y: number[], 
-  op: Operation, 
+  x: number[],
+  y: number[],
+  op: Operation,
   params: Record<string, number>
 ): { xOut: number[]; yOut: number[]; xLabel: string; yLabel: string } => {
   let xOut = [...x];
@@ -139,16 +139,16 @@ const applyOperation = (
       const binWidth = (max - min) / bins;
       const counts = new Array(bins).fill(0);
       const centers: number[] = [];
-      
+
       for (let i = 0; i < bins; i++) {
         centers.push(min + (i + 0.5) * binWidth);
       }
-      
+
       y.forEach(v => {
         const idx = Math.min(bins - 1, Math.floor((v - min) / binWidth));
         counts[idx]++;
       });
-      
+
       xOut = centers;
       yOut = counts;
       xLabel = "Value";
@@ -196,7 +196,7 @@ const DataOperations = () => {
   const [resizeKey, setResizeKey] = useState(0);
 
   const { x: rawX, y: rawY } = useMemo(() => generateMockSignal(), []);
-  
+
   const { xOut, yOut, xLabel, yLabel } = useMemo(
     () => applyOperation(rawX, rawY, operation, params),
     [rawX, rawY, operation, params]
@@ -229,31 +229,31 @@ const DataOperations = () => {
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    
+
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    
+
     const dpr = window.devicePixelRatio || 1;
     const rect = canvas.getBoundingClientRect();
     canvas.width = rect.width * dpr;
     canvas.height = rect.height * dpr;
     ctx.scale(dpr, dpr);
-    
+
     const width = rect.width;
     const height = rect.height;
     const padding = { top: 15, bottom: 30, left: 45, right: 15 };
     const plotW = width - padding.left - padding.right;
     const plotH = height - padding.top - padding.bottom;
-    
+
     // Background
     const bgColor = getCssVar("--bg", "#0a0a0a");
     const panelColor = getCssVar("--panel", "#0f1115");
     const gridColor = getCssVar("--grid", "rgba(48, 54, 61, 0.8)");
     const mutedColor = getCssVar("--muted", "#8b949e");
-    
+
     ctx.fillStyle = panelColor;
     ctx.fillRect(0, 0, width, height);
-    
+
     // Grid
     ctx.strokeStyle = gridColor;
     ctx.lineWidth = 1;
@@ -263,14 +263,14 @@ const DataOperations = () => {
       ctx.moveTo(padding.left, yPos);
       ctx.lineTo(width - padding.right, yPos);
       ctx.stroke();
-      
+
       const xPos = padding.left + (i / 5) * plotW;
       ctx.beginPath();
       ctx.moveTo(xPos, padding.top);
       ctx.lineTo(xPos, height - padding.bottom);
       ctx.stroke();
     }
-    
+
     // Determine scales
     const xMin = Math.min(...xOut);
     const xMax = Math.max(...xOut);
@@ -278,20 +278,20 @@ const DataOperations = () => {
     const yMax = Math.max(...yOut);
     const yRange = yMax - yMin || 1;
     const xRange = xMax - xMin || 1;
-    
+
     // Draw original data (if enabled and not histogram)
     if (showOriginal && operation !== "none" && operation !== "histogram") {
       ctx.strokeStyle = "rgba(100, 100, 100, 0.5)";
       ctx.lineWidth = 1;
       ctx.beginPath();
-      
+
       const rawYMin = Math.min(...rawY);
       const rawYMax = Math.max(...rawY);
       const rawYRange = rawYMax - rawYMin || 1;
       const rawXMin = Math.min(...rawX);
       const rawXMax = Math.max(...rawX);
       const rawXRange = rawXMax - rawXMin || 1;
-      
+
       rawX.forEach((xi, i) => {
         const px = padding.left + ((xi - rawXMin) / rawXRange) * plotW;
         const py = padding.top + (1 - (rawY[i] - rawYMin) / rawYRange) * plotH;
@@ -300,7 +300,7 @@ const DataOperations = () => {
       });
       ctx.stroke();
     }
-    
+
     // Draw processed data
     if (operation === "histogram") {
       // Bar chart
@@ -324,19 +324,19 @@ const DataOperations = () => {
       });
       ctx.stroke();
     }
-    
+
     // Axes labels
     ctx.fillStyle = mutedColor;
     ctx.font = "11px sans-serif";
     ctx.textAlign = "center";
     ctx.fillText(xLabel, padding.left + plotW / 2, height - 5);
-    
+
     ctx.save();
     ctx.translate(12, padding.top + plotH / 2);
     ctx.rotate(-Math.PI / 2);
     ctx.fillText(yLabel, 0, 0);
     ctx.restore();
-    
+
     // Tick labels
     ctx.font = "9px monospace";
     ctx.textAlign = "right";
@@ -345,14 +345,14 @@ const DataOperations = () => {
       const yPos = padding.top + (i / 4) * plotH;
       ctx.fillText(val.toFixed(2), padding.left - 5, yPos + 3);
     }
-    
+
     ctx.textAlign = "center";
     for (let i = 0; i <= 4; i++) {
       const val = xMin + (i / 4) * xRange;
       const xPos = padding.left + (i / 4) * plotW;
       ctx.fillText(val.toFixed(1), xPos, height - padding.bottom + 12);
     }
-    
+
   }, [xOut, yOut, xLabel, yLabel, rawX, rawY, showOriginal, operation, resizeKey]);
 
   return (
@@ -465,4 +465,3 @@ const DataOperations = () => {
 };
 
 export default DataOperations;
-

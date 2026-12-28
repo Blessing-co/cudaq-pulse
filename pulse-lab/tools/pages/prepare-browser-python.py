@@ -8,12 +8,11 @@ import gzip
 import hashlib
 import io
 import json
-from pathlib import Path
 import shutil
 import subprocess
 import tarfile
+from pathlib import Path
 from tempfile import TemporaryDirectory
-
 
 FORMAT = "cudaq-pulse.lab.browser-python/1"
 MANIFEST = "python-source.json"
@@ -35,12 +34,18 @@ RUNTIME = {
     "pyodide-lock.json": "9c45b916001a750f4102fc287494f3eab215909c7535c626a20db80fd6333e2c",
 }
 NOTICES = {
-    "PYODIDE-LICENSE": ("https://raw.githubusercontent.com/pyodide/pyodide/8250fdc3dc7bfd587fd8f4cc267e173095c58445/LICENSE",
-                        "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5"),
-    "CPYTHON-LICENSE": ("https://raw.githubusercontent.com/python/cpython/v3.12.7/LICENSE",
-                        "3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf"),
-    "EMSCRIPTEN-LICENSE": ("https://raw.githubusercontent.com/emscripten-core/emscripten/3.1.58/LICENSE",
-                           "620a78084fc7ca97c0b5dea9abf891f3ffcadfdbf305276f099c9c4e12fc1d86"),
+    "PYODIDE-LICENSE": (
+        "https://raw.githubusercontent.com/pyodide/pyodide/8250fdc3dc7bfd587fd8f4cc267e173095c58445/LICENSE",
+        "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5",
+    ),
+    "CPYTHON-LICENSE": (
+        "https://raw.githubusercontent.com/python/cpython/v3.12.7/LICENSE",
+        "3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf",
+    ),
+    "EMSCRIPTEN-LICENSE": (
+        "https://raw.githubusercontent.com/emscripten-core/emscripten/3.1.58/LICENSE",
+        "620a78084fc7ca97c0b5dea9abf891f3ffcadfdbf305276f099c9c4e12fc1d86",
+    ),
 }
 FRONTEND_NOTICES = {
     "LICENSE": "d07c0367e2861e7fe70fa1b679f879f4fa2f9138ade4457d44ecf8b2e135bb45",
@@ -67,29 +72,51 @@ def sha256(path):
 
 def describe(prefix):
     return {
-        "format": FORMAT, "core_revision": CORE_REVISION, "pyodide": PYODIDE,
+        "format": FORMAT,
+        "core_revision": CORE_REVISION,
+        "pyodide": PYODIDE,
         "assets": {**RUNTIME, FRONTEND: sha256(prefix / FRONTEND)},
-        "notices": {**{name: {"source": url, "sha256": digest} for name, (url, digest) in NOTICES.items()},
-                    **{f"cudaq-pulse/{name}": {"sha256": digest} for name, digest in FRONTEND_NOTICES.items()}},
+        "notices": {
+            **{name: {"source": url, "sha256": digest} for name, (url, digest) in NOTICES.items()},
+            **{
+                f"cudaq-pulse/{name}": {"sha256": digest}
+                for name, digest in FRONTEND_NOTICES.items()
+            },
+        },
     }
 
 
 def validate(prefix, engine):
     if engine is None or engine.get("core_revision") != CORE_REVISION:
-        raise ValueError("Browser Python requires verified engine provenance at its pinned CUDA-Q Pulse revision.")
+        raise ValueError(
+            "Browser Python requires verified engine provenance "
+            "at its pinned CUDA-Q Pulse revision."
+        )
     manifest = json.loads((prefix / MANIFEST).read_bytes())
     expected = describe(prefix)
-    if (manifest != expected or any(sha256(prefix / name) != digest for name, digest in RUNTIME.items()) or
-            any(sha256(prefix / "licenses" / name) != notice["sha256"] for name, notice in expected["notices"].items())):
+    if (
+        manifest != expected
+        or any(sha256(prefix / name) != digest for name, digest in RUNTIME.items())
+        or any(
+            sha256(prefix / "licenses" / name) != notice["sha256"]
+            for name, notice in expected["notices"].items()
+        )
+    ):
         raise ValueError("The staged browser Python files differ from their pinned metadata.")
     return manifest
 
 
 def frontend_archive(repository, destination):
     root = "core/frontend/"
-    archive = subprocess.check_output(["git", "-C", str(repository), "archive", CORE_REVISION, root + "cudaq_pulse"])
-    with (tarfile.open(fileobj=io.BytesIO(archive)) as source, destination.open("wb") as output,
-          gzip.GzipFile(fileobj=output, mode="wb", mtime=0) as zipped, tarfile.open(fileobj=zipped, mode="w") as target):
+    archive = subprocess.check_output(
+        ["git", "-C", str(repository), "archive", CORE_REVISION, root + "cudaq_pulse"]
+    )
+    with (
+        tarfile.open(fileobj=io.BytesIO(archive)) as source,
+        destination.open("wb") as output,
+        gzip.GzipFile(fileobj=output, mode="wb", mtime=0) as zipped,
+        tarfile.open(fileobj=zipped, mode="w") as target,
+    ):
         for member in source:
             if not member.isfile() or not member.name.startswith(root + "cudaq_pulse/"):
                 continue
@@ -103,23 +130,62 @@ def frontend_archive(repository, destination):
 
 def fetch_inputs(directory):
     pyodide = directory / "pyodide-0.27.7.tgz"
-    inputs = {pyodide: PYODIDE["tarball"], **{directory / name: url for name, (url, _) in NOTICES.items()}}
-    inputs[directory / "PYODIDE-LICENSE"] = f"https://raw.githubusercontent.com/pyodide/pyodide/{PYODIDE['version']}/LICENSE"
+    inputs = {
+        pyodide: PYODIDE["tarball"],
+        **{directory / name: url for name, (url, _) in NOTICES.items()},
+    }
+    inputs[directory / "PYODIDE-LICENSE"] = (
+        f"https://raw.githubusercontent.com/pyodide/pyodide/{PYODIDE['version']}/LICENSE"
+    )
     for path, url in inputs.items():
-        subprocess.run(["curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3",
-                        "--max-time", "120", "--output", str(path), url], check=True)
+        subprocess.run(
+            [
+                "curl",
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--location",
+                "--retry",
+                "3",
+                "--max-time",
+                "120",
+                "--output",
+                str(path),
+                url,
+            ],
+            check=True,
+        )
     return pyodide
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--fetch", action="store_true", help="Fetch the official pinned tarball and upstream licenses with curl")
-    parser.add_argument("--pyodide", type=Path, help="Offline input: official Pyodide 0.27.7 npm tarball")
-    parser.add_argument("--notices", type=Path, help="Offline input: directory containing the three upstream license files")
-    parser.add_argument("--pulse-repo", required=True, type=Path, help="Local Git repository containing the pinned SDK commit")
-    parser.add_argument("--output", required=True, type=Path, help="New directory for the prepared runtime")
+    parser.add_argument(
+        "--fetch",
+        action="store_true",
+        help="Fetch the official pinned tarball and upstream licenses with curl",
+    )
+    parser.add_argument(
+        "--pyodide", type=Path, help="Offline input: official Pyodide 0.27.7 npm tarball"
+    )
+    parser.add_argument(
+        "--notices",
+        type=Path,
+        help="Offline input: directory containing the three upstream license files",
+    )
+    parser.add_argument(
+        "--pulse-repo",
+        required=True,
+        type=Path,
+        help="Local Git repository containing the pinned SDK commit",
+    )
+    parser.add_argument(
+        "--output", required=True, type=Path, help="New directory for the prepared runtime"
+    )
     args = parser.parse_args()
-    if (args.fetch and (args.pyodide or args.notices)) or (not args.fetch and not (args.pyodide and args.notices)):
+    if (args.fetch and (args.pyodide or args.notices)) or (
+        not args.fetch and not (args.pyodide and args.notices)
+    ):
         parser.error("Provide --fetch or both --pyodide and --notices.")
     output = args.output.absolute()
     try:
@@ -143,11 +209,21 @@ def main():
             for name in NOTICES:
                 shutil.copyfile(source_notices / name, licenses / name)
             for name in FRONTEND_NOTICES:
-                (licenses / "cudaq-pulse" / name).write_bytes(subprocess.check_output([
-                    "git", "-C", str(args.pulse_repo), "show", f"{CORE_REVISION}:{name}",
-                ]))
+                (licenses / "cudaq-pulse" / name).write_bytes(
+                    subprocess.check_output(
+                        [
+                            "git",
+                            "-C",
+                            str(args.pulse_repo),
+                            "show",
+                            f"{CORE_REVISION}:{name}",
+                        ]
+                    )
+                )
             frontend_archive(args.pulse_repo, prefix / FRONTEND)
-            (prefix / MANIFEST).write_text(json.dumps(describe(prefix), indent=2) + "\n", encoding="utf-8")
+            (prefix / MANIFEST).write_text(
+                json.dumps(describe(prefix), indent=2) + "\n", encoding="utf-8"
+            )
             validate(prefix, {"core_revision": CORE_REVISION})
             prefix.rename(output)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:

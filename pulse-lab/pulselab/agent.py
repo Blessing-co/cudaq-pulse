@@ -13,15 +13,18 @@ import time
 import uuid
 from pathlib import Path
 
-
-AXIS_RANGE = re.compile(r"\b(?:from|between)\s+([+-]?\d+(?:\.\d+)?)\s*(?:to|and|\.\.)\s*([+-]?\d+(?:\.\d+)?)", re.I)
+AXIS_RANGE = re.compile(
+    r"\b(?:from|between)\s+([+-]?\d+(?:\.\d+)?)\s*(?:to|and|\.\.)\s*([+-]?\d+(?:\.\d+)?)", re.I
+)
 AXIS_COUNT = re.compile(r"\b(\d+)\s+(?:points|steps|samples)\b", re.I)
 
 
 def atomic_json(path, data):
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
-        temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        temporary.write_text(
+            json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+        )
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
@@ -40,7 +43,9 @@ def choose_axis(axes, prompt, selected):
         matching = []
         for axis in axes:
             aliases = {axis["name"], axis["name"].split("_")[0], axis.get("label", "")}
-            if any(alias and re.search(rf"\b{re.escape(alias.lower())}\b", lower) for alias in aliases):
+            if any(
+                alias and re.search(rf"\b{re.escape(alias.lower())}\b", lower) for alias in aliases
+            ):
                 matching.append(axis)
         if not matching and len(axes) == 1:
             matching = axes
@@ -72,7 +77,9 @@ class Proposals:
         recipe = record["recipe"]
         axis = choose_axis(recipe.get("axes", []), prompt, axis_name)
         if axis.get("spacing") == "values" or axis.get("type", "float") != "float":
-            raise ValueError("Edit this typed point list directly or prepare a structured recipe patch")
+            raise ValueError(
+                "Edit this typed point list directly or prepare a structured recipe patch"
+            )
         original = printable_axis(axis)
         requested_range = AXIS_RANGE.search(prompt.replace("−", "-"))
         requested_count = AXIS_COUNT.search(prompt)
@@ -94,14 +101,23 @@ class Proposals:
             axis["start"] = round(new_start, 12)
             axis["stop"] = round(new_start + span, 12)
         elif not requested_count:
-            raise ValueError("Try ‘narrow the detuning sweep’ or ‘set detuning from -5 to 5 with 7 points’")
+            raise ValueError(
+                "Try ‘narrow the detuning sweep’ or ‘set detuning from -5 to 5 with 7 points’"
+            )
         if requested_count:
             axis["count"] = int(requested_count.group(1))
         updated = printable_axis(axis)
-        return self.prepare(path, revision, recipe, f"{axis.get('label', axis['name'])}: {original} → {updated}",
-                            context={"run_id": run_id, "point_index": point_index, "prompt": prompt})
+        return self.prepare(
+            path,
+            revision,
+            recipe,
+            f"{axis.get('label', axis['name'])}: {original} → {updated}",
+            context={"run_id": run_id, "point_index": point_index, "prompt": prompt},
+        )
 
-    def prepare(self, path, revision, recipe, summary="Proposed experiment change", *, context=None):
+    def prepare(
+        self, path, revision, recipe, summary="Proposed experiment change", *, context=None
+    ):
         if not isinstance(summary, str) or not summary.strip() or len(summary) > 1000:
             raise ValueError("The proposal summary must contain 1 to 1,000 characters")
         current = self.workspace.read_file(path)
@@ -111,15 +127,35 @@ class Proposals:
             raise ValueError("The recipe changed while preparing the proposal")
         validated = self.workspace.validate(recipe)
         new_text = json.dumps(recipe, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
-        diff = "".join(difflib.unified_diff(current["text"].splitlines(keepends=True), new_text.splitlines(keepends=True),
-                                            f"a/{path}", f"b/{path}"))
+        diff = "".join(
+            difflib.unified_diff(
+                current["text"].splitlines(keepends=True),
+                new_text.splitlines(keepends=True),
+                f"a/{path}",
+                f"b/{path}",
+            )
+        )
         if not diff:
             raise ValueError("The proposed recipe contains no changes")
-        proposal = {"id": uuid.uuid4().hex, "path": path, "base_revision": revision, "summary": summary,
-                    "state": "prepared", "created_at": time.time(), "recipe": recipe, "diff": diff,
-                    "context": context or {}, "preflight": {"target": recipe["target"],
-                    "backend": recipe.get("backend", "simulator"), "point_count": validated["point_count"],
-                    "shape": validated["shape"], "shots": recipe.get("shots"), "calibration": recipe.get("calibration")}}
+        proposal = {
+            "id": uuid.uuid4().hex,
+            "path": path,
+            "base_revision": revision,
+            "summary": summary,
+            "state": "prepared",
+            "created_at": time.time(),
+            "recipe": recipe,
+            "diff": diff,
+            "context": context or {},
+            "preflight": {
+                "target": recipe["target"],
+                "backend": recipe.get("backend", "simulator"),
+                "point_count": validated["point_count"],
+                "shape": validated["shape"],
+                "shots": recipe.get("shots"),
+                "calibration": recipe.get("calibration"),
+            },
+        }
         atomic_json(self._path(proposal["id"]), proposal)
         return proposal
 
@@ -158,13 +194,27 @@ class Proposals:
                 ast.parse(text, filename=path)
             except SyntaxError as exc:
                 raise ValueError(f"{path}:{exc.lineno}: {exc.msg}") from exc
-        diff = "".join(difflib.unified_diff(original["text"].splitlines(keepends=True), text.splitlines(keepends=True),
-                                            f"a/{path}", f"b/{path}"))
+        diff = "".join(
+            difflib.unified_diff(
+                original["text"].splitlines(keepends=True),
+                text.splitlines(keepends=True),
+                f"a/{path}",
+                f"b/{path}",
+            )
+        )
         if not diff:
             raise ValueError("The proposed source contains no changes")
-        proposal = {"id": uuid.uuid4().hex, "path": path, "base_revision": revision, "summary": summary,
-                    "state": "prepared", "created_at": time.time(), "diff": diff, "source_text": text,
-                    "preflight": {"check": "Python syntax" if suffix == ".py" else "Source diff"}}
+        proposal = {
+            "id": uuid.uuid4().hex,
+            "path": path,
+            "base_revision": revision,
+            "summary": summary,
+            "state": "prepared",
+            "created_at": time.time(),
+            "diff": diff,
+            "source_text": text,
+            "preflight": {"check": "Python syntax" if suffix == ".py" else "Source diff"},
+        }
         atomic_json(self._path(proposal["id"]), proposal)
         return proposal
 
@@ -182,14 +232,31 @@ class Proposals:
         parse_visual(current["text"])
         validate_visual_document(program)
         new_text = format_json(program)
-        diff = "".join(difflib.unified_diff(current["text"].splitlines(keepends=True), new_text.splitlines(keepends=True),
-                                            f"a/{path}", f"b/{path}"))
+        diff = "".join(
+            difflib.unified_diff(
+                current["text"].splitlines(keepends=True),
+                new_text.splitlines(keepends=True),
+                f"a/{path}",
+                f"b/{path}",
+            )
+        )
         if not diff:
             raise ValueError("The proposed visual program contains no changes")
-        proposal = {"id": uuid.uuid4().hex, "path": path, "base_revision": revision, "summary": summary,
-                    "state": "prepared", "created_at": time.time(), "diff": diff, "visual_program": program,
-                    "preflight": {"check": "Visual document schema", "channels": len(program.get("channels", [])),
-                                  "operations": len(program.get("operations", []))}}
+        proposal = {
+            "id": uuid.uuid4().hex,
+            "path": path,
+            "base_revision": revision,
+            "summary": summary,
+            "state": "prepared",
+            "created_at": time.time(),
+            "diff": diff,
+            "visual_program": program,
+            "preflight": {
+                "check": "Visual document schema",
+                "channels": len(program.get("channels", [])),
+                "operations": len(program.get("operations", [])),
+            },
+        }
         atomic_json(self._path(proposal["id"]), proposal)
         return proposal
 
@@ -198,14 +265,24 @@ class Proposals:
         if proposal["state"] != "prepared":
             raise ValueError("This proposal has already been applied")
         if "recipe" in proposal:
-            result = self.workspace.write_recipe(proposal["path"], proposal["recipe"], proposal["base_revision"])
+            result = self.workspace.write_recipe(
+                proposal["path"], proposal["recipe"], proposal["base_revision"]
+            )
         elif "visual_program" in proposal:
             from .workspace import format_json
 
-            file = self.workspace.write_file(proposal["path"], format_json(proposal["visual_program"]), proposal["base_revision"])
-            result = {"path": file["path"], "revision": file["revision"], "program": proposal["visual_program"]}
+            file = self.workspace.write_file(
+                proposal["path"], format_json(proposal["visual_program"]), proposal["base_revision"]
+            )
+            result = {
+                "path": file["path"],
+                "revision": file["revision"],
+                "program": proposal["visual_program"],
+            }
         else:
-            result = self.workspace.write_file(proposal["path"], proposal["source_text"], proposal["base_revision"])
+            result = self.workspace.write_file(
+                proposal["path"], proposal["source_text"], proposal["base_revision"]
+            )
         proposal["state"] = "applied"
         proposal["applied_at"] = time.time()
         proposal["applied_revision"] = result["revision"]

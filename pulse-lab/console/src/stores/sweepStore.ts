@@ -34,4 +34,3 @@ export const useSweepStore = create<SweepState>((set) => ({
   clearTemplate: () => set({ activeTemplate: null }),
   setSweepHeatmap: (data) => set({ sweepHeatmap: data }),
 }));
-

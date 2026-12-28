@@ -39,4 +39,3 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
   }
   return payload.result as T;
 }
-

@@ -3,12 +3,12 @@
 
 """Connect a site's Python integration to the Pulse Lab adapter protocol."""
 
-from contextlib import redirect_stdout
 import json
 import os
-from pathlib import Path
 import signal
 import sys
+from contextlib import redirect_stdout
+from pathlib import Path
 
 
 def acquire_point(request, point, index):
@@ -31,7 +31,10 @@ def stop(_signal, _frame):
 def publish_point(request, index, result):
     if path := request.get("partial_results_path"):
         with Path(path).open("a", encoding="utf-8") as preview:
-            preview.write(json.dumps({"index": index, "metrics": result.get("metrics", {})}, allow_nan=False) + "\n")
+            preview.write(
+                json.dumps({"index": index, "metrics": result.get("metrics", {})}, allow_nan=False)
+                + "\n"
+            )
     if path := request.get("progress_path"):
         progress = Path(path)
         temporary = progress.with_name(f".{progress.name}.{os.getpid()}.tmp")

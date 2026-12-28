@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import math
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-import unittest
 
 from pulselab.analysis import Calibrations, analyze_run
 from pulselab.runner import RunManager
@@ -19,8 +19,11 @@ def run_with_samples(samples):
         "status": "succeeded",
         "recipe": {"target": "device", "axes": [{"name": "amplitude"}, {"name": "bias"}]},
         "results": [
-            {"index": index, "display_point": {"amplitude": amplitude, "bias": bias},
-             "metrics": {"population": population}}
+            {
+                "index": index,
+                "display_point": {"amplitude": amplitude, "bias": bias},
+                "metrics": {"population": population},
+            }
             for index, (amplitude, bias, population) in enumerate(samples)
         ],
     }
@@ -41,7 +44,9 @@ class CalibrationScopeTests(unittest.TestCase):
             legacy = service.analyze("sweep", axis="amplitude", point_index=1)
             fixed = {"bias": 0}
             scoped = service.analyze("sweep", axis="amplitude", fixed=fixed)
-            proposal = service.propose_calibration("sweep", "amplitude", "q0.pi_amplitude", fixed=fixed)
+            proposal = service.propose_calibration(
+                "sweep", "amplitude", "q0.pi_amplitude", fixed=fixed
+            )
 
         self.assertEqual((legacy["point_index"], legacy["value"]), (2, 0.1))
         self.assertNotIn("fixed", legacy)
@@ -49,11 +54,17 @@ class CalibrationScopeTests(unittest.TestCase):
         self.assertEqual(proposal["analysis"], scoped)
 
     def test_fit_keeps_existing_point_slice_and_accepts_explicit_slice(self):
-        run = run_with_samples([
-            (index / 20, bias, offset + 0.35 * math.sin(math.pi * index / 20 / (2 * angle)) ** 2)
-            for bias, offset, angle in [(0, 0.1, 0.2), (1, 0.4, 0.35)]
-            for index in range(12)
-        ])
+        run = run_with_samples(
+            [
+                (
+                    index / 20,
+                    bias,
+                    offset + 0.35 * math.sin(math.pi * index / 20 / (2 * angle)) ** 2,
+                )
+                for bias, offset, angle in [(0, 0.1, 0.2), (1, 0.4, 0.35)]
+                for index in range(12)
+            ]
+        )
         options = {"axis": "amplitude", "metric": "population", "method": "rabi"}
         by_point = analyze_run(run, **options, point_index=3)
         by_slice = analyze_run(run, **options, fixed={"bias": 0})
@@ -64,9 +75,9 @@ class CalibrationScopeTests(unittest.TestCase):
             analyze_run(run, **options, fixed={"bias": 2})
 
     def test_rabi_analysis_and_promotion_require_drive_amplitude(self):
-        run = run_with_samples([
-            (x, x, math.sin(math.pi * x / 0.4) ** 2) for x in [0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3]
-        ])
+        run = run_with_samples(
+            [(x, x, math.sin(math.pi * x / 0.4) ** 2) for x in [0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3]]
+        )
         run["recipe"]["axes"] = [{"name": "phase_rad", "unit": "rad"}]
         for row in run["results"]:
             row["display_point"] = {"phase_rad": row["display_point"]["bias"]}
@@ -87,14 +98,36 @@ class CalibrationScopeTests(unittest.TestCase):
         self.assertAlmostEqual(fit["value"], 0.2, places=4)
 
     def test_comparison_matches_resolved_coordinates_and_subtracts_comparison(self):
-        first = {"status": "succeeded", "results": [
-            {"point": {"detuning_hz": 1000000.0}, "display_point": {"detuning_hz": 1.0}, "metrics": {"population": 0.75}},
-            {"point": {"detuning_hz": 2000000.0}, "display_point": {"detuning_hz": 2.0}, "metrics": {"population": 0.5}},
-        ]}
-        second = {"status": "succeeded", "results": [
-            {"point": {"detuning_hz": 1000.0}, "display_point": {"detuning_hz": 1.0}, "metrics": {"population": 0.125}},
-            {"point": {"detuning_hz": 2000000.0}, "display_point": {"detuning_hz": 2000.0}, "metrics": {"population": 0.25}},
-        ]}
+        first = {
+            "status": "succeeded",
+            "results": [
+                {
+                    "point": {"detuning_hz": 1000000.0},
+                    "display_point": {"detuning_hz": 1.0},
+                    "metrics": {"population": 0.75},
+                },
+                {
+                    "point": {"detuning_hz": 2000000.0},
+                    "display_point": {"detuning_hz": 2.0},
+                    "metrics": {"population": 0.5},
+                },
+            ],
+        }
+        second = {
+            "status": "succeeded",
+            "results": [
+                {
+                    "point": {"detuning_hz": 1000.0},
+                    "display_point": {"detuning_hz": 1.0},
+                    "metrics": {"population": 0.125},
+                },
+                {
+                    "point": {"detuning_hz": 2000000.0},
+                    "display_point": {"detuning_hz": 2000.0},
+                    "metrics": {"population": 0.25},
+                },
+            ],
+        }
         runner = SimpleNamespace(get={"selected": first, "comparison": second}.__getitem__)
         result = RunManager.compare(runner, "selected", "comparison")
         self.assertEqual(result["matched_points"], 1)

@@ -7,7 +7,6 @@ import hashlib
 
 from .visual_catalog import OPERATIONS
 
-
 SPECS = {entry["kind"]: entry for entry in OPERATIONS}
 REFERENCE_TYPES = {"measurement", "waveform", "probe", "pending", "numeric_result"}
 
@@ -27,7 +26,9 @@ def binding(mapping, name, label):
     return mapping[name]
 
 
-def rewrite_operations(operations, prefix, channels, parameters, carriers, depth=0, operation_prefix=None):
+def rewrite_operations(
+    operations, prefix, channels, parameters, carriers, depth=0, operation_prefix=None
+):
     if depth > 16 or not isinstance(operations, list) or len(operations) > 1000:
         raise ValueError("A reusable block has too many operations or nested regions")
 
@@ -38,7 +39,10 @@ def rewrite_operations(operations, prefix, channels, parameters, carriers, depth
         if isinstance(value, str):
             return binding(parameters, value, "parameter port")
         if isinstance(value, dict) and "op" in value:
-            return {name: scalar(item) if name in ("left", "right", "value") else item for name, item in value.items()}
+            return {
+                name: scalar(item) if name in ("left", "right", "value") else item
+                for name, item in value.items()
+            }
         return value
 
     def reference(value):
@@ -47,18 +51,32 @@ def rewrite_operations(operations, prefix, channels, parameters, carriers, depth
     def condition(value):
         if not isinstance(value, dict):
             return value
-        return {operation: (reference(argument) if operation == "measurement" else
-                             condition(argument) if operation == "not" else
-                             [condition(item) for item in argument] if isinstance(argument, list) else argument)
-                for operation, argument in value.items()}
+        return {
+            operation: (
+                reference(argument)
+                if operation == "measurement"
+                else condition(argument)
+                if operation == "not"
+                else [condition(item) for item in argument]
+                if isinstance(argument, list)
+                else argument
+            )
+            for operation, argument in value.items()
+        }
 
     result = []
     for index, raw in enumerate(operations):
-        if not isinstance(raw, dict) or not isinstance(raw.get("kind"), str) or raw["kind"] not in SPECS:
+        if (
+            not isinstance(raw, dict)
+            or not isinstance(raw.get("kind"), str)
+            or raw["kind"] not in SPECS
+        ):
             raise ValueError("A reusable block contains an unknown operation")
         definition = SPECS[raw["kind"]]
         operation = dict(raw)
-        operation["id"] = qualified(operation_prefix or prefix, raw.get("id", f"op-{depth}-{index + 1}"))
+        operation["id"] = qualified(
+            operation_prefix or prefix, raw.get("id", f"op-{depth}-{index + 1}")
+        )
         if raw["kind"] == "include":
             declarations = raw.get("bindings", {})
             outputs = raw.get("outputs", {})
@@ -68,8 +86,10 @@ def rewrite_operations(operations, prefix, channels, parameters, carriers, depth
             numeric = declarations.get("parameters", {})
             if not isinstance(positional, dict) or not isinstance(numeric, dict):
                 raise ValueError("Included channel and parameter bindings must be objects")
-            operation["bindings"] = {"channels": {port: channel(value) for port, value in positional.items()},
-                                     "parameters": {port: scalar(value) for port, value in numeric.items()}}
+            operation["bindings"] = {
+                "channels": {port: channel(value) for port, value in positional.items()},
+                "parameters": {port: scalar(value) for port, value in numeric.items()},
+            }
             operation["outputs"] = {port: reference(output) for port, output in outputs.items()}
         elif raw["kind"] == "definition_call":
             if isinstance(raw.get("carriers"), list):
@@ -90,20 +110,43 @@ def rewrite_operations(operations, prefix, channels, parameters, carriers, depth
             elif type == "scalar" and isinstance(value, (str, dict)):
                 operation[name] = scalar(value)
             elif name == "levels" and isinstance(value, list):
-                operation[name] = [[scalar(cell) for cell in row] if isinstance(row, list) else row for row in value]
+                operation[name] = [
+                    [scalar(cell) for cell in row] if isinstance(row, list) else row
+                    for row in value
+                ]
             elif name == "expression":
                 operation[name] = condition(value)
             elif name == "arguments" and isinstance(value, list):
-                operation[name] = [{**argument, "measurements": [reference(item) for item in argument.get("measurements", [])]}
-                                   if isinstance(argument, dict) and argument.get("type") == "bits" else
-                                   {**argument, "value": scalar(argument.get("value"))} if isinstance(argument, dict) else argument
-                                   for argument in value]
+                operation[name] = [
+                    {
+                        **argument,
+                        "measurements": [
+                            reference(item) for item in argument.get("measurements", [])
+                        ],
+                    }
+                    if isinstance(argument, dict) and argument.get("type") == "bits"
+                    else {**argument, "value": scalar(argument.get("value"))}
+                    if isinstance(argument, dict)
+                    else argument
+                    for argument in value
+                ]
             elif name == "moves" and isinstance(value, list):
-                operation[name] = [{**item, "carrier": carriers.get(item.get("carrier"), item.get("carrier"))}
-                                   if isinstance(item, dict) else item for item in value]
+                operation[name] = [
+                    {**item, "carrier": carriers.get(item.get("carrier"), item.get("carrier"))}
+                    if isinstance(item, dict)
+                    else item
+                    for item in value
+                ]
         for region in definition.get("regions", []):
             key = region["name"]
-            operation[key] = rewrite_operations(raw.get(key, []), prefix, channels, parameters, carriers,
-                                                depth + 1, operation_prefix=f"{operation['id']}:{key}")
+            operation[key] = rewrite_operations(
+                raw.get(key, []),
+                prefix,
+                channels,
+                parameters,
+                carriers,
+                depth + 1,
+                operation_prefix=f"{operation['id']}:{key}",
+            )
         result.append(operation)
     return result

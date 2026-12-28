@@ -68,4 +68,3 @@ const ParameterTimeline = () => {
 };
 
 export default ParameterTimeline;
-

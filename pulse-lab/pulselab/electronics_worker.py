@@ -33,7 +33,11 @@ def describe(request):
         options.pop("control_composition", None)
         base = resolve_quantum_system(root, pulse, options, request["target"])
         device = apply_control_composition(base, composition)
-        result["device"] = {"name": device.name, "clock_ghz": device.clock_ghz, "carriers": list(device.layout)}
+        result["device"] = {
+            "name": device.name,
+            "clock_ghz": device.clock_ghz,
+            "carriers": list(device.layout),
+        }
         result["mlir"] = preview_mlir(pulse, device)
         if request.get("kind") == "rust":
             rust_target(device)
@@ -46,7 +50,9 @@ def rust_target(device):
     target = export(device)
     return {
         "target": canonical_bytes(target).decode("utf-8"),
-        "level_counts": {carrier: device.model.levels_of(carrier) for carrier in target["carrier_ids"]},
+        "level_counts": {
+            carrier: device.model.levels_of(carrier) for carrier in target["carrier_ids"]
+        },
     }
 
 
@@ -63,7 +69,11 @@ def main():
     try:
         with contextlib.redirect_stdout(sys.stderr):
             request = json.load(sys.stdin)
-            result = derive_rust_target(request) if request.get("action") == "derive_rust_target" else describe(request)
+            result = (
+                derive_rust_target(request)
+                if request.get("action") == "derive_rust_target"
+                else describe(request)
+            )
         response = json.dumps({"result": result}, allow_nan=False)
     except (ImportError, OSError, TypeError, ValueError, RuntimeError) as error:
         response = json.dumps({"error": str(error) or type(error).__name__})

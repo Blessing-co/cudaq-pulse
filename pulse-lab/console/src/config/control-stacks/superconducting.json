@@ -126,4 +126,3 @@
     { "from": "fridge", "to": "qpu", "direction": "bidirectional", "protocol": "μWave", "active": true }
   ]
 }
-

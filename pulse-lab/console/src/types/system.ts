@@ -52,4 +52,3 @@ export interface GpuStatsResponse {
   gpus: GpuStats[];
   system: EnergyEstimate;
 }
-

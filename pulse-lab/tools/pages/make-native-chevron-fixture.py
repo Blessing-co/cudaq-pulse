@@ -9,11 +9,10 @@
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 from tempfile import TemporaryDirectory
-
 
 APP = Path(__file__).resolve().parents[2]
 STARTER = APP / "browser-starter"
@@ -43,12 +42,23 @@ def samples(axis):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--library", type=Path, required=True, help="Native C ABI built from the pinned Pulse source")
-    parser.add_argument("--pulse-revision", required=True, help="Revision of the native Pulse checkout")
+    parser.add_argument(
+        "--library",
+        type=Path,
+        required=True,
+        help="Native C ABI built from the pinned Pulse source",
+    )
+    parser.add_argument(
+        "--pulse-revision", required=True, help="Revision of the native Pulse checkout"
+    )
     parser.add_argument("--output", type=Path, default=OUTPUT)
     args = parser.parse_args()
     build_script = Path(__file__).with_name("build-browser-engine.sh").read_text(encoding="utf-8")
-    pin = next(line.split("=", 1)[1] for line in build_script.splitlines() if line.startswith("pulse_revision="))
+    pin = next(
+        line.split("=", 1)[1]
+        for line in build_script.splitlines()
+        if line.startswith("pulse_revision=")
+    )
     if args.pulse_revision != pin:
         parser.error(f"Use native Pulse revision {pin}, which is also pinned by the browser build")
     library = args.library.resolve(strict=True)
@@ -63,29 +73,47 @@ def main():
         edited = edited.replace(edit["from"], edit["to"])
 
     amplitude, detuning = recipe["axes"]
-    points = [{amplitude["name"]: a, detuning["name"]: f}
-              for a in samples(amplitude) for f in samples(detuning)]
+    points = [
+        {amplitude["name"]: a, detuning["name"]: f}
+        for a in samples(amplitude)
+        for f in samples(detuning)
+    ]
     with TemporaryDirectory(prefix="pulse-native-chevron-") as temporary:
         work = Path(temporary)
         source = work / routine["source"]
         source.parent.mkdir(parents=True)
         source.write_text(edited, encoding="utf-8")
         request = {
-            "version": 1, "action": "run", "target": recipe["target"], "backend": "simulator",
-            "project_root": str(work), "artifacts_dir": str(work / "artifacts"),
+            "version": 1,
+            "action": "run",
+            "target": recipe["target"],
+            "backend": "simulator",
+            "project_root": str(work),
+            "artifacts_dir": str(work / "artifacts"),
             "environment": {"capi_library": str(library)},
-            "routine": routine, "points": points,
+            "routine": routine,
+            "points": points,
         }
-        run = subprocess.run([sys.executable, str(APP / "native" / "worker.py")],
-                             input=json.dumps(request), capture_output=True, text=True, check=True)
+        run = subprocess.run(
+            [sys.executable, str(APP / "native" / "worker.py")],
+            input=json.dumps(request),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
         result = json.loads(run.stdout)
         if not result["ok"]:
             raise RuntimeError(result)
         rows = []
         for row in result["results"]:
             artifact = work / "artifacts" / row["artifacts"]["scheduled_mlir"]
-            rows.append({"point": row["point"], "population": row["metrics"]["population"],
-                         "scheduled_mlir_sha256": sha256(artifact.read_bytes().strip())})
+            rows.append(
+                {
+                    "point": row["point"],
+                    "population": row["metrics"]["population"],
+                    "scheduled_mlir_sha256": sha256(artifact.read_bytes().strip()),
+                }
+            )
 
     with library.open("rb") as stream:
         library_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -97,10 +125,16 @@ def main():
         "starter_recipe_sha256": sha256(RECIPE.read_bytes()),
         "starter_source_sha256": sha256(original),
     }
-    fixture = {"format": "cudaq-pulse.lab.native-chevron/1", "provenance": provenance, "edits": EDITS}
+    fixture = {
+        "format": "cudaq-pulse.lab.native-chevron/1",
+        "provenance": provenance,
+        "edits": EDITS,
+    }
     header = json.dumps(fixture, indent=2).removesuffix("\n}")
     rows_text = ",\n".join("    " + json.dumps(row, separators=(",", ":")) for row in rows)
-    args.output.write_text(header + ',\n  "points": [\n' + rows_text + "\n  ]\n}\n", encoding="utf-8")
+    args.output.write_text(
+        header + ',\n  "points": [\n' + rows_text + "\n  ]\n}\n", encoding="utf-8"
+    )
 
 
 if __name__ == "__main__":

@@ -17,23 +17,50 @@ from urllib.parse import urlencode
 from . import rust_recorder
 from .agent import Proposals
 from .analysis import Calibrations, analyze_run
-from .codex_chat import CHAT_METHODS, CodexChats
 from .authoring import generate_routine
-from .qec_sdk_worker import STOCK_CODES, WORKSPACE_MEMORY_PATH, validate_decoder_report, workspace_decoder_input
+from .codex_chat import CHAT_METHODS, CodexChats
+from .qec_sdk_worker import (
+    STOCK_CODES,
+    WORKSPACE_MEMORY_PATH,
+    validate_decoder_report,
+    workspace_decoder_input,
+)
 from .runner import RunManager
-from .toolchain import adapter_host_environment, check_hardware_command, check_toolchain, python_command, worker_environment
+from .toolchain import (
+    adapter_host_environment,
+    check_hardware_command,
+    check_toolchain,
+    python_command,
+    worker_environment,
+)
 from .visual_execution import lower_visual
 from .visual_workspace import VisualWorkspace
 from .workspace import (
-    ADAPTER_NAME, PROJECT_FILE, TEXT_LIMIT, Workspace, WorkspaceError, format_json,
-    hardware_adapter_source, json_object, mapping, resolved_points, string,
+    ADAPTER_NAME,
+    PROJECT_FILE,
+    TEXT_LIMIT,
+    Workspace,
+    WorkspaceError,
+    format_json,
+    hardware_adapter_source,
+    json_object,
+    mapping,
+    resolved_points,
+    string,
 )
-
 
 APP_DIR = Path(__file__).resolve().parents[1]
 MAX_INLINE_ARTIFACT = 2 * 1024 * 1024
-ADAPTER_FIELDS = ("command", "targets", "max_points", "max_shots", "max_total_shots", "timeout_seconds", "dependencies",
-                  "host_environment")
+ADAPTER_FIELDS = (
+    "command",
+    "targets",
+    "max_points",
+    "max_shots",
+    "max_total_shots",
+    "timeout_seconds",
+    "dependencies",
+    "host_environment",
+)
 
 
 class ApiError(ValueError):
@@ -50,7 +77,9 @@ class Service:
         self.lock = threading.RLock()
         self.hardware_tickets = {}
         self.recorders = rust_recorder.RecorderBuilder()
-        self.runs = RunManager(self.workspace, self.state / "runs", native_worker=APP_DIR / "native" / "worker.py")
+        self.runs = RunManager(
+            self.workspace, self.state / "runs", native_worker=APP_DIR / "native" / "worker.py"
+        )
         self.visuals = VisualWorkspace(self.workspace, self.runs)
         self.proposals = Proposals(self.workspace, self.runs, self.state / "proposals")
         self.calibrations = Calibrations(self.state / "calibrations", self.runs)
@@ -74,7 +103,9 @@ class Service:
             "submit": self.submit,
             "reproduce_run": self.reproduce_run,
             "export_browser_run": self.export_browser_run,
-            "export_iq_recording": lambda id, index, input_revision: self.runs.iq_recording(id, index, input_revision),
+            "export_iq_recording": lambda id, index, input_revision: self.runs.iq_recording(
+                id, index, input_revision
+            ),
             "compile_source": self.compile_source,
             "rust_recorder_status": lambda: rust_recorder.status(self.workspace),
             "install_rust_recorder_example": lambda: rust_recorder.install_example(self.workspace),
@@ -116,7 +147,9 @@ class Service:
         }
 
     def call(self, method, params=None):
-        if not isinstance(method, str) or (method not in self.operations and method not in CHAT_METHODS):
+        if not isinstance(method, str) or (
+            method not in self.operations and method not in CHAT_METHODS
+        ):
             raise ApiError("Unknown API method", "method_not_found")
         if params is None:
             params = {}
@@ -136,7 +169,9 @@ class Service:
 
     def build_rust_recorder(self, source, source_revision, target, target_revision):
         with self.lock:
-            inputs = rust_recorder.snapshot(self.workspace, source, source_revision, target, target_revision)
+            inputs = rust_recorder.snapshot(
+                self.workspace, source, source_revision, target, target_revision
+            )
         return self.recorders.build(*inputs)
 
     def validate(self, path=None, recipe=None):
@@ -145,14 +180,26 @@ class Service:
         return self.workspace.validate(recipe if recipe is not None else path)
 
     def check_qec_decoder(self, code, basis, revision=None):
-        if not isinstance(code, str) or (code not in STOCK_CODES and code != "workspace") or basis not in ("X", "Z"):
+        if (
+            not isinstance(code, str)
+            or (code not in STOCK_CODES and code != "workspace")
+            or basis not in ("X", "Z")
+        ):
             raise ApiError("Choose a QEC code and an X or Z memory basis.")
         request = {"code": code, "basis": basis}
         if code == "workspace":
             source = self.workspace.read_file(WORKSPACE_MEMORY_PATH)
             if revision is not None and revision != source["revision"]:
-                raise ApiError(f"{WORKSPACE_MEMORY_PATH} changed. Reload the saved code before checking the decoder.", "conflict")
-            request["workspace_code"] = workspace_decoder_input(json_object(source["text"], WORKSPACE_MEMORY_PATH), basis)
+                raise ApiError(
+                    (
+                        f"{WORKSPACE_MEMORY_PATH} changed. Reload the saved code before "
+                        f"checking the decoder."
+                    ),
+                    "conflict",
+                )
+            request["workspace_code"] = workspace_decoder_input(
+                json_object(source["text"], WORKSPACE_MEMORY_PATH), basis
+            )
         profile = self.workspace._read_config().get("environment", {})
         python = python_command(profile, self.workspace.root, interpreter="qec_python")
         environment = worker_environment(profile)
@@ -162,34 +209,60 @@ class Service:
         try:
             process = subprocess.run(
                 [python, "-m", "pulselab.qec_sdk_worker"],
-                cwd=APP_DIR, env=environment, input=json_bytes(request),
-                capture_output=True, timeout=20, check=True,
+                cwd=APP_DIR,
+                env=environment,
+                input=json_bytes(request),
+                capture_output=True,
+                timeout=20,
+                check=True,
             )
         except subprocess.TimeoutExpired as error:
-            raise ApiError("The selected Python did not finish the CUDA-Q QEC decoder check.", "qec_sdk_timeout") from error
+            raise ApiError(
+                "The selected Python did not finish the CUDA-Q QEC decoder check.",
+                "qec_sdk_timeout",
+            ) from error
         except OSError as error:
-            raise ApiError("Could not start the selected Python. Check the CUDA-Q QEC interpreter in Project environment.", "qec_sdk_failed") from error
+            raise ApiError(
+                (
+                    "Could not start the selected Python. Check the CUDA-Q QEC interpreter in "
+                    "Project environment."
+                ),
+                "qec_sdk_failed",
+            ) from error
         except subprocess.CalledProcessError as error:
-            raise ApiError("The selected Python could not run the CUDA-Q QEC decoder check.", "qec_sdk_failed") from error
+            raise ApiError(
+                "The selected Python could not run the CUDA-Q QEC decoder check.", "qec_sdk_failed"
+            ) from error
         try:
             response = json.loads(process.stdout)
         except (UnicodeDecodeError, ValueError) as error:
-            raise ApiError("The selected Python returned an invalid QEC result.", "qec_sdk_failed") from error
+            raise ApiError(
+                "The selected Python returned an invalid QEC result.", "qec_sdk_failed"
+            ) from error
         if not isinstance(response, dict):
             raise ApiError("The selected Python returned an invalid QEC result.", "qec_sdk_failed")
         if isinstance(response.get("error"), str) and isinstance(response.get("code"), str):
             raise ApiError(response["error"], response["code"])
         try:
-            return validate_decoder_report(response.get("result"), code, request.get("workspace_code"))
+            return validate_decoder_report(
+                response.get("result"), code, request.get("workspace_code")
+            )
         except ValueError as error:
-            raise ApiError(f"The selected Python returned an invalid QEC result. {error}", "qec_sdk_failed") from error
+            raise ApiError(
+                f"The selected Python returned an invalid QEC result. {error}", "qec_sdk_failed"
+            ) from error
 
     def preview_control_composition(self, document, recipe_path=None):
-        recipe = self.workspace.read_recipe(recipe_path)["recipe"] if recipe_path is not None else None
+        recipe = (
+            self.workspace.read_recipe(recipe_path)["recipe"] if recipe_path is not None else None
+        )
         return self._control_composition(document, recipe)
 
     def _control_composition(self, document, recipe):
-        request = {"document": mapping(document, "Electronics composition"), "root": str(self.workspace.root)}
+        request = {
+            "document": mapping(document, "Electronics composition"),
+            "root": str(self.workspace.root),
+        }
         if recipe is not None:
             routine = recipe["routine"]
             options = routine.get("options", {})
@@ -213,18 +286,36 @@ class Service:
         try:
             process = subprocess.run(
                 [python_command(profile, self.workspace.root), "-m", "pulselab.electronics_worker"],
-                cwd=APP_DIR, env=environment, input=payload, capture_output=True, timeout=15, check=True,
+                cwd=APP_DIR,
+                env=environment,
+                input=payload,
+                capture_output=True,
+                timeout=15,
+                check=True,
             )
         except subprocess.TimeoutExpired as error:
-            raise ApiError("The workspace Python did not finish deriving the control system.", "composition_timeout") from error
+            raise ApiError(
+                "The workspace Python did not finish deriving the control system.",
+                "composition_timeout",
+            ) from error
         except (OSError, subprocess.CalledProcessError) as error:
-            details = error.stderr.decode("utf-8", "replace").strip().splitlines() if getattr(error, "stderr", None) else []
+            details = (
+                error.stderr.decode("utf-8", "replace").strip().splitlines()
+                if getattr(error, "stderr", None)
+                else []
+            )
             message = details[-1] if details else str(error)
-            raise ApiError(f"Could not start electronics composition in the workspace Python. {message}", "composition_runtime") from error
+            raise ApiError(
+                f"Could not start electronics composition in the workspace Python. {message}",
+                "composition_runtime",
+            ) from error
         try:
             response = json.loads(process.stdout)
         except (UnicodeDecodeError, ValueError) as error:
-            raise ApiError("The workspace Python returned an invalid electronics result.", "composition_runtime") from error
+            raise ApiError(
+                "The workspace Python returned an invalid electronics result.",
+                "composition_runtime",
+            ) from error
         if "error" in response:
             raise ApiError(response["error"], "composition_invalid")
         return response["result"]
@@ -235,7 +326,9 @@ class Service:
             raise ApiError("Choose a saved .electronics.json composition.")
         saved = self.workspace.read_recipe(path)
         if saved["revision"] != revision:
-            raise ApiError("The experiment changed. Reload it before attaching a composition.", "conflict")
+            raise ApiError(
+                "The experiment changed. Reload it before attaching a composition.", "conflict"
+            )
         record = self.workspace.read_file(composition)
         if composition_revision is not None and composition_revision != record["revision"]:
             raise ApiError("The saved composition changed. Reopen it before attaching.", "conflict")
@@ -246,7 +339,10 @@ class Service:
         self.workspace.validate(recipe)
         self._control_composition(document, recipe)
         if self.workspace.read_file(composition)["revision"] != record["revision"]:
-            raise ApiError("The composition changed while it was being derived. Reload it and attach again.", "conflict")
+            raise ApiError(
+                "The composition changed while it was being derived. Reload it and attach again.",
+                "conflict",
+            )
         return self.workspace.write_recipe(path, recipe, revision)
 
     def toolchain_readiness(self, path, action="run"):
@@ -255,7 +351,9 @@ class Service:
         config = self.workspace._read_config()
         recipe = self.workspace.read_recipe(path)["recipe"]
         plan = self.workspace.validate(recipe, project_config=config)
-        return check_toolchain(plan["recipe"], config.get("environment", {}), self.workspace.root, action)
+        return check_toolchain(
+            plan["recipe"], config.get("environment", {}), self.workspace.root, action
+        )
 
     def describe_workspace(self):
         description = self.workspace.describe()
@@ -268,7 +366,9 @@ class Service:
         if not isinstance(path, str) or not path.endswith(".lab.json"):
             raise ApiError("Experiment recipes use the .lab.json extension")
         self.workspace.validate(recipe)
-        self.workspace.create_file(path, json.dumps(recipe, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
+        self.workspace.create_file(
+            path, json.dumps(recipe, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+        )
         return self.workspace.read_recipe(path)
 
     def _adapter_profile(self):
@@ -282,16 +382,29 @@ class Service:
             name: {field: adapter[field] for field in ADAPTER_FIELDS if field in adapter}
             for name, adapter in config.get("hardware_backends", {}).items()
         }
-        sources = {name: source for name, adapter in adapters.items() if (source := hardware_adapter_source(adapter))}
-        return {"revision": revision, "adapters": adapters, "sources": sources,
-                "python": python_command(config.get("environment", {}), self.workspace.root)}
+        sources = {
+            name: source
+            for name, adapter in adapters.items()
+            if (source := hardware_adapter_source(adapter))
+        }
+        return {
+            "revision": revision,
+            "adapters": adapters,
+            "sources": sources,
+            "python": python_command(config.get("environment", {}), self.workspace.root),
+        }
 
     def create_hardware_adapter_script(self, name):
         name = string(name, "Hardware adapter name")
         if not ADAPTER_NAME.fullmatch(name):
-            raise ApiError("Hardware adapter names must start with a letter and use letters, digits, underscores or hyphens.")
+            raise ApiError(
+                "Hardware adapter names must start with a letter and use letters, digits, "
+                "underscores or hyphens."
+            )
         template = APP_DIR / "examples" / "hardware-adapter.py"
-        return self.workspace.create_file(f"adapters/{name}.py", template.read_text(encoding="utf-8"))
+        return self.workspace.create_file(
+            f"adapters/{name}.py", template.read_text(encoding="utf-8")
+        )
 
     def save_hardware_adapter(self, name, revision, adapter, replace=False):
         name = string(name, "Hardware adapter name")
@@ -301,12 +414,19 @@ class Service:
             raise ApiError("Provide the hardware adapter's command, targets and limits.")
         current, config = self._adapter_profile()
         if current != revision:
-            raise ApiError("The workspace profile changed. Reload hardware adapters before saving.", "conflict")
+            raise ApiError(
+                "The workspace profile changed. Reload hardware adapters before saving.", "conflict"
+            )
         adapters = config.setdefault("hardware_backends", {})
         if (name in adapters) != replace:
-            raise ApiError("This adapter was added or removed. Reload hardware adapters.", "conflict")
+            raise ApiError(
+                "This adapter was added or removed. Reload hardware adapters.", "conflict"
+            )
         previous = adapters.get(name, {})
-        adapters[name] = {**{key: value for key, value in previous.items() if key not in ADAPTER_FIELDS}, **adapter}
+        adapters[name] = {
+            **{key: value for key, value in previous.items() if key not in ADAPTER_FIELDS},
+            **adapter,
+        }
         self.workspace.write_file(PROJECT_FILE, format_json(config), revision)
         return self.hardware_adapters()
 
@@ -322,15 +442,22 @@ class Service:
             try:
                 exists = self.workspace._project_path(source).is_file()
                 if not exists:
-                    raise WorkspaceError(f"Adapter script does not exist in the workspace: {source}")
+                    raise WorkspaceError(
+                        f"Adapter script does not exist in the workspace: {source}"
+                    )
             except WorkspaceError as error:
                 return {**check, "status": "missing", "field": "hardware", "message": str(error)}
-            check["message"] = "Found the executable and the workspace script. Device readiness is managed by the adapter."
+            check["message"] = (
+                "Found the executable and the workspace script. Device readiness is managed "
+                "by the adapter."
+            )
         return check
 
     def select_hardware_adapter(self, path, revision, name=None):
         string(revision, "Recipe revision")
-        backend = "simulator" if name is None else "hardware:" + string(name, "Hardware adapter name")
+        backend = (
+            "simulator" if name is None else "hardware:" + string(name, "Hardware adapter name")
+        )
         saved = self.workspace.read_recipe(path)
         recipe = {**saved["recipe"], "backend": backend}
         return self.workspace.write_recipe(path, recipe, revision)
@@ -344,9 +471,13 @@ class Service:
         except ValueError as error:
             raise ApiError(str(error), "hardware_environment") from error
         now = time.monotonic()
-        self.hardware_tickets = {key: record for key, record in self.hardware_tickets.items() if record["expires"] > now}
+        self.hardware_tickets = {
+            key: record for key, record in self.hardware_tickets.items() if record["expires"] > now
+        }
         if len(self.hardware_tickets) >= 64:
-            raise ApiError("Too many pending hardware preflights. Wait for older previews to expire.")
+            raise ApiError(
+                "Too many pending hardware preflights. Wait for older previews to expire."
+            )
         token = uuid.uuid4().hex
         expires = 120
         recipe = preflight["recipe"]
@@ -356,26 +487,61 @@ class Service:
             "input_revision": preflight["input_revision"],
             "point_count": len(points),
             "request": {
-                "version": 1, "action": "run", "backend": recipe["backend"], "target": recipe["target"],
-                "shots": recipe.get("shots", 1), "calibration": recipe.get("calibration"),
+                "version": 1,
+                "action": "run",
+                "backend": recipe["backend"],
+                "target": recipe["target"],
+                "shots": recipe.get("shots", 1),
+                "calibration": recipe.get("calibration"),
                 "routine": preflight.get("lowered_routine", recipe["routine"]),
-                "point": points[0], "points": points[:3],
+                "point": points[0],
+                "points": points[:3],
             },
-            "runtime_fields": ["project_root", "artifacts_dir", "progress_path", "partial_results_path", "environment", "recipe"],
+            "runtime_fields": [
+                "project_root",
+                "artifacts_dir",
+                "progress_path",
+                "partial_results_path",
+                "environment",
+                "recipe",
+            ],
         }
-        self.hardware_tickets[token] = {"path": path, "revision": revision, "input_revision": preflight["input_revision"],
-                                        "expires": now + expires}
-        return {**preflight, "approval": token, "expires_in_seconds": expires, "request_preview": request_preview}
+        self.hardware_tickets[token] = {
+            "path": path,
+            "revision": revision,
+            "input_revision": preflight["input_revision"],
+            "expires": now + expires,
+        }
+        return {
+            **preflight,
+            "approval": token,
+            "expires_in_seconds": expires,
+            "request_preview": request_preview,
+        }
 
     def submit(self, path, action="run", revision=None, point_index=None, approval=None):
         if approval is None:
-            return self.runs.submit(path, action=action, expected_revision=revision, point_index=point_index)
+            return self.runs.submit(
+                path, action=action, expected_revision=revision, point_index=point_index
+            )
         ticket = self.hardware_tickets.pop(approval, None) if isinstance(approval, str) else None
-        if (not ticket or ticket["expires"] <= time.monotonic() or ticket["path"] != path
-                or ticket["revision"] != revision or action != "run"):
-            raise ApiError("The hardware preflight expired or does not match this run", "hardware_preflight")
-        return self.runs.submit(path, action=action, expected_revision=revision, point_index=point_index,
-                                hardware_preflight=ticket["input_revision"])
+        if (
+            not ticket
+            or ticket["expires"] <= time.monotonic()
+            or ticket["path"] != path
+            or ticket["revision"] != revision
+            or action != "run"
+        ):
+            raise ApiError(
+                "The hardware preflight expired or does not match this run", "hardware_preflight"
+            )
+        return self.runs.submit(
+            path,
+            action=action,
+            expected_revision=revision,
+            point_index=point_index,
+            hardware_preflight=ticket["input_revision"],
+        )
 
     def reproduce_run(self, id, input_revision):
         return self.runs.reproduce(id, input_revision)
@@ -386,8 +552,13 @@ class Service:
     def compile_source(self, path, revision, source, source_revision, text, point_index=None):
         if not isinstance(revision, str) or not revision:
             raise ApiError("Compile against a saved experiment revision.")
-        return self.runs.submit(path, action="compile", expected_revision=revision, point_index=point_index,
-                                source_draft=(source, source_revision, text))
+        return self.runs.submit(
+            path,
+            action="compile",
+            expected_revision=revision,
+            point_index=point_index,
+            source_draft=(source, source_revision, text),
+        )
 
     def read_artifact(self, id, name, index=None):
         path = self.runs.artifact(id, name, index=index)
@@ -397,18 +568,47 @@ class Service:
             query["index"] = index
         download = "/artifact?" + urlencode(query)
         if size > MAX_INLINE_ARTIFACT:
-            return {"name": name, "text": "", "encoding": "download", "size": size, "downloadUrl": download}
+            return {
+                "name": name,
+                "text": "",
+                "encoding": "download",
+                "size": size,
+                "downloadUrl": download,
+            }
         content = path.read_bytes()
         try:
             text = content.decode("utf-8")
         except UnicodeDecodeError:
-            return {"name": name, "text": base64.b64encode(content).decode("ascii"), "encoding": "base64", "size": size, "downloadUrl": download}
-        return {"name": name, "text": text, "encoding": "utf-8", "size": size, "downloadUrl": download}
+            return {
+                "name": name,
+                "text": base64.b64encode(content).decode("ascii"),
+                "encoding": "base64",
+                "size": size,
+                "downloadUrl": download,
+            }
+        return {
+            "name": name,
+            "text": text,
+            "encoding": "utf-8",
+            "size": size,
+            "downloadUrl": download,
+        }
 
-    def analyze(self, id, metric="population", axis=None, method="peak", point_index=None, fixed=None):
-        return analyze_run(self.runs.get(id), metric=metric, axis=axis, method=method, point_index=point_index, fixed=fixed)
+    def analyze(
+        self, id, metric="population", axis=None, method="peak", point_index=None, fixed=None
+    ):
+        return analyze_run(
+            self.runs.get(id),
+            metric=metric,
+            axis=axis,
+            method=method,
+            point_index=point_index,
+            fixed=fixed,
+        )
 
-    def propose_calibration(self, id, axis, parameter, metric="population", method="peak", point_index=None, fixed=None):
+    def propose_calibration(
+        self, id, axis, parameter, metric="population", method="peak", point_index=None, fixed=None
+    ):
         analysis = self.analyze(id, metric, axis, method, point_index, fixed=fixed)
         return self.calibrations.propose(id, parameter, analysis)
 
@@ -418,13 +618,37 @@ class Service:
             "api_version": 1,
             "compiler_explorer": {"source_drafts": True, "rust_recorder_build": True},
             "routine_adapters": {
-                "visual": {"execution": "saved graph lowered with the selected project compiler", "visual_authoring": kinds,
-                           "source_editing": True, "lowerings": ["rust", "python"]},
-                "python": {"execution": "project interpreter", "visual_authoring": kinds, "source_editing": True},
-                "command": {"execution": "declared worker protocol", "visual_authoring": [], "source_editing": True},
-                "rust": {"execution": "Cargo worker or exported Pulse IR", "visual_authoring": kinds, "source_editing": True},
-                "mlir": {"execution": "versioned C ABI for compatible Pulse IR", "visual_authoring": [], "source_editing": True},
-                "packed": {"execution": "versioned C ABI for supported packed schema", "visual_authoring": [], "source_editing": False},
+                "visual": {
+                    "execution": "saved graph lowered with the selected project compiler",
+                    "visual_authoring": kinds,
+                    "source_editing": True,
+                    "lowerings": ["rust", "python"],
+                },
+                "python": {
+                    "execution": "project interpreter",
+                    "visual_authoring": kinds,
+                    "source_editing": True,
+                },
+                "command": {
+                    "execution": "declared worker protocol",
+                    "visual_authoring": [],
+                    "source_editing": True,
+                },
+                "rust": {
+                    "execution": "Cargo worker or exported Pulse IR",
+                    "visual_authoring": kinds,
+                    "source_editing": True,
+                },
+                "mlir": {
+                    "execution": "versioned C ABI for compatible Pulse IR",
+                    "visual_authoring": [],
+                    "source_editing": True,
+                },
+                "packed": {
+                    "execution": "versioned C ABI for supported packed schema",
+                    "visual_authoring": [],
+                    "source_editing": False,
+                },
             },
             "analysis": ["peak", "rabi"],
             "agent": self.agent_tools(),
@@ -435,9 +659,19 @@ class Service:
 
     @staticmethod
     def agent_tools():
-        return {"protocol": "MCP stdio and local JSON RPC", "built_in": "Scoped sweep edits", "external_model": "Optional MCP client",
-                "capabilities": ["Inspect visual programs, source, and runs", "Prepare and validate patches", "Compile or simulate a pinned revision",
-                                 "Reproduce a recorded simulation", "Compare results", "Propose calibration changes"]}
+        return {
+            "protocol": "MCP stdio and local JSON RPC",
+            "built_in": "Scoped sweep edits",
+            "external_model": "Optional MCP client",
+            "capabilities": [
+                "Inspect visual programs, source, and runs",
+                "Prepare and validate patches",
+                "Compile or simulate a pinned revision",
+                "Reproduce a recorded simulation",
+                "Compare results",
+                "Propose calibration changes",
+            ],
+        }
 
 
 def error_payload(error):
@@ -446,4 +680,6 @@ def error_payload(error):
 
 
 def json_bytes(value):
-    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode(
+        "utf-8"
+    )

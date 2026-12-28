@@ -79,36 +79,56 @@ def verify_fixture(report, preset, basis, qubits, supports):
     # Two boundary faults can have the same surface-code syndrome. Their
     # Pauli product must be the corresponding weight-two stabilizer.
     opposite_checks = SURFACE_Z if basis == "X" else SURFACE_X
-    boundary_pairs = {frozenset(row) for row in opposite_checks if len(row) == 2} if preset == "transmons" else set()
+    boundary_pairs = (
+        {frozenset(row) for row in opposite_checks if len(row) == 2}
+        if preset == "transmons"
+        else set()
+    )
     by_syndrome = {}
     for case in report["cases"]:
         if not case["matched"] or len(case["correction"]) != 1:
             raise ValueError(f"{preset} {basis} has no one-qubit match for q{case['qubit']}.")
         qubit, corrected = case["qubit"], case["correction"][0]
         if corrected != qubit and frozenset((qubit, corrected)) not in boundary_pairs:
-            raise ValueError(f"{preset} {basis} correction for q{qubit} is not equivalent to the injected fault.")
+            raise ValueError(
+                f"{preset} {basis} correction for q{qubit} is not equivalent to the injected fault."
+            )
         by_syndrome.setdefault(tuple(case["syndrome"]), []).append(qubit)
     return {
         "distinct_syndrome_count": len(by_syndrome),
-        "degenerate_fault_sets": sorted(sorted(faults) for faults in by_syndrome.values() if len(faults) > 1),
+        "degenerate_fault_sets": sorted(
+            sorted(faults) for faults in by_syndrome.values() if len(faults) > 1
+        ),
     }
 
 
 def exercise_workspace(service):
     document = {
-        "version": 1, "name": "Two-carrier phase detector", "qubits": 2, "memory_basis": "X",
+        "version": 1,
+        "name": "Two-carrier phase detector",
+        "qubits": 2,
+        "memory_basis": "X",
         "checks": [{"id": "X01", "basis": "X", "support": [0, 1]}],
         "logical": {"X": [0], "Z": [0, 1]},
     }
     service.call("create_file", {"path": "qec/memory.json", "text": json.dumps(document)})
     report = service.call("check_qec_decoder", {"code": "workspace", "basis": "X"})
     cases = sorted(report["cases"], key=lambda case: case["qubit"])
-    if (report["check_ids"] != ["X01"] or report["checks"] != [[0, 1]]
-            or [case["qubit"] for case in cases] != [0, 1]
-            or any(not case["matched"] or case["syndrome"] != [1] or len(case["correction"]) != 1 for case in cases)
-            or cases[0]["correction"] != cases[1]["correction"]
-            or {case["logical_flip"] for case in cases} != {False, True}):
-        raise ValueError("The workspace decoder must match both identical syndromes and leave exactly one logical flip.")
+    if (
+        report["check_ids"] != ["X01"]
+        or report["checks"] != [[0, 1]]
+        or [case["qubit"] for case in cases] != [0, 1]
+        or any(
+            not case["matched"] or case["syndrome"] != [1] or len(case["correction"]) != 1
+            for case in cases
+        )
+        or cases[0]["correction"] != cases[1]["correction"]
+        or {case["logical_flip"] for case in cases} != {False, True}
+    ):
+        raise ValueError(
+            "The workspace decoder must match both identical syndromes "
+            "and leave exactly one logical flip."
+        )
     return report
 
 
@@ -153,7 +173,12 @@ def main():
         reports, workspace = exercise()
     except (ImportError, ValueError, RuntimeError) as error:
         parser.exit(1, f"Stock QEC acceptance failed. {error}\n")
-    result = {"sdk": sdk, "fixture_revision": FIXTURE_REVISION, "reports": reports, "workspace": workspace}
+    result = {
+        "sdk": sdk,
+        "fixture_revision": FIXTURE_REVISION,
+        "reports": reports,
+        "workspace": workspace,
+    }
     print(json.dumps(result, indent=2))
 
 

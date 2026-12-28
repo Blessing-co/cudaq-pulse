@@ -274,7 +274,7 @@ const QubitGraph = () => {
       const angle = (2 * Math.PI * i) / count - Math.PI / 2;
       const params = qpuModel?.qubit_params?.[i];
       const pop = populations[i] ?? 0;
-      
+
       const demoQubit = SYNTHETIC_QUBIT_PARAMS.find(q => q.index === i);
       const demoSx = SYNTHETIC_GATE_ERRORS.find(g => g.gate === "sx" && g.qubits[0] === i && g.qubits.length === 1);
       const demoEcr = SYNTHETIC_GATE_ERRORS.find(g => g.gate === "ecr" && g.qubits.includes(i));
@@ -300,7 +300,7 @@ const QubitGraph = () => {
           x: center.x + radius * Math.cos(angle),
           y: center.y + radius * Math.sin(angle),
         },
-        data: { 
+        data: {
           label: (
             <div className="text-center">
               <div className="font-bold">{labels.nodePrefix}{i}</div>
@@ -335,8 +335,8 @@ const QubitGraph = () => {
         source: `q${i}`,
         target: `q${next}`,
         animated: true,
-        style: { 
-          stroke: "var(--accent)", 
+        style: {
+          stroke: "var(--accent)",
           strokeWidth: 2,
         },
         label: `${(coupling * 1000).toFixed(1)} MHz`,
@@ -370,9 +370,9 @@ const QubitGraph = () => {
         Click qubits for detailed parameters · Coupling strengths on edges
       </div>
       <div className="h-80 rounded-lg border border-[var(--border)] overflow-hidden">
-        <ReactFlow 
-          nodes={nodes} 
-          edges={edges} 
+        <ReactFlow
+          nodes={nodes}
+          edges={edges}
           fitView
           onNodeClick={onNodeClick}
           onNodeMouseEnter={onNodeMouseEnter}

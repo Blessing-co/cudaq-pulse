@@ -50,6 +50,3 @@ class ErrorBoundary extends React.Component<React.PropsWithChildren, ErrorBounda
 }
 
 export default ErrorBoundary;
-
-
-

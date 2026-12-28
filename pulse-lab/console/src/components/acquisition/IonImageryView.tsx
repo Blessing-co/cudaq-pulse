@@ -31,7 +31,7 @@ const IonImageryView = () => {
   const fpsRef = useRef(0);
   const ionPositionsRef = useRef<IonPosition[]>([]);
   const canvasSizeRef = useRef({ width: 0, height: 0 });
-  
+
   const [isStreaming, setIsStreaming] = useState(true);
   const [exposure, setExposure] = useState(100); // µs
   const [gain, setGain] = useState(50);
@@ -65,7 +65,7 @@ const IonImageryView = () => {
     const resizeCanvas = () => {
       const dpr = window.devicePixelRatio || 1;
       const rect = canvas.getBoundingClientRect();
-      
+
       // Only resize if dimensions actually changed
       if (canvasSizeRef.current.width !== rect.width || canvasSizeRef.current.height !== rect.height) {
         canvas.width = rect.width * dpr;
@@ -112,7 +112,7 @@ const IonImageryView = () => {
     const render = () => {
       const dpr = window.devicePixelRatio || 1;
       const { width, height } = canvasSizeRef.current;
-      
+
       if (width === 0 || height === 0) {
         animationRef.current = requestAnimationFrame(render);
         return;
@@ -140,23 +140,23 @@ const IonImageryView = () => {
       // Draw ion spots with stable positions
       const newDetections: IonDetection[] = [];
       const ions = ionPositionsRef.current;
-      
+
       for (let i = 0; i < ions.length; i++) {
         const ion = ions[i];
         const x = ion.baseX;
         // Small thermal motion - use time-based smooth oscillation
         const time = Date.now() * 0.001;
         const y = ion.baseY + Math.sin(time * 2 + i * 1.5) * 3;
-        
+
         const isBright = ion.state === 1;
         const baseBrightness = isBright ? 180 : 25;
         const brightness = baseBrightness * (exposure / 100) * (gain / 50);
-        
+
         // Draw PSF (point spread function) - Gaussian-like spot
         const spotSize = isBright ? 12 : 8;
         const gradient = ctx.createRadialGradient(x, y, 0, x, y, spotSize);
         const intensity = Math.min(255, brightness);
-        
+
         if (isBright) {
           gradient.addColorStop(0, `rgba(150, 220, 255, ${intensity / 255})`);
           gradient.addColorStop(0.2, `rgba(100, 180, 255, ${intensity / 255 * 0.8})`);
@@ -167,7 +167,7 @@ const IonImageryView = () => {
           gradient.addColorStop(0.5, `rgba(40, 60, 100, ${intensity / 255 * 0.3})`);
           gradient.addColorStop(1, "transparent");
         }
-        
+
         ctx.fillStyle = gradient;
         ctx.beginPath();
         ctx.arc(x, y, spotSize, 0, Math.PI * 2);
@@ -209,7 +209,7 @@ const IonImageryView = () => {
           ctx.fillStyle = det.state === 1 ? "#00ff88" : "#ff6b6b";
           ctx.font = "bold 11px monospace";
           ctx.fillText(`|${det.state}⟩`, det.x - 8, det.y - 24);
-          
+
           ctx.fillStyle = "rgba(150, 150, 150, 0.8)";
           ctx.font = "9px monospace";
           ctx.fillText(`${(det.confidence * 100).toFixed(0)}%`, det.x - 12, det.y + 32);
@@ -250,7 +250,7 @@ const IonImageryView = () => {
 
       // Update frame count and FPS
       frameCountRef.current += 1;
-      
+
       const now = Date.now();
       const deltaMs = now - lastFrameTimeRef.current;
       if (deltaMs > 0) {
@@ -289,7 +289,7 @@ const IonImageryView = () => {
             ref={canvasRef}
             className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] h-[240px] sm:h-[280px] lg:h-[300px]"
           />
-          
+
           {/* Detection summary */}
           <div className="mt-3 flex gap-4 text-xs">
             <div className="flex items-center gap-2">
@@ -326,7 +326,7 @@ const IonImageryView = () => {
           {/* Camera settings */}
           <div className="rounded-md border border-[var(--border)] p-2 space-y-3">
             <div className="text-[10px] text-[var(--muted)] uppercase">Camera Settings</div>
-            
+
             <div>
               <div className="flex justify-between mb-1">
                 <span className="text-[var(--muted)]">Exposure</span>
@@ -376,7 +376,7 @@ const IonImageryView = () => {
           {/* Display options */}
           <div className="rounded-md border border-[var(--border)] p-2 space-y-2">
             <div className="text-[10px] text-[var(--muted)] uppercase">Display</div>
-            
+
             <label className="flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"

@@ -48,18 +48,34 @@ class EngineFixture:
     def call(self, method, **params):
         return self.service.call(method, params)
 
-    def run_source(self, language, name, generated, *, mode="run", carriers=(0,),
-                   axes=(), overrides=None, shots=1, dependencies=()):
+    def run_source(
+        self,
+        language,
+        name,
+        generated,
+        *,
+        mode="run",
+        carriers=(0,),
+        axes=(),
+        overrides=None,
+        shots=1,
+        dependencies=(),
+    ):
         """Materialize a generated routine and run it through the normal API."""
-        recipe = copy.deepcopy(self.call("read_recipe", path=f"experiments/rabi-{language}.lab.json")["recipe"])
+        recipe = copy.deepcopy(
+            self.call("read_recipe", path=f"experiments/rabi-{language}.lab.json")["recipe"]
+        )
         source = generated.get("path", generated["suggested_path"])
         if "path" not in generated:
             self.call("create_file", path=source, text=generated["text"])
         recipe["name"] = name
         recipe["axes"] = list(axes)
         swept = {axis["name"] for axis in axes}
-        recipe["parameters"] = {parameter["name"]: parameter["default"] for parameter in generated["parameters"]
-                                if parameter["name"] not in swept}
+        recipe["parameters"] = {
+            parameter["name"]: parameter["default"]
+            for parameter in generated["parameters"]
+            if parameter["name"] not in swept
+        }
         recipe["shots"] = shots
         recipe["routine"]["source"] = source
         recipe["routine"]["entry"] = generated["entry"]
@@ -78,8 +94,14 @@ class EngineFixture:
         run = self.service.runs.wait(submitted["id"], 120)
         if run["status"] != "succeeded":
             worker_log = self.state / "runs" / submitted["id"] / "worker.log"
-            diagnostic = worker_log.read_text(encoding="utf-8", errors="replace") if worker_log.exists() else ""
-            raise AssertionError(f"{name} / {language}: {run.get('error')}\n{diagnostic}\n{generated['text']}")
+            diagnostic = (
+                worker_log.read_text(encoding="utf-8", errors="replace")
+                if worker_log.exists()
+                else ""
+            )
+            raise AssertionError(
+                f"{name} / {language}: {run.get('error')}\n{diagnostic}\n{generated['text']}"
+            )
         return run
 
     def point(self, run, index=0):

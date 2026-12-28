@@ -21,7 +21,7 @@ interface PulseDetailsModalProps {
 
 const PulseDetailsModal = ({ gate, onClose }: PulseDetailsModalProps) => {
   const drive = gate.drive;
-  
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
@@ -32,7 +32,7 @@ const PulseDetailsModal = ({ gate, onClose }: PulseDetailsModalProps) => {
       aria-label="Pulse details"
       tabIndex={-1}
     >
-      <div 
+      <div
         className="bg-[var(--panel)] border border-[var(--border)] rounded-xl p-6 max-w-md w-full mx-4 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
@@ -40,14 +40,14 @@ const PulseDetailsModal = ({ gate, onClose }: PulseDetailsModalProps) => {
           <h3 className="text-lg font-bold text-[var(--accent)]">
             {gate.type} Gate - Q{gate.qubit}
           </h3>
-          <button 
+          <button
             onClick={onClose}
             className="text-[var(--muted)] hover:text-[var(--text)] text-xl"
           >
             ×
           </button>
         </div>
-        
+
         <div className="space-y-4">
           {/* Gate info */}
           <div className="grid grid-cols-2 gap-3">
@@ -60,7 +60,7 @@ const PulseDetailsModal = ({ gate, onClose }: PulseDetailsModalProps) => {
               <div className="text-lg font-mono">{gate.segmentIndex + 1}</div>
             </div>
           </div>
-          
+
           {/* Pulse parameters */}
           {drive && (
             <>
@@ -91,7 +91,7 @@ const PulseDetailsModal = ({ gate, onClose }: PulseDetailsModalProps) => {
                   <span className="font-mono ml-2">{drive.start_sample}</span>
                 </div>
               </div>
-              
+
               {/* Mini waveform preview */}
               {drive.envelope_i && drive.envelope_i.length > 0 && (
                 <div className="mt-4">
@@ -109,7 +109,7 @@ const PulseDetailsModal = ({ gate, onClose }: PulseDetailsModalProps) => {
               )}
             </>
           )}
-          
+
           {/* Calibration status (mock) */}
           <div className="mt-4 pt-4 border-t border-[var(--border)]">
             <div className="text-sm font-semibold text-[var(--text)] mb-2">Calibration Status</div>
@@ -123,7 +123,7 @@ const PulseDetailsModal = ({ gate, onClose }: PulseDetailsModalProps) => {
             </div>
           </div>
         </div>
-        
+
         <div className="flex gap-2 mt-6">
           <button
             className="flex-1 py-2 rounded-lg bg-[var(--accent)] text-black font-semibold text-sm"
@@ -174,12 +174,12 @@ function inferGatesFromSchedule(schedule: PulseSchedule): Gate[] {
           gateType = "RZ";
         }
 
-        gates.push({ 
-          type: gateType, 
-          qubit: drive.qubit, 
-          segmentIndex: segIdx, 
+        gates.push({
+          type: gateType,
+          qubit: drive.qubit,
+          segmentIndex: segIdx,
           param: phase,
-          drive 
+          drive
         });
       }
     }
@@ -210,7 +210,7 @@ const GateBox = ({ gate, isHighlighted, onClick }: GateBoxProps) => {
 
   const style = gateStyles[gate.type];
   const isClickable = gate.type !== "WAIT";
-  
+
   return (
     <button
       onClick={isClickable ? onClick : undefined}
@@ -244,7 +244,7 @@ const CircuitView = () => {
     }
 
     const inferredGates = inferGatesFromSchedule(schedule);
-    
+
     let maxQubit = 0;
     for (const gate of inferredGates) {
       maxQubit = Math.max(maxQubit, gate.qubit);
@@ -284,7 +284,7 @@ const CircuitView = () => {
       <div className="text-xs text-[var(--muted)] mb-3">
         Click on gates to view pulse calibration details
       </div>
-      
+
       <div className="overflow-x-auto">
         <div className="inline-block min-w-full">
           <div className="space-y-1">
@@ -296,8 +296,8 @@ const CircuitView = () => {
                 <div className="w-8 text-center text-xs text-[var(--accent)]">|0⟩</div>
                 <div className="flex items-center">
                   {row.map((gate, segIdx) => (
-                    <div 
-                      key={segIdx} 
+                    <div
+                      key={segIdx}
                       className={`flex items-center transition-all ${
                         hoveredSegment === segIdx ? "bg-[var(--accent)]/10 rounded" : ""
                       }`}

@@ -19,9 +19,13 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 from pulselab.observations import simulation_observations
-from pulselab.python_sweep import ARTIFACT as SYMBOLIC_SWEEP, eligible_device, eligible_schedule, lower_and_capture
+from pulselab.python_sweep import ARTIFACT as SYMBOLIC_SWEEP
+from pulselab.python_sweep import (
+    eligible_device,
+    eligible_schedule,
+    lower_and_capture,
+)
 from pulselab.workspace import TEXT_LIMIT
-
 
 MAX_DISPLAY_EVENTS = 20_000
 MAX_DENSITY_ARTIFACT_BYTES = 64 * 1024 * 1024
@@ -61,16 +65,24 @@ def load_system_factory(root, pulse, options):
     """Use a project-defined system without dropping live hardware rules."""
     declaration = options["system_factory"]
     if not isinstance(declaration, str) or declaration.count(":") != 1:
-        raise ValueError("system_factory must be a captured module and callable in module:callable form")
+        raise ValueError(
+            "system_factory must be a captured module and callable in module:callable form"
+        )
     module_name, callable_name = declaration.split(":")
     parts = module_name.split(".")
     if not all(part.isidentifier() for part in parts) or not callable_name.isidentifier():
         raise ValueError("system_factory must use a dotted module and a callable name")
     base = root.joinpath(*parts)
     candidates = (base.with_suffix(".py"), base / "__init__.py")
-    local_files = {path.resolve() for path in candidates if path.is_file() and path.resolve().is_relative_to(root)}
+    local_files = {
+        path.resolve()
+        for path in candidates
+        if path.is_file() and path.resolve().is_relative_to(root)
+    }
     if not local_files:
-        raise ValueError(f"Capture the source for system factory module {module_name!r} in routine.dependencies")
+        raise ValueError(
+            f"Capture the source for system factory module {module_name!r} in routine.dependencies"
+        )
     spec = importlib.util.find_spec(module_name)
     if not spec or not spec.origin or Path(spec.origin).resolve() not in local_files:
         raise ValueError("The system factory does not resolve to a captured project module")
@@ -101,7 +113,9 @@ def resolve_quantum_system(root, pulse, options, target):
         from pulselab.electronics import build_system
 
         path = _contained(root, composition)
-        system = apply_control_composition(system, build_system(json.loads(path.read_text(encoding="utf-8"))))
+        system = apply_control_composition(
+            system, build_system(json.loads(path.read_text(encoding="utf-8")))
+        )
     return system
 
 
@@ -120,15 +134,22 @@ def routine_source_hints(root, routine):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     except (SyntaxError, UnicodeError):
         return {}
-    functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == routine["entry"]]
+    functions = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == routine["entry"]
+    ]
     if len(functions) != 1:
         return {}
     calls = {}
     for node in ast.walk(functions[0]):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
             calls.setdefault(node.func.id, []).append(node.lineno)
-    return {name: {"path": routine["source"], "line": lines[0], "kind": "unique-input-operation"}
-            for name, lines in calls.items() if len(lines) == 1}
+    return {
+        name: {"path": routine["source"], "line": lines[0], "kind": "unique-input-operation"}
+        for name, lines in calls.items()
+        if len(lines) == 1
+    }
 
 
 def motion_rows(program, clock, source_hints, *, legacy=False):
@@ -157,18 +178,33 @@ def motion_rows(program, clock, source_hints, *, legacy=False):
             loops = tuple(value for kind, value in parents if kind == "loop")
             arms = tuple(value for kind, value in parents if kind == "branch")
             offsets = iter(shifts)
-            context = [{"kind": kind, "trips": value, "shift_cycles": next(offsets, None)} if kind == "loop"
-                       else {"kind": kind, "arm": value} for kind, value in parents]
-            event = {"id": f"motion-{next(identifiers)}", "operation": operation,
-                     "channel": f"motion line {line}" if line is not None else "motion", "line": line, "qudit": None,
-                     "start_cycles": start, "duration_cycles": length,
-                     "start_ns": start / clock if start is not None else None,
-                     "duration_ns": length / clock if length is not None else None,
-                     "site": number, "loop_trips": loops, "branch_arms": arms,
-                     "shifts_cycles": shifts, "context": context}
+            context = [
+                {"kind": kind, "trips": value, "shift_cycles": next(offsets, None)}
+                if kind == "loop"
+                else {"kind": kind, "arm": value}
+                for kind, value in parents
+            ]
+            event = {
+                "id": f"motion-{next(identifiers)}",
+                "operation": operation,
+                "channel": f"motion line {line}" if line is not None else "motion",
+                "line": line,
+                "qudit": None,
+                "start_cycles": start,
+                "duration_cycles": length,
+                "start_ns": start / clock if start is not None else None,
+                "duration_ns": length / clock if length is not None else None,
+                "site": number,
+                "loop_trips": loops,
+                "branch_arms": arms,
+                "shifts_cycles": shifts,
+                "context": context,
+            }
             if operation == "move":
-                event["moves"] = [{"carrier": qudit, "from": start_site, "to": end_site}
-                                  for qudit, start_site, end_site in zip(*node[8:11], strict=True)]
+                event["moves"] = [
+                    {"carrier": qudit, "from": start_site, "to": end_site}
+                    for qudit, start_site, end_site in zip(*node[8:11], strict=True)
+                ]
             if operation in source_hints:
                 event["source"] = source_hints[operation]
             motion = {**event, "kind": "move"} if operation == "move" else None
@@ -178,11 +214,17 @@ def motion_rows(program, clock, source_hints, *, legacy=False):
 
 
 def recorded_motion_rows(program, clock, source_hints, events):
-    if getattr(program._module, "moves", None) is not None or not any(row["operation"] == "move" for row in events):
+    if getattr(program._module, "moves", None) is not None or not any(
+        row["operation"] == "move" for row in events
+    ):
         return motion_rows(program, clock, source_hints)
     try:
         # Some SDKs expose transport in their schedule before providing a move flag.
-        moves = ((row, move) for row, move in motion_rows(program, clock, source_hints, legacy=True) if move is not None)
+        moves = (
+            (row, move)
+            for row, move in motion_rows(program, clock, source_hints, legacy=True)
+            if move is not None
+        )
         rows = list(itertools.islice(moves, MAX_DISPLAY_EVENTS + 1))
     except (AttributeError, IndexError, KeyError, TypeError, ValueError, RuntimeError):
         return ()
@@ -213,15 +255,24 @@ def acquisition_events(program, clock, source_hints):
     for index, window in enumerate(program.detail().acquisitions):
         probe = window.probe
         start, duration = window.window_start_cycles, window.window_cycles
-        event = {"id": f"acquisition-{index}", "operation": "acquire",
-                 "channel": f"acq.{probe.qudit}", "line": probe.line, "qudit": probe.qudit,
-                 "start_cycles": start, "duration_cycles": duration,
-                 "start_ns": start / clock if start is not None else None,
-                 "duration_ns": duration / clock if duration is not None else None,
-                 "probe_index": probe.index, "measurement_index": window.index,
-                 "offset_cycles": window.offset_cycles, "levels": window.levels,
-                 "iteration": probe.iteration, "conditions": probe.conditions,
-                 "weight_shape": window.weights.get("shape")}
+        event = {
+            "id": f"acquisition-{index}",
+            "operation": "acquire",
+            "channel": f"acq.{probe.qudit}",
+            "line": probe.line,
+            "qudit": probe.qudit,
+            "start_cycles": start,
+            "duration_cycles": duration,
+            "start_ns": start / clock if start is not None else None,
+            "duration_ns": duration / clock if duration is not None else None,
+            "probe_index": probe.index,
+            "measurement_index": window.index,
+            "offset_cycles": window.offset_cycles,
+            "levels": window.levels,
+            "iteration": probe.iteration,
+            "conditions": probe.conditions,
+            "weight_shape": window.weights.get("shape"),
+        }
         if "acquire" in source_hints:
             event["source"] = source_hints["acquire"]
         yield event
@@ -236,24 +287,38 @@ def scheduled(program, source_hints):
         start, length = event.start_cycles, event.duration_cycles
         if start is None or length is None:
             continue
-        timed = {"id": f"op-{index}", "operation": event.kind,
-                 "channel": f"line.{event.line}", "line": event.line, "qudit": event.qudit,
-                 "start_cycles": start, "duration_cycles": length,
-                 "start_ns": start / clock, "duration_ns": length / clock}
+        timed = {
+            "id": f"op-{index}",
+            "operation": event.kind,
+            "channel": f"line.{event.line}",
+            "line": event.line,
+            "qudit": event.qudit,
+            "start_cycles": start,
+            "duration_cycles": length,
+            "start_ns": start / clock,
+            "duration_ns": length / clock,
+        }
         if event.kind in source_hints:
             timed["source"] = source_hints[event.kind]
         events.append(timed)
     motion_rows_for_schedule = recorded_motion_rows(program, clock, source_hints, events)
     available = MAX_DISPLAY_EVENTS - len(events)
-    supplemental = itertools.chain(motion_rows_for_schedule,
-                                   ((row, None) for row in acquisition_events(program, clock, source_hints)))
+    supplemental = itertools.chain(
+        motion_rows_for_schedule,
+        ((row, None) for row in acquisition_events(program, clock, source_hints)),
+    )
     windows = list(itertools.islice(supplemental, available + 1))
     events.extend(row for row, _ in windows[:available])
     motion = [move for _, move in windows[:available] if move is not None]
     duration = float(program.duration)
-    return {"clock_ghz": clock, "duration_cycles": round(duration * clock), "duration_ns": duration,
-            "events": events, "motion_events": motion,
-            "truncated": len(program.schedule) > MAX_DISPLAY_EVENTS or len(windows) > available}
+    return {
+        "clock_ghz": clock,
+        "duration_cycles": round(duration * clock),
+        "duration_ns": duration,
+        "events": events,
+        "motion_events": motion,
+        "truncated": len(program.schedule) > MAX_DISPLAY_EVENTS or len(windows) > available,
+    }
 
 
 def write_artifacts(program, schedule, directory, options):
@@ -290,7 +355,9 @@ def write_artifacts(program, schedule, directory, options):
                 raise ValueError("sample_rate_ghz must be finite and positive")
             if sum(event["duration_ns"] for event in schedule["events"]) * rate > 200_000:
                 del controller["sample_rate_ghz"]
-                diagnostics.append({"level": "warning", "message": "Sample preview skipped above 200,000 samples."})
+                diagnostics.append(
+                    {"level": "warning", "message": "Sample preview skipped above 200,000 samples."}
+                )
         write("controller", "json", lambda: program.export_to_controller(**controller))
     return artifacts, diagnostics
 
@@ -307,7 +374,10 @@ def simulated_classical_handlers(options):
                 return bool(value[0]) != invert
             if not invert and type(value) in (float, int):
                 return value
-            raise ValueError("The simulated handler expects a one-bit field or a scalar identity input")
+            raise ValueError(
+                "The simulated handler expects a one-bit field or a scalar identity input"
+            )
+
         return handle
 
     handlers = {}
@@ -335,18 +405,28 @@ IQ_SAMPLE_LIMIT = 32_768
 def density_matrix_payload(result, source):
     dimension = math.prod(result.dims)
     if not 1 <= dimension <= 81:
-        raise ValueError("Final density capture requires a dense result with at most 81 basis states")
+        raise ValueError(
+            "Final density capture requires a dense result with at most 81 basis states"
+        )
     matrix = result.density_matrix
     if matrix.shape != (dimension, dimension):
-        raise ValueError("Final density capture requires a dense result with at most 81 basis states")
-    return json.dumps({
-        "format": "cudaq-pulse.lab.density-matrix/1",
-        "dimension": dimension,
-        "source": source,
-        "row_major": [[float(value.real), float(value.imag)] for value in matrix.flat],
-        "modes_fastest_first": [{"carrier": int(carrier), "levels": int(levels)}
-                                for carrier, levels in zip(result.qudits, result.dims, strict=True)],
-    }, allow_nan=False, separators=(",", ":")).encode("utf-8")
+        raise ValueError(
+            "Final density capture requires a dense result with at most 81 basis states"
+        )
+    return json.dumps(
+        {
+            "format": "cudaq-pulse.lab.density-matrix/1",
+            "dimension": dimension,
+            "source": source,
+            "row_major": [[float(value.real), float(value.imag)] for value in matrix.flat],
+            "modes_fastest_first": [
+                {"carrier": int(carrier), "levels": int(levels)}
+                for carrier, levels in zip(result.qudits, result.dims, strict=True)
+            ],
+        },
+        allow_nan=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
 
 
 def write_readout_iq(simulation, measurements, artifact):
@@ -362,7 +442,9 @@ def write_readout_iq(simulation, measurements, artifact):
         for samples, levels in zip(iq, records, strict=True)
     ]
     document = {"format": "pulse-lab.readout-iq/1", "measurements": measurements, "shots": shots}
-    artifact.write_text(json.dumps(document, allow_nan=False, separators=(",", ":")) + "\n", encoding="utf-8")
+    artifact.write_text(
+        json.dumps(document, allow_nan=False, separators=(",", ":")) + "\n", encoding="utf-8"
+    )
 
 
 def run(request):
@@ -371,7 +453,9 @@ def run(request):
     root = Path(request["project_root"]).resolve()
     routine = request["routine"]
     options = routine.get("options", {})
-    observations = simulation_observations(options, request.get("backend", "simulator"), request.get("shots", 1))
+    observations = simulation_observations(
+        options, request.get("backend", "simulator"), request.get("shots", 1)
+    )
     entry = load_routine(root, routine)
     if options.get("mode", "kernel") == "protocol":
         response = entry(request)
@@ -404,8 +488,17 @@ def run(request):
             parameters = list(inspect.signature(entry).parameters)
         except (TypeError, ValueError):
             parameters = []
-        return {"version": 1, "ok": True, "runtime": runtime, "capabilities": {
-            "parameters": parameters, "schedule": True, "simulation": True, "controller_export": True}}
+        return {
+            "version": 1,
+            "ok": True,
+            "runtime": runtime,
+            "capabilities": {
+                "parameters": parameters,
+                "schedule": True,
+                "simulation": True,
+                "controller_export": True,
+            },
+        }
 
     directory = Path(request["artifacts_dir"]).resolve()
     sim_options = dict(options.get("simulation", {}))
@@ -415,7 +508,9 @@ def run(request):
     sampled = sim_options.get("branches") == "sampled"
     if handlers := simulated_classical_handlers(options):
         if "handlers" in sim_options:
-            raise ValueError("Use routine.options.classical_handlers for named simulation callbacks")
+            raise ValueError(
+                "Use routine.options.classical_handlers for named simulation callbacks"
+            )
         sim_options["handlers"] = handlers
     keep_iq = request["action"] == "run" and sim_options.get("iq") is True
     if keep_iq and sim_options.get("backend", "cpu") != "cpu":
@@ -436,9 +531,15 @@ def run(request):
     sweep_axes = [axis["name"] for axis in request.get("recipe", {}).get("axes", [])]
     capture_sweep = False
     system_file = options.get("system_file")
-    if (action == "compile" and sweep_axes and isinstance(system_file, str) and system_file.endswith(".json")
-            and not request.get("visual_source") and not options.get("system_factory")
-            and not options.get("control_composition")):
+    if (
+        action == "compile"
+        and sweep_axes
+        and isinstance(system_file, str)
+        and system_file.endswith(".json")
+        and not request.get("visual_source")
+        and not options.get("system_factory")
+        and not options.get("control_composition")
+    ):
         profile = json.loads(_contained(root, system_file).read_text(encoding="utf-8"))
         capture_sweep = eligible_device(profile)
     results = []
@@ -456,13 +557,17 @@ def run(request):
         keep_artifacts = index == 0 or options.get("artifacts_per_point", False)
         if keep_artifacts:
             point_directory = directory / f"point-{index:05d}"
-            result["artifacts"], diagnostics = write_artifacts(program, schedule, point_directory, options)
+            result["artifacts"], diagnostics = write_artifacts(
+                program, schedule, point_directory, options
+            )
             if symbolic is not None and eligible_schedule(schedule):
                 encoded = json.dumps(symbolic, ensure_ascii=False, allow_nan=False).encode("utf-8")
                 if len(encoded) <= TEXT_LIMIT:
                     artifact = point_directory / f"{SYMBOLIC_SWEEP}.json"
                     artifact.write_bytes(encoded)
-                    result["artifacts"][SYMBOLIC_SWEEP] = str(Path(point_directory.name) / artifact.name)
+                    result["artifacts"][SYMBOLIC_SWEEP] = str(
+                        Path(point_directory.name) / artifact.name
+                    )
             warnings.extend(diagnostics)
         if action == "run":
             simulation = pulse.simulate(program, **sim_options)
@@ -471,25 +576,40 @@ def run(request):
             result["simulation_modes"] = [int(carrier) for carrier in qudits]
             if qudit is not None:
                 result["population_qudit"] = int(qudit)
-                result["metrics"]["population"] = float(simulation.level_population(metric_level, qudit))
-            result["metrics"]["simulated_duration_ns"] = float(simulation.times_ns[1] - simulation.times_ns[0])
+                result["metrics"]["population"] = float(
+                    simulation.level_population(metric_level, qudit)
+                )
+            result["metrics"]["simulated_duration_ns"] = float(
+                simulation.times_ns[1] - simulation.times_ns[0]
+            )
             if observations:
                 returned = simulation.returned
                 if not isinstance(returned, tuple) or len(returned) != len(observations):
                     raise ValueError("The Python kernel did not return its declared observations")
-                for observation, value in zip(observations, returned):
+                for observation, value in zip(observations, returned, strict=False):
                     name = observation["metric"]
                     mean = complex(value)
-                    if not math.isfinite(mean.real) or not math.isfinite(mean.imag) or abs(mean.imag) > 1e-10:
+                    if (
+                        not math.isfinite(mean.real)
+                        or not math.isfinite(mean.imag)
+                        or abs(mean.imag) > 1e-10
+                    ):
                         raise ValueError(f"Observation {name!r} did not produce a finite real mean")
                     result["metrics"][name] = mean.real
             result["branch_count"] = len(simulation.branches)
             if record_density:
-                source = ("sampled-ensemble" if sampled else "exact-ensemble"
-                          if simulation.measurements or len(simulation.branches) > 1 else "direct")
+                source = (
+                    "sampled-ensemble"
+                    if sampled
+                    else "exact-ensemble"
+                    if simulation.measurements or len(simulation.branches) > 1
+                    else "direct"
+                )
                 encoded = density_matrix_payload(simulation, source)
                 if len(encoded) > remaining_density_bytes:
-                    raise ValueError("The sweep exceeds the 64 MiB final density matrix artifact limit")
+                    raise ValueError(
+                        "The sweep exceeds the 64 MiB final density matrix artifact limit"
+                    )
                 remaining_density_bytes -= len(encoded)
                 relative = Path(f"point-{index:05d}") / "density-matrix.json"
                 artifact = directory / relative
@@ -497,25 +617,57 @@ def run(request):
                 artifact.write_bytes(encoded)
                 result.setdefault("artifacts", {})["density_matrix"] = relative.as_posix()
             if simulation.measurements or any(branch.calls for branch in simulation.branches):
-                result["measurements"] = [{"readout": measurement.readout, "iteration": measurement.iteration,
-                                            "qudit": measurement.qudit, "start_ns": measurement.start_ns,
-                                            "end_ns": measurement.end_ns} for measurement in simulation.measurements]
-                branches = [{"levels": branch.levels, "probability": branch.probability,
-                             **({"calls": [{"function": call.function, "start_ns": call.start_ns, "inputs": wire_value(call.inputs),
-                                            "answer": wire_value(call.answer), "in_time": call.in_time} for call in branch.calls]} if branch.calls else {})}
-                            for branch in simulation.branches]
+                result["measurements"] = [
+                    {
+                        "readout": measurement.readout,
+                        "iteration": measurement.iteration,
+                        "qudit": measurement.qudit,
+                        "start_ns": measurement.start_ns,
+                        "end_ns": measurement.end_ns,
+                    }
+                    for measurement in simulation.measurements
+                ]
+                branches = [
+                    {
+                        "levels": branch.levels,
+                        "probability": branch.probability,
+                        **(
+                            {
+                                "calls": [
+                                    {
+                                        "function": call.function,
+                                        "start_ns": call.start_ns,
+                                        "inputs": wire_value(call.inputs),
+                                        "answer": wire_value(call.answer),
+                                        "in_time": call.in_time,
+                                    }
+                                    for call in branch.calls
+                                ]
+                            }
+                            if branch.calls
+                            else {}
+                        ),
+                    }
+                    for branch in simulation.branches
+                ]
                 result["branches"] = branches[:64]
                 relative = Path(f"point-{index:05d}") / "measurement-branches.json"
                 artifact = directory / relative
                 artifact.parent.mkdir(exist_ok=True)
-                artifact.write_text(json.dumps({"measurements": result["measurements"], "branches": branches}) + "\n", encoding="utf-8")
+                artifact.write_text(
+                    json.dumps({"measurements": result["measurements"], "branches": branches})
+                    + "\n",
+                    encoding="utf-8",
+                )
                 result.setdefault("artifacts", {})["measurement_branches"] = relative.as_posix()
             if simulation.records is not None:
                 result["record_count"] = len(simulation.records)
                 relative = Path(f"point-{index:05d}") / "shots.json"
                 artifact = directory / relative
                 artifact.parent.mkdir(exist_ok=True)
-                artifact.write_text(json.dumps(simulation.records.tolist()) + "\n", encoding="utf-8")
+                artifact.write_text(
+                    json.dumps(simulation.records.tolist()) + "\n", encoding="utf-8"
+                )
                 result.setdefault("artifacts", {})["shot_records"] = relative.as_posix()
             if keep_iq and simulation.measurements:
                 relative = Path(f"point-{index:05d}") / "iq-samples.json"
@@ -531,8 +683,15 @@ def run(request):
             temporary = progress.with_name(f".{progress.name}.{os.getpid()}.tmp")
             temporary.write_text(json.dumps({"completed_points": index + 1}), encoding="utf-8")
             os.replace(temporary, progress)
-    return {"version": 1, "ok": True, "runtime": runtime, "schedule": results[0]["schedule"], "results": results,
-            "artifacts": results[0].get("artifacts", {}), "diagnostics": warnings}
+    return {
+        "version": 1,
+        "ok": True,
+        "runtime": runtime,
+        "schedule": results[0]["schedule"],
+        "results": results,
+        "artifacts": results[0].get("artifacts", {}),
+        "diagnostics": warnings,
+    }
 
 
 if __name__ == "__main__":
@@ -547,7 +706,9 @@ if __name__ == "__main__":
                     encoded = json.dumps(response, allow_nan=False)
                 except Exception as error:
                     traceback.print_exc(file=sys.stderr)
-                    encoded = json.dumps({"version": 1, "ok": False, "error": f"{type(error).__name__}: {error}"})
+                    encoded = json.dumps(
+                        {"version": 1, "ok": False, "error": f"{type(error).__name__}: {error}"}
+                    )
             response_stream.write(encoded + "\n")
     except ValueError as error:
         print(json.dumps({"version": 1, "ok": False, "error": str(error)}))

@@ -958,17 +958,17 @@ export const MOCK_GPU_STATS: GpuStatsResponse = {
 // or explicit opt-in via ?demo=true URL parameter.
 export const isDemoMode = (): boolean => {
   if (typeof window === "undefined") return false;
-  
+
   const params = new URLSearchParams(window.location.search);
   if (params.get("demo") === "false") return false;
   if (params.get("demo") === "true") return true;
-  
+
   // Singlefile HTML opened directly as a file — always demo
   if (window.location.protocol === "file:") return true;
 
   // Set by switchToDemoMode() when API is unavailable
   if (window.localStorage.getItem("nvqconsole.demoMode") === "true") return true;
-  
+
   return false;
 };
 
@@ -985,4 +985,3 @@ export const clearDemoMode = (): void => {
     window.localStorage.removeItem("nvqconsole.demoMode");
   }
 };
-

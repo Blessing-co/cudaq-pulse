@@ -59,9 +59,9 @@ const ControlPanel = () => {
       <div className="flex items-center justify-between mb-4 pb-3 border-b border-[var(--border)]">
         <div className="flex items-center gap-2">
           <span className={`w-2 h-2 rounded-full ${status === "running" ? "animate-pulse" : ""} ${
-            status === "running" ? "bg-green-400" : 
-            status === "paused" ? "bg-yellow-400" : 
-            status === "completed" ? "bg-blue-400" : 
+            status === "running" ? "bg-green-400" :
+            status === "paused" ? "bg-yellow-400" :
+            status === "completed" ? "bg-blue-400" :
             status === "error" ? "bg-red-400" : "bg-gray-400"
           }`} />
           <span className={`text-sm font-semibold capitalize ${statusColor}`}>{status}</span>

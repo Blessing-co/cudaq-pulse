@@ -7,13 +7,12 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import runpy
 import shutil
 import subprocess
+from pathlib import Path
 from tempfile import TemporaryDirectory
-
 
 APP = Path(__file__).resolve().parents[1]
 ENGINE = ("pulse_engine.mjs", "pulse_engine.wasm")
@@ -21,8 +20,18 @@ ENGINE_SOURCE = "engine-source.json"
 ELECTRONICS = "pulse_electronics.wasm"
 ELECTRONICS_SOURCE = "electronics-source.json"
 PAGES_TOOLS = APP / "tools" / "pages"
-BUILDER_FILES = ("pulse-builder.html", "pulse-builder.js", "pulse-builder.css", "phosphor-bridge.css", "visual.js", "visual.css",
-                 "style.css", "instrument.css", "charts.js", "workspace-context.js")
+BUILDER_FILES = (
+    "pulse-builder.html",
+    "pulse-builder.js",
+    "pulse-builder.css",
+    "phosphor-bridge.css",
+    "visual.js",
+    "visual.css",
+    "style.css",
+    "instrument.css",
+    "charts.js",
+    "workspace-context.js",
+)
 NPM_NOTICES = re.compile(r"^(?:licen[cs]es?|notice|copying|copyright|third[ ._-]?party)", re.I)
 # These build dependencies contribute runtime JavaScript or CSS.
 BROWSER_BUILD_PACKAGES = {"node_modules/esbuild", "node_modules/tailwindcss", "node_modules/vite"}
@@ -40,20 +49,33 @@ def engine_source(engine, checksums, required):
     path = engine / ENGINE_SOURCE
     if not path.exists():
         if required:
-            raise ValueError("Build and verify the engine to create engine-source.json before packaging a release.")
+            raise ValueError(
+                "Build and verify the engine to create engine-source.json "
+                "before packaging a release."
+            )
         return None
     manifest = json.loads(path.read_text(encoding="utf-8"))
     patch = PAGES_TOOLS / "cudaq-pulse-browser-runtime.patch"
-    if (not isinstance(manifest, dict) or manifest.get("format") != "cudaq-pulse.lab.browser-engine/1"
-            or not re.fullmatch(r"[0-9a-f]{40}", str(manifest.get("core_revision", "")))
-            or not re.fullmatch(r"[0-9a-f]{64}", str(manifest.get("runtime_patch_sha256", "")))
-            or manifest.get("engine") != checksums):
-        raise ValueError("The installed browser-engine provenance does not match the engine binaries.")
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("format") != "cudaq-pulse.lab.browser-engine/1"
+        or not re.fullmatch(r"[0-9a-f]{40}", str(manifest.get("core_revision", "")))
+        or not re.fullmatch(r"[0-9a-f]{64}", str(manifest.get("runtime_patch_sha256", "")))
+        or manifest.get("engine") != checksums
+    ):
+        raise ValueError(
+            "The installed browser-engine provenance does not match the engine binaries."
+        )
     if required:
         build = (PAGES_TOOLS / "build-browser-engine.sh").read_text(encoding="utf-8")
         revision = re.search(r"^pulse_revision=([0-9a-f]{40})$", build, re.MULTILINE).group(1)
-        if manifest["core_revision"] != revision or manifest["runtime_patch_sha256"] != sha256(patch):
-            raise ValueError("The installed browser engine differs from the pinned SDK revision or runtime patch.")
+        if manifest["core_revision"] != revision or manifest["runtime_patch_sha256"] != sha256(
+            patch
+        ):
+            raise ValueError(
+                "The installed browser engine differs from the pinned SDK revision "
+                "or runtime patch."
+            )
     return manifest
 
 
@@ -66,21 +88,28 @@ def electronics_source(directory, engine):
     revision = re.search(r"^pulse_revision=([0-9a-f]{40})$", core_script, re.MULTILINE).group(1)
     patch = PAGES_TOOLS / "cudaq-pulse-electronics-wasm.patch"
     build_script = PAGES_TOOLS / "build-electronics-wasm.sh"
-    rust_version = re.search(r"^rust_version=([0-9.]+)$", build_script.read_text(encoding="utf-8"), re.MULTILINE).group(1)
+    rust_version = re.search(
+        r"^rust_version=([0-9.]+)$", build_script.read_text(encoding="utf-8"), re.MULTILINE
+    ).group(1)
     wasm = directory / ELECTRONICS
     with wasm.open("rb") as stream:
         if stream.read(8) != b"\0asm\x01\0\0\0":
             raise ValueError(f"{ELECTRONICS} is not a WebAssembly binary.")
-    if (not isinstance(manifest, dict) or manifest.get("format") != "cudaq-pulse.lab.electronics-engine/1"
-            or manifest.get("core_revision") != revision
-            or (engine is not None and engine.get("core_revision") != revision)
-            or manifest.get("target") != "wasm32-unknown-unknown"
-            or not str(manifest.get("rustc", "")).startswith(f"rustc {rust_version} ")
-            or manifest.get("sdk_patch_sha256") != sha256(patch)
-            or manifest.get("build_script_sha256") != sha256(build_script)
-            or manifest.get("source_sha256") != hashes
-            or manifest.get("wasm_sha256") != sha256(wasm)):
-        raise ValueError("The installed electronics provenance does not match its binary or pinned source.")
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("format") != "cudaq-pulse.lab.electronics-engine/1"
+        or manifest.get("core_revision") != revision
+        or (engine is not None and engine.get("core_revision") != revision)
+        or manifest.get("target") != "wasm32-unknown-unknown"
+        or not str(manifest.get("rustc", "")).startswith(f"rustc {rust_version} ")
+        or manifest.get("sdk_patch_sha256") != sha256(patch)
+        or manifest.get("build_script_sha256") != sha256(build_script)
+        or manifest.get("source_sha256") != hashes
+        or manifest.get("wasm_sha256") != sha256(wasm)
+    ):
+        raise ValueError(
+            "The installed electronics provenance does not match its binary or pinned source."
+        )
     return manifest
 
 
@@ -95,12 +124,23 @@ def electronics_license_directory(electronics, provenance):
     for package in index:
         paths = package.get("notices") if isinstance(package, dict) else None
         if not isinstance(paths, list) or not paths:
-            raise ValueError("The control electronics license inventory is missing dependency notices.")
+            raise ValueError(
+                "The control electronics license inventory is missing dependency notices."
+            )
         for path in paths:
-            if not isinstance(path, str) or not path or Path(path).is_absolute() or ".." in Path(path).parts:
-                raise ValueError("The control electronics license inventory contains an invalid notice path.")
+            if (
+                not isinstance(path, str)
+                or not path
+                or Path(path).is_absolute()
+                or ".." in Path(path).parts
+            ):
+                raise ValueError(
+                    "The control electronics license inventory contains an invalid notice path."
+                )
             required.add(Path(path))
-    if not all((directory / path).is_file() and (directory / path).stat().st_size for path in required):
+    if not all(
+        (directory / path).is_file() and (directory / path).stat().st_size for path in required
+    ):
         raise ValueError("Provide the installed control electronics dependency notices.")
     return directory
 
@@ -122,37 +162,79 @@ def copy_npm_notices(console, destination):
         installed = json.loads(manifest.read_text(encoding="utf-8"))
         if installed["version"] != locked["version"]:
             raise ValueError(f"Installed package differs from the lockfile: {location}")
-        notices = [path for path in package.iterdir() if path.is_file() and NPM_NOTICES.match(path.name)]
+        notices = [
+            path for path in package.iterdir() if path.is_file() and NPM_NOTICES.match(path.name)
+        ]
         if installed["name"] == "victory-vendor":
-            notices.extend(path for path in (package / "lib-vendor").glob("*/LICENSE") if path.is_file())
+            notices.extend(
+                path for path in (package / "lib-vendor").glob("*/LICENSE") if path.is_file()
+            )
         published = []
         for source in sorted(notices):
             target = destination / relative / source.relative_to(package)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
             published.append(target.relative_to(destination).as_posix())
-        inventory.append({
-            "name": installed["name"],
-            "version": installed["version"],
-            "license": installed.get("license"),
-            "notices": published,
-        })
-    (destination / "index.json").write_text(json.dumps(inventory, indent=2) + "\n", encoding="utf-8")
+        inventory.append(
+            {
+                "name": installed["name"],
+                "version": installed["version"],
+                "license": installed.get("license"),
+                "notices": published,
+            }
+        )
+    (destination / "index.json").write_text(
+        json.dumps(inventory, indent=2) + "\n", encoding="utf-8"
+    )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--engine", type=Path, required=True, help="Directory containing the linked browser Pulse ABI")
-    parser.add_argument("--electronics", type=Path, help="Directory containing the built electronics WebAssembly module")
-    parser.add_argument("--python-runtime", type=Path, help="Optional runtime from pages/prepare-browser-python.py")
-    parser.add_argument("--rust-runtime", type=Path, help="Optional prepared browser Rust source runtime")
-    parser.add_argument("--output", type=Path, required=True, help="New directory for the static application")
-    parser.add_argument("--base", default="/cudaq-pulse/pulse-lab/", help="Absolute URL subpath with a trailing slash")
-    parser.add_argument("--console", type=Path, default=APP / "console", help="Console source directory with npm dependencies installed")
-    parser.add_argument("--notices", type=Path, help="Engine notices directory if it is outside the standard install tree")
-    parser.add_argument("--require-provenance", action="store_true", help="Require provenance matching this runtime patch")
+    parser.add_argument(
+        "--engine",
+        type=Path,
+        required=True,
+        help="Directory containing the linked browser Pulse ABI",
+    )
+    parser.add_argument(
+        "--electronics",
+        type=Path,
+        help="Directory containing the built electronics WebAssembly module",
+    )
+    parser.add_argument(
+        "--python-runtime", type=Path, help="Optional runtime from pages/prepare-browser-python.py"
+    )
+    parser.add_argument(
+        "--rust-runtime", type=Path, help="Optional prepared browser Rust source runtime"
+    )
+    parser.add_argument(
+        "--output", type=Path, required=True, help="New directory for the static application"
+    )
+    parser.add_argument(
+        "--base",
+        default="/cudaq-pulse/pulse-lab/",
+        help="Absolute URL subpath with a trailing slash",
+    )
+    parser.add_argument(
+        "--console",
+        type=Path,
+        default=APP / "console",
+        help="Console source directory with npm dependencies installed",
+    )
+    parser.add_argument(
+        "--notices",
+        type=Path,
+        help="Engine notices directory if it is outside the standard install tree",
+    )
+    parser.add_argument(
+        "--require-provenance",
+        action="store_true",
+        help="Require provenance matching this runtime patch",
+    )
     args = parser.parse_args()
-    if not re.fullmatch(r"/(?:[A-Za-z0-9_.-]+/)*", args.base) or any(part in {".", ".."} for part in args.base.split("/")):
+    if not re.fullmatch(r"/(?:[A-Za-z0-9_.-]+/)*", args.base) or any(
+        part in {".", ".."} for part in args.base.split("/")
+    ):
         parser.error("--base must be an absolute URL path ending with /")
     engine = args.engine.resolve(strict=True)
     if not all((engine / filename).is_file() for filename in ENGINE):
@@ -164,20 +246,34 @@ def main():
     try:
         provenance = engine_source(engine, checksums, args.require_provenance)
         electronics = args.electronics.resolve(strict=True) if args.electronics else None
-        electronics_provenance = electronics_source(electronics, provenance) if electronics else None
+        electronics_provenance = (
+            electronics_source(electronics, provenance) if electronics else None
+        )
         python_runtime = args.python_runtime.resolve(strict=True) if args.python_runtime else None
-        python_tools = runpy.run_path(str(PAGES_TOOLS / "prepare-browser-python.py")) if python_runtime else None
-        python_provenance = python_tools["validate"](python_runtime, provenance) if python_tools else None
+        python_tools = (
+            runpy.run_path(str(PAGES_TOOLS / "prepare-browser-python.py"))
+            if python_runtime
+            else None
+        )
+        python_provenance = (
+            python_tools["validate"](python_runtime, provenance) if python_tools else None
+        )
         rust_runtime = args.rust_runtime.resolve(strict=True) if args.rust_runtime else None
-        rust_tools = runpy.run_path(str(PAGES_TOOLS / "prepare-browser-rust.py")) if rust_runtime else None
+        rust_tools = (
+            runpy.run_path(str(PAGES_TOOLS / "prepare-browser-rust.py")) if rust_runtime else None
+        )
         rust_provenance = rust_tools["validate"](rust_runtime, provenance) if rust_tools else None
         if electronics:
             electronics_notices = electronics_license_directory(electronics, electronics_provenance)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     notices = args.notices or engine.parent / "share" / "licenses" / "cudaq-pulse-c"
-    if not all((notices / filename).is_file() for filename in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES")):
-        parser.error("Provide the installed engine LICENSE, NOTICE and THIRD_PARTY_NOTICES using --notices")
+    if not all(
+        (notices / filename).is_file() for filename in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES")
+    ):
+        parser.error(
+            "Provide the installed engine LICENSE, NOTICE and THIRD_PARTY_NOTICES using --notices"
+        )
     output = args.output.absolute()
     if output.exists() or output.is_symlink():
         parser.error("Choose a new output directory for this browser build")
@@ -186,10 +282,25 @@ def main():
     with TemporaryDirectory(prefix=".pulse-browser-", dir=output.parent) as path:
         site = Path(path) / "site"
         subprocess.run(
-            ["npm", "run", "build", "--", "--base", args.base, "--outDir", str(site), "--emptyOutDir"],
-            cwd=console, env={**os.environ, "VITE_PULSE_RUNTIME": "browser",
-                              "VITE_PULSE_PYTHON_RUNTIME": "1" if python_runtime else "0",
-                              "VITE_PULSE_RUST_RUNTIME": "1" if rust_runtime else "0"}, check=True,
+            [
+                "npm",
+                "run",
+                "build",
+                "--",
+                "--base",
+                args.base,
+                "--outDir",
+                str(site),
+                "--emptyOutDir",
+            ],
+            cwd=console,
+            env={
+                **os.environ,
+                "VITE_PULSE_RUNTIME": "browser",
+                "VITE_PULSE_PYTHON_RUNTIME": "1" if python_runtime else "0",
+                "VITE_PULSE_RUST_RUNTIME": "1" if rust_runtime else "0",
+            },
+            check=True,
         )
         (site / "engine").mkdir()
         for filename in ENGINE:
@@ -197,13 +308,16 @@ def main():
         if any(sha256(site / "engine" / name) != digest for name, digest in checksums.items()):
             raise ValueError("The installed browser engine changed during packaging.")
         if provenance:
-            (site / "engine" / ENGINE_SOURCE).write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
+            (site / "engine" / ENGINE_SOURCE).write_text(
+                json.dumps(provenance, indent=2) + "\n", encoding="utf-8"
+            )
         if electronics and electronics_provenance:
             shutil.copy2(electronics / ELECTRONICS, site / "engine" / ELECTRONICS)
             if sha256(site / "engine" / ELECTRONICS) != electronics_provenance["wasm_sha256"]:
                 raise ValueError("The installed electronics engine changed during packaging.")
             (site / "engine" / ELECTRONICS_SOURCE).write_text(
-                json.dumps(electronics_provenance, indent=2) + "\n", encoding="utf-8")
+                json.dumps(electronics_provenance, indent=2) + "\n", encoding="utf-8"
+            )
             shutil.copytree(electronics_notices, site / "licenses" / "pulse-electronics")
         shutil.copytree(notices, site / "licenses" / "cudaq-pulse-c")
         copy_npm_notices(console, site / "licenses" / "npm")
@@ -221,14 +335,19 @@ def main():
             for profile in (native / "devices").glob("*.json"):
                 shutil.copy2(profile, devices / profile.name)
             if starter == "neutral-atoms":
-                for relative in ("experiments/rydberg-array-transport.lab.json", "routines/rydberg-array-transport.pulse.json"):
+                for relative in (
+                    "experiments/rydberg-array-transport.lab.json",
+                    "routines/rydberg-array-transport.pulse.json",
+                ):
                     shutil.copy2(native / relative, site / "starter" / starter / relative)
         builder = site / "builder"
         builder.mkdir()
         for filename in BUILDER_FILES:
             shutil.copy2(APP / "web" / filename, builder / filename)
         catalog = runpy.run_path(str(APP / "pulselab" / "visual_catalog.py"))["catalog"]()
-        (builder / "catalog.json").write_text(json.dumps(catalog, ensure_ascii=False) + "\n", encoding="utf-8")
+        (builder / "catalog.json").write_text(
+            json.dumps(catalog, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
         metadata = {
             "format": "cudaq-pulse.lab.browser/1",
             "base": args.base,
@@ -240,7 +359,9 @@ def main():
             },
         }
         if provenance:
-            metadata["engine_source"] = {key: value for key, value in provenance.items() if key != "engine"}
+            metadata["engine_source"] = {
+                key: value for key, value in provenance.items() if key != "engine"
+            }
         if electronics_provenance:
             metadata["electronics"] = electronics_provenance
             metadata["licenses"]["electronics"] = "licenses/pulse-electronics/index.json"
@@ -268,7 +389,9 @@ def main():
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(rust_runtime / name, target)
             rust_tools["validate"](runtime, provenance)
-            metadata["rust_source_compiler"] = {key: value for key, value in rust_provenance.items() if key != "notices"}
+            metadata["rust_source_compiler"] = {
+                key: value for key, value in rust_provenance.items() if key != "notices"
+            }
             metadata["licenses"]["rust_source_compiler"] = "rust-runtime/licenses/"
         (site / "release.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
         (site / ".nojekyll").touch()

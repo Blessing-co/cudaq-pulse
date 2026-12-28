@@ -5,13 +5,12 @@
 
 import argparse
 import math
-from pathlib import Path
 import sys
+from pathlib import Path
 from unittest.mock import patch
 
 from native import capi
 from native.capi import Complex, PulseABI, ideal_expectation
-
 
 READOUT_TIE_BODY = b"""module attributes {
   pulse.control_system = #pulse.control_system<clock_period_fs = 500000>,
@@ -49,13 +48,13 @@ RETURN = b"""\
 
 SCHEDULED = READOUT_TIE_BODY + JOINT_STOP + RETURN
 
-UNPLACED = b"""module attributes {pulse.qudit_count = 3 : i64} {
-  func.func @main() {
-    simulation.expectation {number = 0 : i64, operator_name = "number", simulation.qudits = array<i64: 2>}
-    return
-  }
-}
-"""
+UNPLACED = (
+    b"module attributes {pulse.qudit_count = 3 : i64} {\n"
+    b"  func.func @main() {\n"
+    b'    simulation.expectation {number = 0 : i64, operator_name = "number", '
+    b"simulation.qudits = array<i64: 2>}\n"
+    b"    return\n  }\n}\n"
+)
 
 
 def check_readout_projection(abi, settings):
@@ -63,7 +62,12 @@ def check_readout_projection(abi, settings):
     with patch.dict(sys.modules, {"capi": capi}):
         from native import measurement
 
-    settings = {**settings, "modes": [2], "level_counts": [0, 0, 2], "thermal_populations": [0, 0, 0.25]}
+    settings = {
+        **settings,
+        "modes": [2],
+        "level_counts": [0, 0, 2],
+        "thermal_populations": [0, 0, 0.25],
+    }
     samples = []
 
     def observe(density, modes, dimensions, carrier, operator):
@@ -76,14 +80,18 @@ def check_readout_projection(abi, settings):
         clock, stops = abi.expectation_stops(module)
         checkpoints = measurement.observations(clock, stops, [])
         with patch.object(measurement, "ideal_expectation", side_effect=observe):
-            _, windows, branches, values, _ = measurement.ensemble(abi, module, settings, 20, first, checkpoints, None)
+            _, windows, branches, values, _ = measurement.ensemble(
+                abi, module, settings, 20, first, checkpoints, None
+            )
 
-    readout, = windows
+    (readout,) = windows
     assert (readout["qudit"], readout["end_ns"]) == (2, 20), readout
     assert len(branches) == 2, branches
     assert samples[0][0] == "number" and math.isclose(samples[0][1], 0.25), samples
     assert sorted(samples[1:]) == [("parity", -1), ("parity", 1)], samples
-    assert math.isclose(values["expectation_0"], 0.25) and math.isclose(values["expectation_1"], 0.5), values
+    assert math.isclose(values["expectation_0"], 0.25) and math.isclose(
+        values["expectation_1"], 0.5
+    ), values
 
 
 def main():
@@ -93,8 +101,17 @@ def main():
     abi = PulseABI(args.capi.resolve(strict=True))
     assert abi.has_expectation_stops
     modes, dimensions = [2, 0], [3, 2]
-    settings = {name: [] for name in ("anharmonicity_hz", "t1_ns", "t2_ns", "drive_scale_rad_per_ns",
-                                     "thermal_populations", "qudit_frequency_hz")}
+    settings = {
+        name: []
+        for name in (
+            "anharmonicity_hz",
+            "t1_ns",
+            "t2_ns",
+            "drive_scale_rad_per_ns",
+            "thermal_populations",
+            "qudit_frequency_hz",
+        )
+    }
     settings.update(modes=modes, level_counts=[2, 1, 3], dt_ns=0.025)
     initial = (Complex * 36)()
     initial[5 * 7].real = 1
@@ -117,7 +134,10 @@ def main():
         _, stops = abi.expectation_stops(module)
     assert stops[0]["start_cycles"] == -1, stops
     check_readout_projection(abi, settings)
-    print("Native checkpoint order verified. The tied Number used the mixed density and Parity used both projected branches.")
+    print(
+        "Native checkpoint order verified. The tied Number used the mixed density "
+        "and Parity used both projected branches."
+    )
 
 
 if __name__ == "__main__":

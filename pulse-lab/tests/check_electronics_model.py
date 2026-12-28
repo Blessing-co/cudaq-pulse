@@ -7,7 +7,6 @@ import json
 import unittest
 
 from cudaq_pulse import electronics as pulse
-
 from pulselab.electronics import build_system, describe_system
 
 
@@ -21,12 +20,40 @@ def instrument():
         "parts": [
             part("control", "Sequencer", clock_ghz=0.5, reference="reference", issue_cycles=2),
             part("acquire", "Sequencer", clock_ghz=0.5, reference="reference", issue_cycles=2),
-            part("drive", "Output", sequencer="control", dacs=["i", "q"], tones="oscillators", memory="waveforms"),
-            part("drive2", "Output", sequencer="control", dacs=["i"], tones="oscillators", memory="waveforms",
-                 fine_delay=None),
-            part("probe", "Output", sequencer="acquire", dacs=["probe-dac"], tones="oscillators",
-                 memory="probe-waveforms", fine_delay="fine"),
-            part("sensor", "Input", sequencer="acquire", adc="adc", discriminator="decision", tones="oscillators"),
+            part(
+                "drive",
+                "Output",
+                sequencer="control",
+                dacs=["i", "q"],
+                tones="oscillators",
+                memory="waveforms",
+            ),
+            part(
+                "drive2",
+                "Output",
+                sequencer="control",
+                dacs=["i"],
+                tones="oscillators",
+                memory="waveforms",
+                fine_delay=None,
+            ),
+            part(
+                "probe",
+                "Output",
+                sequencer="acquire",
+                dacs=["probe-dac"],
+                tones="oscillators",
+                memory="probe-waveforms",
+                fine_delay="fine",
+            ),
+            part(
+                "sensor",
+                "Input",
+                sequencer="acquire",
+                adc="adc",
+                discriminator="decision",
+                tones="oscillators",
+            ),
             part("reference", "Reference", ghz=0.1),
             part("i", "DAC", rate_ghz=2, grid_samples=4, min_samples=8),
             part("q", "DAC", rate_ghz=2, grid_samples=4, min_samples=8),
@@ -46,13 +73,34 @@ def instrument():
             part("gain", "Amplifier", gain_db=20, delay_ns=2, band_hz=band),
         ],
         "lines": [
-            {"id": "drive0", "kind": "drive", "carrier": 0, "terminal": "drive",
-             "stages": ["filter", "pad", "drive-cable"]},
-            {"id": "drive1", "kind": "drive", "carrier": 1, "terminal": "drive2",
-             "stages": ["filter", "drive-cable"]},
-            {"id": "send", "kind": "probe", "carrier": 0, "terminal": "probe", "stages": ["probe-cable"]},
-            {"id": "receive", "kind": "return", "carrier": 0, "terminal": "sensor",
-             "stages": ["return-cable", "gain"]},
+            {
+                "id": "drive0",
+                "kind": "drive",
+                "carrier": 0,
+                "terminal": "drive",
+                "stages": ["filter", "pad", "drive-cable"],
+            },
+            {
+                "id": "drive1",
+                "kind": "drive",
+                "carrier": 1,
+                "terminal": "drive2",
+                "stages": ["filter", "drive-cable"],
+            },
+            {
+                "id": "send",
+                "kind": "probe",
+                "carrier": 0,
+                "terminal": "probe",
+                "stages": ["probe-cable"],
+            },
+            {
+                "id": "receive",
+                "kind": "return",
+                "carrier": 0,
+                "terminal": "sensor",
+                "stages": ["return-cable", "gain"],
+            },
         ],
         "wires": [{"id": "feedback", "source": "sensor", "target": "control", "via": "digital"}],
         "measurements": [
@@ -127,7 +175,10 @@ class ElectronicsModelTest(unittest.TestCase):
             ("unknown wire 'removed'", lambda d: d["measurements"][0].update(wire="removed")),
             ("same wire", lambda d: d["measurements"].append(d["measurements"][0])),
             ("nonempty printable ID", lambda d: d["parts"][0].update(id="\nshift")),
-            ("Output.tones must be a Tones", lambda d: d["parts"][2]["fields"].update(tones="waveforms")),
+            (
+                "Output.tones must be a Tones",
+                lambda d: d["parts"][2]["fields"].update(tones="waveforms"),
+            ),
         )
         for message, change in scenarios:
             with self.subTest(message):
@@ -140,7 +191,9 @@ class ElectronicsModelTest(unittest.TestCase):
         document = instrument()
         document["parts"][2]["fields"]["sequencer"] = "drive2"
         document["parts"][3]["fields"]["sequencer"] = "drive"
-        with self.assertRaisesRegex(ValueError, "references form a cycle: drive -> drive2 -> drive"):
+        with self.assertRaisesRegex(
+            ValueError, "references form a cycle: drive -> drive2 -> drive"
+        ):
             build_system(document)
 
     def test_rejects_non_json_values_and_invalid_fields(self):
@@ -148,7 +201,10 @@ class ElectronicsModelTest(unittest.TestCase):
             ("version must be 1", lambda d: d.update(version=True)),
             ("unknown fields filename", lambda d: d.update(filename="profile.json")),
             ("unknown kind", lambda d: d["parts"][2].update(kind="__import__")),
-            ("unexpected keyword argument 'gain_db'", lambda d: d["parts"][18]["fields"].update(gain_db=4)),
+            (
+                "unexpected keyword argument 'gain_db'",
+                lambda d: d["parts"][18]["fields"].update(gain_db=4),
+            ),
             ("dacs must be a JSON array", lambda d: d["parts"][2]["fields"].update(dacs="i")),
             ("stages must be a JSON array", lambda d: d["lines"][0].update(stages=("filter",))),
             ("carrier must be an integer", lambda d: d["lines"][0].update(carrier=True)),

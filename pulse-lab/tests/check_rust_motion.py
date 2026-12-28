@@ -6,13 +6,12 @@
 import argparse
 import json
 import math
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .engine_fixture import read_profile
-
 
 SOURCE = """
 use cudaq_pulse::{BuildError, Kernel, SiteMove, Target, kernel};
@@ -61,47 +60,67 @@ def execute(project, profile, action, entry, target):
         "points": [{}],
         "shots": 1,
     }
-    result = subprocess.run([sys.executable, "-B", str(worker)], input=json.dumps(request),
-                            text=True, capture_output=True, check=True, timeout=180)
+    result = subprocess.run(
+        [sys.executable, "-B", str(worker)],
+        input=json.dumps(request),
+        text=True,
+        capture_output=True,
+        check=True,
+        timeout=180,
+    )
     return json.loads(result.stdout)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", type=Path, required=True, help="Local Pulse Lab Rust/C ABI profile")
+    parser.add_argument(
+        "--profile", type=Path, required=True, help="Local Pulse Lab Rust/C ABI profile"
+    )
     parser.add_argument("--scratch", type=Path, help="Parent directory for the temporary project")
     args = parser.parse_args()
     profile = read_profile(args.profile)
-    target_path = (Path(profile["rust_crate"]).parents[1] / "examples" / "rust" / "targets"
-                   / "neutral_atom_control_electronics.json")
+    target_path = (
+        Path(profile["rust_crate"]).parents[1]
+        / "examples"
+        / "rust"
+        / "targets"
+        / "neutral_atom_control_electronics.json"
+    )
     target = json.loads(target_path.read_bytes())
     with TemporaryDirectory(prefix="pulse-rust-motion-", dir=args.scratch) as directory:
         project = Path(directory).resolve()
         (project / "motion.rs").write_text(SOURCE, encoding="utf-8")
         (project / "target.json").write_text(json.dumps(target), encoding="utf-8")
         (project / "target-unlisted.json").write_text(
-            json.dumps({**target, "move_lines": []}), encoding="utf-8")
+            json.dumps({**target, "move_lines": []}), encoding="utf-8"
+        )
 
         compiled = execute(project, profile, "compile", "reachable", "target.json")
         assert compiled["ok"], compiled.get("error")
         schedule = compiled["schedule"]
-        move, = (event for event in schedule["events"] if event["operation"] == "move")
-        drive, = (event for event in schedule["events"] if event["operation"] == "drive")
+        (move,) = (event for event in schedule["events"] if event["operation"] == "move")
+        (drive,) = (event for event in schedule["events"] if event["operation"] == "drive")
         assert move["moves"] == [{"carrier": 0, "from": 0, "to": 4}], move
-        assert (move["start_ns"], move["duration_ns"], drive["start_ns"]) == (0, 40_000, 40_000), schedule
+        assert (move["start_ns"], move["duration_ns"], drive["start_ns"]) == (0, 40_000, 40_000), (
+            schedule
+        )
 
         for filename in ("target.json", "target-unlisted.json"):
             run = execute(project, profile, "run", "reachable", filename)
-            assert not run["ok"] and "Rust simulation cannot evolve qudit motion" in run["error"], run
+            assert not run["ok"] and "Rust simulation cannot evolve qudit motion" in run["error"], (
+                run
+            )
             assert "results" not in run, run
 
         zero_trip = execute(project, profile, "run", "zero_trip", "target.json")
         assert zero_trip["ok"], zero_trip.get("error")
-        point, = zero_trip["results"]
+        (point,) = zero_trip["results"]
         assert point["schedule"]["duration_ns"] == 100, point
         assert math.isclose(point["metrics"]["population"], math.sin(0.5) ** 2, abs_tol=1e-9), point
 
-    print("PASS Rust motion compile, Run refusal, missing target metadata, and zero-trip simulation.")
+    print(
+        "PASS Rust motion compile, Run refusal, missing target metadata, and zero-trip simulation."
+    )
 
 
 if __name__ == "__main__":

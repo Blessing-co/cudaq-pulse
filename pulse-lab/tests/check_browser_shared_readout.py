@@ -9,7 +9,6 @@ from pathlib import Path
 
 import cudaq_pulse as pulse
 from cudaq_pulse.quantum_systems import DispersiveReadout, Drive, PhysicalQudit
-
 from pulselab.electronics import build_system
 
 
@@ -29,20 +28,66 @@ def rack(tones, memory=512):
             part("tones", "Tones", count=tones),
             part("probe-memory", "Memory", samples=memory),
             part("drive-memory", "Memory", samples=memory),
-            part("probe", "Output", sequencer="seq", dacs=["dac"], tones="tones", memory="probe-memory"),
-            part("drive", "Output", sequencer="seq", dacs=["dac"], tones="tones", memory="drive-memory"),
-            part("input", "Input", sequencer="seq", adc="adc", discriminator="decide", tones="tones"),
+            part(
+                "probe",
+                "Output",
+                sequencer="seq",
+                dacs=["dac"],
+                tones="tones",
+                memory="probe-memory",
+            ),
+            part(
+                "drive",
+                "Output",
+                sequencer="seq",
+                dacs=["dac"],
+                tones="tones",
+                memory="drive-memory",
+            ),
+            part(
+                "input", "Input", sequencer="seq", adc="adc", discriminator="decide", tones="tones"
+            ),
             part("probe-cable", "Cable", delay_ns=5),
             part("drive-cable", "Cable", delay_ns=8),
             part("return0-cable", "Cable", delay_ns=2),
             part("return1-cable", "Cable", delay_ns=7),
         ],
         "lines": [
-            {"id": "drive0", "kind": "drive", "carrier": 0, "terminal": "drive", "stages": ["drive-cable"]},
-            {"id": "probe0", "kind": "probe", "carrier": 0, "terminal": "probe", "stages": ["probe-cable"]},
-            {"id": "probe1", "kind": "probe", "carrier": 1, "terminal": "probe", "stages": ["probe-cable"]},
-            {"id": "return0", "kind": "return", "carrier": 0, "terminal": "input", "stages": ["return0-cable"]},
-            {"id": "return1", "kind": "return", "carrier": 1, "terminal": "input", "stages": ["return1-cable"]},
+            {
+                "id": "drive0",
+                "kind": "drive",
+                "carrier": 0,
+                "terminal": "drive",
+                "stages": ["drive-cable"],
+            },
+            {
+                "id": "probe0",
+                "kind": "probe",
+                "carrier": 0,
+                "terminal": "probe",
+                "stages": ["probe-cable"],
+            },
+            {
+                "id": "probe1",
+                "kind": "probe",
+                "carrier": 1,
+                "terminal": "probe",
+                "stages": ["probe-cable"],
+            },
+            {
+                "id": "return0",
+                "kind": "return",
+                "carrier": 0,
+                "terminal": "input",
+                "stages": ["return0-cable"],
+            },
+            {
+                "id": "return1",
+                "kind": "return",
+                "carrier": 1,
+                "terminal": "input",
+                "stages": ["return1-cable"],
+            },
         ],
         "wires": [],
         "measurements": [],
@@ -87,7 +132,11 @@ def measure(document, kernel):
     control = build_system(document).control_system
     qudits = {
         index: PhysicalQudit(
-            index, 5e9 + index * 1e8, 0, 0, anharmonicity_hz=-2e8,
+            index,
+            5e9 + index * 1e8,
+            0,
+            0,
+            anharmonicity_hz=-2e8,
             drive=Drive(amplitude_scale_rad_per_ns=1),
             readout=DispersiveReadout(frequency_hz=6.1e9 + index * 1e8, depletion_ns=0),
         )
@@ -109,7 +158,10 @@ def fixture():
         assert [event["qudit"] for event in readouts] == [0, 1]
         assert [event["tone_slot"] for event in readouts] == slots
         runs[name] = {
-            "rack": document, "control": control, "controller": exported, "clock": target.clock_ghz,
+            "rack": document,
+            "control": control,
+            "controller": exported,
+            "clock": target.clock_ghz,
             "mlir": compiled.mlir("pulse"),
             "population": simulation.density_matrix.diagonal().real.tolist(),
             "target": target.as_dict(),
@@ -128,10 +180,17 @@ def fixture():
             raise AssertionError(f"The SDK accepted {name}")
     control, target, compiled = measure(rack(2), raw)
     simulated = pulse.simulate(compiled, levels=2, dt_ns=0.05, readout="ideal")
-    return {"runs": runs, "refused": invalid, "raw": {
-        "control": control, "mlir": compiled.mlir("pulse"), "clock": target.clock_ghz,
-        "target": target.as_dict(), "population": simulated.density_matrix.diagonal().real.tolist(),
-    }}
+    return {
+        "runs": runs,
+        "refused": invalid,
+        "raw": {
+            "control": control,
+            "mlir": compiled.mlir("pulse"),
+            "clock": target.clock_ghz,
+            "target": target.as_dict(),
+            "population": simulated.density_matrix.diagonal().real.tolist(),
+        },
+    }
 
 
 if __name__ == "__main__":

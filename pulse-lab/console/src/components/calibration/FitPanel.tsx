@@ -4,7 +4,7 @@ import LearnButton from "../common/LearnButton";
 import { SYNTHETIC_CALIBRATION_CURVES } from "../../data/realDataSnapshots";
 import { EXP_T1_DECAY, EXP_RAMSEY, EXP_RABI, EXP_SPECTROSCOPY } from "../../data/experimentData";
 
-type FitModel = 
+type FitModel =
   | "exponential_decay"
   | "damped_sinusoid"
   | "lorentzian"
@@ -138,15 +138,15 @@ const generateMockData = (model: FitModel, numPoints: number = 50): { x: number[
   const x: number[] = [];
   const y: number[] = [];
   const yFit: number[] = [];
-  
+
   for (let i = 0; i < numPoints; i++) {
     const xi = i * 4;
     x.push(xi);
-    
+
     let yi: number;
     let yiFit: number;
     const noise = (Math.random() - 0.5) * 0.08;
-    
+
     switch (model) {
       case "damped_sinusoid":
         yiFit = Math.exp(-xi / 35) * Math.cos(2 * Math.PI * xi * 0.02) * 0.5 + 0.5;
@@ -160,11 +160,11 @@ const generateMockData = (model: FitModel, numPoints: number = 50): { x: number[
         yiFit = Math.exp(-xi / 50);
         yi = yiFit + noise;
     }
-    
+
     y.push(Math.max(0, Math.min(1, yi)));
     yFit.push(yiFit);
   }
-  
+
   return { x, y, yFit };
 };
 
@@ -173,13 +173,13 @@ const performFit = (model: FitModel): FitResult => {
   const modelDef = FIT_MODELS[model];
   const params: Record<string, number> = {};
   const uncertainties: Record<string, number> = {};
-  
+
   modelDef.params.forEach((p, i) => {
     const baseVal = modelDef.defaults[i];
     params[p] = baseVal * (0.9 + Math.random() * 0.2);
     uncertainties[p] = baseVal * (0.01 + Math.random() * 0.05);
   });
-  
+
   return {
     model,
     params,
@@ -205,7 +205,7 @@ const FitPanel = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const residualCanvasRef = useRef<HTMLCanvasElement>(null);
   const [resizeKey, setResizeKey] = useState(0);
-  
+
   const modelDef = FIT_MODELS[selectedModel];
   const { x, y, yFit } = useMemo(() => generateMockData(selectedModel), [selectedModel]);
 
@@ -233,26 +233,26 @@ const FitPanel = () => {
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    
+
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    
+
     const dpr = window.devicePixelRatio || 1;
     const rect = canvas.getBoundingClientRect();
     canvas.width = rect.width * dpr;
     canvas.height = rect.height * dpr;
     ctx.scale(dpr, dpr);
-    
+
     const width = rect.width;
     const height = rect.height;
     const padding = { top: 10, bottom: 25, left: 35, right: 10 };
     const plotW = width - padding.left - padding.right;
     const plotH = height - padding.top - padding.bottom;
-    
+
     // Background
     ctx.fillStyle = "var(--panel)";
     ctx.fillRect(0, 0, width, height);
-    
+
     // Grid
     ctx.strokeStyle = "rgba(128, 128, 128, 0.2)";
     ctx.lineWidth = 1;
@@ -263,12 +263,12 @@ const FitPanel = () => {
       ctx.lineTo(width - padding.right, yPos);
       ctx.stroke();
     }
-    
+
     // Data points
     ctx.fillStyle = "#60a5fa";
     const xMax = Math.max(...x);
     const yMax = 1.1;
-    
+
     x.forEach((xi, i) => {
       const px = padding.left + (xi / xMax) * plotW;
       const py = padding.top + (1 - y[i] / yMax) * plotH;
@@ -276,7 +276,7 @@ const FitPanel = () => {
       ctx.arc(px, py, 3, 0, Math.PI * 2);
       ctx.fill();
     });
-    
+
     // Fit line
     if (fitResult) {
       ctx.strokeStyle = "#22c55e";
@@ -290,19 +290,19 @@ const FitPanel = () => {
       });
       ctx.stroke();
     }
-    
+
     // Axes labels
     ctx.fillStyle = "#9ca3af";
     ctx.font = "10px monospace";
     ctx.textAlign = "center";
     ctx.fillText("Time (ns)", width / 2, height - 5);
-    
+
     ctx.save();
     ctx.translate(10, height / 2);
     ctx.rotate(-Math.PI / 2);
     ctx.fillText("Signal", 0, 0);
     ctx.restore();
-    
+
     // Y-axis ticks
     ctx.textAlign = "right";
     for (let i = 0; i <= 5; i++) {
@@ -315,29 +315,29 @@ const FitPanel = () => {
   // Draw residuals
   useEffect(() => {
     if (!showResiduals || !fitResult) return;
-    
+
     const canvas = residualCanvasRef.current;
     if (!canvas) return;
-    
+
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    
+
     const dpr = window.devicePixelRatio || 1;
     const rect = canvas.getBoundingClientRect();
     canvas.width = rect.width * dpr;
     canvas.height = rect.height * dpr;
     ctx.scale(dpr, dpr);
-    
+
     const width = rect.width;
     const height = rect.height;
     const padding = { top: 5, bottom: 15, left: 35, right: 10 };
     const plotW = width - padding.left - padding.right;
     const plotH = height - padding.top - padding.bottom;
-    
+
     // Background
     ctx.fillStyle = "var(--panel)";
     ctx.fillRect(0, 0, width, height);
-    
+
     // Zero line
     ctx.strokeStyle = "#6b7280";
     ctx.lineWidth = 1;
@@ -346,11 +346,11 @@ const FitPanel = () => {
     ctx.moveTo(padding.left, zeroY);
     ctx.lineTo(width - padding.right, zeroY);
     ctx.stroke();
-    
+
     // Residual points
     ctx.fillStyle = "#f97316";
     const maxResidual = 0.15;
-    
+
     fitResult.residuals.forEach((r, i) => {
       const px = padding.left + (i / fitResult.residuals.length) * plotW;
       const py = padding.top + (0.5 - r / (2 * maxResidual)) * plotH;
@@ -455,7 +455,7 @@ const FitPanel = () => {
                 </span>
               </div>
             </div>
-            
+
             <div className="grid grid-cols-2 gap-2">
               {Object.entries(fitResult.params).map(([param, value]) => (
                 <div key={param} className="bg-[var(--bg)] rounded p-2">
