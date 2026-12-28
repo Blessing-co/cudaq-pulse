@@ -1874,6 +1874,14 @@ static void check_classical_segments(void) {
          timed.timed_segment_skips == &skip_canary &&
          timed.timed_segment_skip_count == SIZE_MAX);
   cqp_buffer_free(timed.storage);
+  // Apply the same checks to an allocation that ends at the old ABI prefix.
+  cqp_detail_table *prefix = copy_input_prefix(&timed, timed.size);
+  assert(cqp_module_detail(module, timed_segments, prefix) == CQP_ERR_ABI);
+  assert(prefix->storage.data == NULL);
+  assert(cqp_module_detail(module, CQP_DETAIL_TIMED_CHECK, prefix) == CQP_OK);
+  assert(prefix->segment_boundary_count == 0);
+  cqp_buffer_free(prefix->storage);
+  free(prefix);
   timed.size = sizeof(timed);
   assert(cqp_module_detail(module, CQP_DETAIL_TIMED_SEGMENTS, &timed) ==
          CQP_ERR_INVALID_VALUE);
