@@ -34,12 +34,14 @@
 // A sync takes no time and holds no start: it lies where its lines are
 // when it is reached, after the latest operation on each of them.
 
+#include "llvm/Support/CheckedArithmetic.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/Dialect/UB/IR/UBOps.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/IRMapping.h"
+#include "mlir/Interfaces/SideEffectInterfaces.h"
 #include "mlir/Pass/Pass.h"
 #include "mlir/Transforms/RegionUtils.h"
 
@@ -200,7 +202,8 @@ struct Rounds {
 
 /// `loop`, at the top of the function, as `parts` in order: loops and
 /// rounds written out, each taking what the one before it gives.
-void rebuild(mlir::scf::ForOp loop, llvm::ArrayRef<Rounds> parts) {
+/// Returns the last retained part, if any.
+mlir::scf::ForOp rebuild(mlir::scf::ForOp loop, llvm::ArrayRef<Rounds> parts) {
   mlir::OpBuilder b(loop);
   mlir::Location loc = loop.getLoc();
   int64_t lb = *constantIndex(loop.getLowerBound());
@@ -210,6 +213,7 @@ void rebuild(mlir::scf::ForOp loop, llvm::ArrayRef<Rounds> parts) {
   };
   llvm::SmallVector<mlir::Value> current(loop.getInitArgs());
   mlir::Block *body = loop.getBody();
+  mlir::scf::ForOp retained;
   for (const Rounds &part : parts) {
     if (part.last <= part.first)
       continue;
@@ -235,6 +239,7 @@ void rebuild(mlir::scf::ForOp loop, llvm::ArrayRef<Rounds> parts) {
         inner.clone(op, map);
       moveRounds(made, part.first, false);
       current.assign(made.getResults().begin(), made.getResults().end());
+      retained = made;
       continue;
     }
     mlir::IRMapping map;
@@ -253,6 +258,7 @@ void rebuild(mlir::scf::ForOp loop, llvm::ArrayRef<Rounds> parts) {
   for (auto [result, value] : llvm::zip(loop.getResults(), current))
     result.replaceAllUsesWith(value);
   loop.erase();
+  return retained;
 }
 
 /// The rounds of `loop` (at the top of the function) by where they lie
@@ -588,6 +594,67 @@ void startTones(mlir::Block &body) {
 }
 
 } // namespace
+
+mlir::scf::ForOp peelScheduledFirstRound(mlir::scf::ForOp loop,
+                                         std::string &error) {
+  auto function = mlir::dyn_cast<mlir::func::FuncOp>(loop->getParentOp());
+  const auto lower = constantIndex(loop.getLowerBound());
+  const auto step = constantIndex(loop.getStep());
+  const auto trips = constantTripCount(loop);
+  if (!function || !function.getBody().hasOneBlock() ||
+      !mlir::isa<mlir::IndexType>(loop.getInductionVar().getType()) ||
+      loop.getUnsignedCmp() || !lower || !step || !trips || *trips < 2 ||
+      !llvm::checkedMulAdd(*trips, *step, *lower)) {
+    error = "a scheduled first round needs fixed, representable loop bounds";
+    return {};
+  }
+
+  std::optional<int64_t> stride;
+  for (mlir::Operation &op : loop.getBody()->without_terminator()) {
+    if (op.getNumRegions() || refused(&op)) {
+      error = "a scheduled first round needs a flat loop body";
+      return {};
+    }
+    const auto start = startCycles(&op);
+    const auto period = periodCycles(&op);
+    if (!start && period.empty() &&
+        (mlir::isa<SyncOp>(&op) || mlir::isPure(&op)))
+      continue;
+    const auto duration = durationCycles(&op);
+    if (!start || *start < 0 || !duration || *duration < 0 ||
+        period.size() != 1 || period.front() <= 0 ||
+        (stride && *stride != period.front())) {
+      error = "a scheduled first round needs fixed timing and one loop period";
+      return {};
+    }
+    const auto last = llvm::checkedMulAdd(*trips - 1, period.front(), *start);
+    if (!last || !llvm::checkedAdd(*last, *duration)) {
+      error = "a scheduled loop runs outside the cycle range";
+      return {};
+    }
+    if (isReadout(&op)) {
+      const auto map = iterationMap(&op, 1);
+      if (map.size() % 3 != 0) {
+        error = "a scheduled readout has an invalid iteration map";
+        return {};
+      }
+      for (size_t i = 0; i < map.size(); i += 3) {
+        if (map[i] < -1 || map[i] > 0 ||
+            (map[i] == 0 &&
+             !llvm::checkedMulAdd(*trips - 1, map[i + 1], map[i + 2]))) {
+          error = "a scheduled readout has an invalid iteration map";
+          return {};
+        }
+      }
+    }
+    stride = period.front();
+  }
+  if (!stride) {
+    error = "a scheduled first round needs a timed operation";
+    return {};
+  }
+  return rebuild(loop, {{0, 1, true}, {1, *trips, false}});
+}
 
 mlir::LogicalResult windowFunction(mlir::Operation *main, int64_t start,
                                    int64_t end, std::string &error) {
