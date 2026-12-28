@@ -82,3 +82,25 @@ fn fixed_bit_host_rejects_unusable_declarations() {
     let empty = ClassicalFunction::new("empty", 20.0);
     assert!(HostFunction::fixed_bits::<0, 1>(empty, |[]| [false]).is_err());
 }
+
+#[test]
+fn fixed_width_recovers_a_value_dependent_result() -> Result<(), Box<dyn std::error::Error>> {
+    let function = HostFunction::fixed_bits(
+        ClassicalFunction::new("fixed_result", 20.0),
+        |bits: Bits<4>| {
+            if bits[0] {
+                bits
+            } else {
+                [bits[1], bits[2], bits[3], false]
+            }
+        },
+    )?;
+    assert_eq!(function.declaration().results, [ClassicalType::Bits(4)]);
+    for (bits, expected) in [
+        ([true, false, true, true], [true, false, true, true]),
+        ([false, true, false, true], [true, false, true, false]),
+    ] {
+        assert_eq!(function.submit(bits).into_result(), expected);
+    }
+    Ok(())
+}

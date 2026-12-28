@@ -365,6 +365,7 @@ fn parity_value_symbols() {
     let _ = cudaq_pulse::compiler::IdleWindowStatus::DriveLaneConflict;
     let _ = cudaq_pulse::compiler::IdleWindowStatus::EmptyFill;
     let _ = cudaq_pulse::compiler::IdleWindowStatus::ReadoutDoesNotFit;
+    let _ = cudaq_pulse::compiler::IdleWindowStatus::ResetRefused;
     let _ = cudaq_pulse::compiler::Scheduled::classical_manifest;
     let _ = cudaq_pulse::compiler::Scheduled::clocks;
     let _ = cudaq_pulse::compiler::Scheduled::controller_usage_with_costs;

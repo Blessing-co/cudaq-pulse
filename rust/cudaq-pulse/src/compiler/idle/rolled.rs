@@ -342,9 +342,14 @@ pub(super) fn replace<'a>(
                         "a retained idle fill needs a same-round window",
                     ));
                 }
-                if let Some(fill) =
-                    record(target, &mut window, rule.align, Fill::Ordinary(fill), None)?
-                {
+                if let Some(fill) = record(
+                    target,
+                    &mut window,
+                    rule.align,
+                    Fill::Ordinary(fill),
+                    None,
+                    false,
+                )? {
                     if !lanes_allow_fill {
                         return Err(IdleReplacementError::InvalidFill(
                             "retained idle fills under resource-constrained scheduling need a drive \

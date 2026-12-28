@@ -7,12 +7,46 @@ from pathlib import Path
 import cudaq_pulse as pulse
 import pytest
 from cudaq_pulse.classical import wire
+from cudaq_pulse.classical._infer import InferenceError, infer_lengths
 
 
 @pulse.classical.function(max_latency_ns=20)
 def expand_bits(bits: pulse.Length[pulse.Bits, 3]) -> pulse.Length[pulse.Bits, 9]:
     a, b, c = bits
     return [b, a, c, a, c, b, b, c, a]
+
+
+def dependent_result(bits: pulse.Bits) -> pulse.Bits:
+    if bits[0]:
+        return bits
+    return bits[1:]
+
+
+@pulse.classical.function(max_latency_ns=20)
+def fixed_result(bits: pulse.Length[pulse.Bits, 4]) -> pulse.Length[pulse.Bits, 4]:
+    if bits[0]:
+        return bits
+    return [*bits[1:], 0]
+
+
+def test_fixed_width_recovers_a_value_dependent_result():
+    with pytest.raises(InferenceError, match="different lengths"):
+        infer_lengths(
+            dependent_result,
+            "dependent_result",
+            ("bits",),
+            {"bits": 4},
+            [(0, "Bits")],
+            1,
+            bits=frozenset({"bits"}),
+        )
+    declared = pulse.classical(dependent_result, max_latency_ns=20)
+    with pytest.raises(pulse.CompilationError, match="different lengths") as raised:
+        declared.specialize(bits=4)
+    assert raised.value.code == "wrong_argument"
+    assert fixed_result.results[0].count == 4
+    assert fixed_result.submit([1, 0, 1, 1]).result() == [1, 0, 1, 1]
+    assert fixed_result.submit([0, 1, 0, 1]).result() == [1, 0, 1, 0]
 
 
 def test_fixed_bit_host_matches_wire_fixture():
@@ -25,9 +59,8 @@ def test_fixed_bit_host_matches_wire_fixture():
     pending = expand_bits.submit(*arguments)
     assert pending.done()
     assert pending.result() == fixture["answer"]
-    assert list(wire.encode_answer(expand_bits, pending.result(), request, timestamp)) == fixture[
-        "response"
-    ]
+    response = wire.encode_answer(expand_bits, pending.result(), request, timestamp)
+    assert list(response) == fixture["response"]
 
     with pytest.raises(
         pulse.InvalidValueError,
