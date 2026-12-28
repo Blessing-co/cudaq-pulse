@@ -35,6 +35,12 @@ FIXTURES = Path(__file__).with_name("fixtures")
 EXPECTED = json.loads((FIXTURES / "frontend_diagnostics.json").read_bytes())
 
 
+@pytest.mark.parametrize("case", EXPECTED["controller_timing_entries"], ids=lambda case: case["id"])
+def test_controller_timing_entries(case):
+    error = pulse.controller.ControllerLimitError(case["violations"])
+    assert list(error.exceeded) == case["entries"]
+
+
 def test_pulse_error_displays_caller_supplied_problems():
     problem = pulse.Problem(
         "expected a positive gain", path="readout.gain", fix="use a gain above zero"

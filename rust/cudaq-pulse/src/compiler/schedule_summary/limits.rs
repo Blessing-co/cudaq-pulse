@@ -132,8 +132,14 @@ fn further_over(
     match (value, bound, current, current_bound) {
         (Count(a), Count(b), Count(c), Count(d)) => a.abs_diff(b) > c.abs_diff(d),
         (Cycles(a), Cycles(b), Cycles(c), Cycles(d)) => a.abs_diff(b) > c.abs_diff(d),
-        (Scalar(a), Scalar(b), Scalar(c), Scalar(d)) => (a - b).abs() > (c - d).abs(),
-        _ => false,
+        _ => {
+            let scalar = |value| match value {
+                Count(value) => value as f64,
+                Cycles(value) => value as f64,
+                Scalar(value) => value,
+            };
+            (scalar(value) - scalar(bound)).abs() > (scalar(current) - scalar(current_bound)).abs()
+        }
     }
 }
 
@@ -325,6 +331,9 @@ fn read_entry(location: &str, message: &str) -> Option<ScheduleLimitViolation> {
     } else {
         (None, message)
     };
+    if let Some(row) = read_schedule_timing_entry(location, line, message) {
+        return Some(row);
+    }
     if let Some((readout, free)) = message.split_once(" starts before the detector is free at ") {
         use ScheduleLimitValue::Cycles;
         let start = readout.rsplit_once(" at ")?.1.parse().ok()?;
@@ -494,15 +503,13 @@ fn numeric_entry(
         return count("waveform_memory_samples", "samples", value, bound);
     }
     if let Some((pulse, value)) = measured.split_once(" lasts ") {
-        let (limit, bound) = if let Some(bound) =
-            configured.strip_prefix("the controller plays none shorter than ")
-        {
+        let configured = configured
+            .strip_prefix("the controller plays none ")
+            .or_else(|| configured.strip_prefix("the line plays none "))?;
+        let (limit, bound) = if let Some(bound) = configured.strip_prefix("shorter than ") {
             ("min_pulse_cycles", bound)
         } else {
-            (
-                "max_pulse_cycles",
-                configured.strip_prefix("the controller plays none longer than ")?,
-            )
+            ("max_pulse_cycles", configured.strip_prefix("longer than ")?)
         };
         let cycle = pulse.rsplit_once(" at ")?.1.parse().ok()?;
         let mut row = count(limit, "cycles", value, bound)?;
@@ -522,7 +529,16 @@ fn numeric_entry(
         return Some(row);
     }
     if let Some((pulse, history)) = measured.split_once(" starts ") {
-        let (distance, _) = history.split_once(" cycles after the ")?;
+        let (distance, earlier) = history.split_once(" cycles after the ")?;
+        let distance = earlier
+            .split_once(" at ")
+            .and_then(|(_, timing)| timing.split_once(", and "))
+            .filter(|(timing, _)| {
+                timing.contains(" with the waits of run-time length at their lowest lengths")
+            })
+            .map_or(distance, |(_, later)| {
+                later.split_whitespace().next().unwrap_or(distance)
+            });
         let (_, bound) = configured
             .strip_prefix("the controller needs exactly ")?
             .split_once(" or at least ")?;
@@ -550,6 +566,116 @@ fn numeric_entry(
         ));
     }
     None
+}
+
+fn read_schedule_timing_entry(
+    location: &str,
+    line: Option<i64>,
+    message: &str,
+) -> Option<ScheduleLimitViolation> {
+    use ScheduleLimitValue::Cycles;
+
+    let (limit, unit, line, cycle, values) = if let Some((pulse, rates)) =
+        message.split_once(" plays samples made for ")
+    {
+        let (actual, allowed) = rates.split_once(" GHz, and the controller's lines play ")?;
+        (
+            "sample_rate_ghz",
+            "GHz",
+            Some(line?),
+            pulse.rsplit_once(" at ")?.1.parse().ok()?,
+            Some((
+                diagnostic_number(actual)?,
+                diagnostic_number(allowed.strip_suffix(" GHz")?)?,
+            )),
+        )
+    } else if let Some((pulse, call)) = message.split_once(" plays while the call to ") {
+        let cycle = pulse.rsplit_once(" at ")?.1.parse().ok()?;
+        let (_, answer) = call.split_once(" is out, until its answer is due at ")?;
+        let (answer, _) = answer.split_once("; the controller blocks on calls")?;
+        (
+            "blocks_on_calls",
+            "cycles",
+            Some(line?),
+            cycle,
+            Some((Cycles(cycle), Cycles(answer.parse().ok()?))),
+        )
+    } else if let Some((wait, _)) =
+        message.split_once(" has a timeout; the controller cannot stop waiting")
+    {
+        let cycle = wait
+            .strip_prefix("the wait for ")?
+            .rsplit_once(" at ")?
+            .1
+            .parse()
+            .ok()?;
+        ("supports_timeouts", "", None, cycle, None)
+    } else if let Some((pulse, distance)) = message.split_once(" updates its tone ") {
+        let pulse = pulse.strip_prefix("update bus ")?.split_once(": the ")?.1;
+        let (_, location) = pulse.rsplit_once(" on line ")?;
+        let (line, cycle) = location.split_once(" at ")?;
+        let (actual, earlier) = distance.split_once(" cycles after the ")?;
+        let (_, bound) = earlier.split_once("; the bus carries one update per ")?;
+        let (bound, _) = bound.split_once(" cycles (Controller.update_buses)")?;
+        (
+            "update_buses",
+            "cycles",
+            Some(line.parse().ok()?),
+            cycle.parse().ok()?,
+            Some((Cycles(actual.parse().ok()?), Cycles(bound.parse().ok()?))),
+        )
+    } else if let Some((pulse, outcome)) = message.split_once(", whose outcome reaches it ") {
+        let (pulse, end) = pulse.rsplit_once(" ending at ")?;
+        let end = end.parse().ok()?;
+        let (_, arrival) = outcome.split_once(" cycles later, at ")?;
+        let (arrival, _) = arrival.split_once(" (")?;
+        let arrival: i64 = arrival.parse().ok()?;
+        let (line, timing) = pulse.split_once(" on line ")?.1.split_once(" at ")?;
+        let cycle: i64 = timing.split_whitespace().next()?.parse().ok()?;
+        (
+            "feedback_latency_cycles",
+            "cycles",
+            Some(line.parse().ok()?),
+            cycle,
+            Some((
+                Cycles(cycle.checked_sub(end)?),
+                Cycles(arrival.checked_sub(end)?),
+            )),
+        )
+    } else {
+        let (sync, body) = message
+            .strip_prefix("the sync at ")?
+            .split_once(" lines up ")?;
+        let (_, difference) = body.split_once(", but they land within ")?;
+        let (value, difference) = difference.split_once(" of its cycles of where ")?;
+        let (_, bound) = difference.split_once(", more than its alignment_tolerance_cycles of ")?;
+        let (bound, _) = bound.split_once(';')?;
+        (
+            "alignment_tolerance_cycles",
+            "cycles",
+            None,
+            sync.parse().ok()?,
+            Some((diagnostic_number(value)?, diagnostic_number(bound)?)),
+        )
+    };
+    let mut row = ScheduleLimitViolation::unclassified();
+    row.location = Some(location.to_owned());
+    row.limit = Some(Cow::Borrowed(limit));
+    row.unit = Some(Cow::Borrowed(unit));
+    row.line = line;
+    row.cycle = Some(cycle);
+    if let Some((value, bound)) = values {
+        row.value = Some(value);
+        row.bound = Some(bound);
+    }
+    Some(row)
+}
+
+fn diagnostic_number(text: &str) -> Option<ScheduleLimitValue> {
+    if let Ok(cycles) = text.parse() {
+        return Some(ScheduleLimitValue::Cycles(cycles));
+    }
+    text.parse().ok().map(ScheduleLimitValue::Scalar)
 }
 
 fn first_integer(text: &str) -> Option<u64> {

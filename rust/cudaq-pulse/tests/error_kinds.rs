@@ -17,6 +17,22 @@ const WIDTH: &[u8] = include_bytes!("../../../tests/parity/fixtures/load_width.m
 const ORACLE: &str = include_str!("../../../tests/parity/fixtures/frontend_diagnostics.json");
 
 #[test]
+fn controller_timing_entries_match_python() {
+    let oracle: Value = serde_json::from_str(ORACLE).unwrap();
+    for case in oracle["controller_timing_entries"].as_array().unwrap() {
+        let error = Error::ControllerLimit {
+            violations: serde_json::from_value(case["violations"].clone()).unwrap(),
+        };
+        assert_eq!(
+            json!(error.controller_limits_exceeded()),
+            case["entries"],
+            "{}",
+            case["id"],
+        );
+    }
+}
+
+#[test]
 fn supplied_diagnostic_displays_problems_like_python() {
     let oracle: Value = serde_json::from_str(ORACLE).unwrap();
     let expected = &oracle["custom_frontend_diagnostic"];

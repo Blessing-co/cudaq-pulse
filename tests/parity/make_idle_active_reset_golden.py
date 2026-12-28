@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 import cudaq_pulse as pulse
-from cudaq_pulse._idle_fills import LeftAloneError
+from cudaq_pulse._idle_fills import LeftAloneError, _LaneGapError
 from cudaq_pulse._idle_reads import NotPlainError
 from cudaq_pulse.controller import DriveLine, ReadoutLine
 from cudaq_pulse.quantum_systems import MicrowaveDrive, OscillatorModel, PhysicalQudit
@@ -71,8 +71,8 @@ def reset_host_authored_fetch(a, b, early: bool, late: bool):
         readout(probe, square(200, 0.05))
 
 
-def _lower_with_diagnostic(replacing, qudits, span, sync_readout_inside, diagnostic):
-    # The frontend catches these diagnostics before returning its window report.
+def lower_with_idle_diagnostic(replacing, diagnostic, *values):
+    """Lower a replacement and capture the diagnostic it catches internally."""
     caught = None
 
     def trace(_frame, event, arg):
@@ -84,10 +84,10 @@ def _lower_with_diagnostic(replacing, qudits, span, sync_readout_inside, diagnos
     previous = sys.gettrace()
     sys.settrace(trace)
     try:
-        program = replacing.lower(*qudits, span, sync_readout_inside)
+        program = replacing.lower(*values)
     finally:
         sys.settrace(previous)
-    assert caught is not None, f"the {span}-cycle window must exercise {diagnostic.__name__}"
+    assert caught is not None, f"idle lowering must exercise {diagnostic.__name__}"
     return program, caught
 
 
@@ -105,8 +105,8 @@ def _window(window, diagnostic=None):
 
 
 def _left_alone_window(compiled, replacing, qudits, span, *, sync_readout_inside):
-    program, diagnostic = _lower_with_diagnostic(
-        replacing, qudits, span, sync_readout_inside, LeftAloneError
+    program, diagnostic = lower_with_idle_diagnostic(
+        replacing, LeftAloneError, *qudits, span, sync_readout_inside
     )
     (window,) = program.idle_windows
     assert diagnostic.windows == {(window.qudit, window.start, window.end): window.result}
@@ -174,10 +174,14 @@ def _controller_budget_case(system):
     )
     compiled = pulse.compile(host, quantum_system=limited, schedule="asap")
     plain = compiled.lower(*limited.qudits, 2000, False)
-    checked = compiled.replace_idle(rule).lower(*limited.qudits, 2000, False)
+    checked, gap = lower_with_idle_diagnostic(
+        compiled.replace_idle(rule), _LaneGapError, *limited.qudits, 2000, False
+    )
     (window,) = checked.idle_windows
     assert not window.filled
     assert list(checked.schedule) == list(plain.schedule)
+    assert gap.moves
+    assert gap.reason == window.result
     assert window.result.endswith("the program does not fit the control system")
     data = limited.as_dict()
     data.pop("written_by", None)
@@ -205,7 +209,9 @@ def fixture():
         active_reset, threshold=100, align="start", qudits=[system.qudits[0]]
     )
     replacing = compiled.replace_idle(rule)
-    program, reading = _lower_with_diagnostic(replacing, system.qudits, 2000, False, NotPlainError)
+    program, reading = lower_with_idle_diagnostic(
+        replacing, NotPlainError, *system.qudits, 2000, False
+    )
     (filled_window,) = program.idle_windows
     result = pulse.simulate(program, dt_ns=0.25)
     return {
