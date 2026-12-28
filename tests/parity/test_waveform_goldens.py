@@ -21,9 +21,9 @@ from tests.parity import (
 )
 
 # Absolute scalar tolerances and (absolute, relative) frequency tolerances.
-# The named drive frequencies use the target's tolerance for derived tones.
+# Use the target's relative tolerance for frequencies derived by LAPACK.
 FIXTURES = (
-    ("waveform_area.json", make_waveform_area_golden.fixture, (1e-13, (1e-5, 0))),
+    ("waveform_area.json", make_waveform_area_golden.fixture, (1e-13, (1e-5, 1e-12))),
     (
         "waveform_area_broadcast.json",
         make_waveform_area_broadcast_golden.fixtures,
@@ -32,7 +32,7 @@ FIXTURES = (
     (
         "waveform_area_retargeting.json",
         make_waveform_area_retargeting_golden.fixture,
-        (1e-12, (1e-5, 0)),
+        (1e-12, (1e-5, 1e-12)),
     ),
     (
         "named_drive_calibration.json",
