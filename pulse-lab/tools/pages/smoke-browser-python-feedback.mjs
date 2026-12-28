@@ -13,7 +13,7 @@ export async function smokePythonFeedback({ url, navigate, clickButton, evaluate
     "the staged Python measurement examples");
   compiler.hash = "/?" + new URLSearchParams({ source: path });
   await navigate(compiler.href);
-  const draft = await editPythonValue(path, "correction: float = ", "0.25", "0.3", ")");
+  const draft = await editPythonValue(path, /\bcorrection\s*:\s*float\s*=\s*(?<value>0\.25)(?=\s*[,)]\s*)/, "0.3");
   const { recipe, mlir } = await capturePython(draft);
   assert.match(mlir, /scf\.if/);
   assert.match(mlir, /\} else \{/);

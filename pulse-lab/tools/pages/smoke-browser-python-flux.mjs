@@ -10,7 +10,7 @@ export async function smokePythonFlux({ url, navigate, clickButton, until, rpc, 
   await clickButton("Flux tuning example");
 
   const sourcePath = "routines/browser-python-flux-pair.py";
-  const draft = await editPythonValue(sourcePath, "flux_cycles: float = ", "24", "26", ",");
+  const draft = await editPythonValue(sourcePath, /\bflux_cycles\s*:\s*float\s*=\s*(?<value>24)(?=\s*[,)]\s*)/, "26");
   const { recipe, mlir } = await capturePython(draft);
   assert.match(mlir, /pulse\.get_coupling_line .*delay_cycles = 4 : i64, grid_cycles = 2 : i64/);
   assert.match(mlir, /pulse\.drive_baseband/);

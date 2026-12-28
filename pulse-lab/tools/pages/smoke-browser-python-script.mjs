@@ -18,7 +18,7 @@ export async function smokePythonScript({ url, navigate, clickButton, evaluate, 
   compiler.hash = "/";
   await navigate(compiler.href);
   await clickButton("Python script example");
-  const draft = await editPythonValue(scriptPath, '"GSa/', "s", "s from draft", '"');
+  const draft = await editPythonValue(scriptPath, /["']GSa\/(?<value>s)["']/, "s from draft");
   await clickButton("Run Python script");
   await until(async () => {
     const error = await evaluate(`document.querySelector(${JSON.stringify(results + " [role=alert]")})?.innerText`);

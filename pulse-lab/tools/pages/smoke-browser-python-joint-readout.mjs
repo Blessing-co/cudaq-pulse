@@ -17,7 +17,7 @@ export async function smokePythonJointReadout({ url, navigate, rpc, until, editP
   const editor = new URL(url);
   editor.hash = "/?" + new URLSearchParams({ source });
   await navigate(editor.href);
-  const draft = await editPythonValue(source, "correction: float = ", "0.25", "0.3");
+  const draft = await editPythonValue(source, /\bcorrection\s*:\s*float\s*=\s*(?<value>0\.25)(?=\s*[,)]\s*)/, "0.3");
   const { recipe, mlir } = await capturePython(draft);
   assert.equal((mlir.match(/\bpulse\.readout\b/g) ?? []).length, 2);
   assert.match(mlir, /scf\.if/);

@@ -15,7 +15,7 @@ export async function smokePythonEnvelopes({ url, navigate, clickButton, until, 
   await navigate(workbench.href);
   await clickButton("Waveform example");
   const path = "routines/browser-python-waveform-suite.py";
-  const draft = await editPythonValue(path, "beta: float = ", "0.25", String(native.beta), ")");
+  const draft = await editPythonValue(path, /\bbeta\s*:\s*float\s*=\s*(?<value>0\.25)(?=\s*[,)]\s*)/, String(native.beta));
   const { recipe, mlir } = await capturePython(draft);
   for (const op of ["drag", "cosine", "gaussian_square", "tanh_ramp", "custom_samples", "derivative", "scale", "add"]) {
     assert(mlir.includes(`pulse.${op} `), `The SDK capture retains pulse.${op}`);
