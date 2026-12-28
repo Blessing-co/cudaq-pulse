@@ -49,9 +49,10 @@ _RUST_OPERATION = re.compile(r"[a-z][a-z0-9_]*")
 _RUST_TYPE_PATH = r"(?:[a-zA-Z_]\w*::)*[a-zA-Z_]\w*"
 _RUST_TYPE_TUPLE = rf"\({_RUST_TYPE_PATH}(?:, {_RUST_TYPE_PATH})+\)"
 _RUST_GENERIC_ARG = rf"(?:{_RUST_TYPE_PATH}|{_RUST_TYPE_TUPLE})"
+_RUST_CALLBACK_TYPE = rf"(?:{_RUST_TYPE_PATH}|\[{_RUST_TYPE_PATH}; [0-9]+\])"
 _RUST_ARG_TYPE = re.compile(
     rf"(?:{_RUST_TYPE_PATH}(?:<(?:'static|{_RUST_GENERIC_ARG}(?:, {_RUST_GENERIC_ARG})*)>)?"
-    rf"|fn\((?:&?{_RUST_TYPE_PATH}(?:, &?{_RUST_TYPE_PATH})*)?\) -> {_RUST_TYPE_PATH})"
+    rf"|fn\((?:&?{_RUST_CALLBACK_TYPE}(?:, &?{_RUST_CALLBACK_TYPE})*)?\) -> {_RUST_CALLBACK_TYPE})"
 )
 _FUNCTION = (ast.FunctionDef, ast.AsyncFunctionDef)
 
@@ -710,10 +711,17 @@ def render_rust_symbols(data: dict[str, Any]) -> str:
         )
     if values:
         lines.extend(["", "#[test]", "fn parity_value_symbols() {"])
+        callbacks: dict[str, str] = {}
         for path, arguments in sorted(values):
             # A function pointer type selects the instantiation, including
             # anonymous impl Trait parameters that cannot take a turbofish.
-            annotation = f": fn({', '.join(arguments)}) -> _" if arguments else ""
+            for argument in arguments:
+                if argument.startswith("fn(") and argument not in callbacks:
+                    alias = f"Callback{len(callbacks)}"
+                    callbacks[argument] = alias
+                    lines.append(f"    type {alias} = {argument};")
+            types = ", ".join(callbacks.get(argument, argument) for argument in arguments)
+            annotation = f": fn({types}) -> _" if arguments else ""
             binding = f"    let _{annotation} = {path};"
             if len(binding) > 100:
                 lines.extend((f"    let _{annotation} =", f"        {path};"))

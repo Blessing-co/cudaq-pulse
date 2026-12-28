@@ -237,8 +237,8 @@ fn parity_value_symbols() {
     let _ = cudaq_pulse::SimulationResult::iq_trace;
     let _ = cudaq_pulse::SimulationResult::level_population;
     let _ = cudaq_pulse::SimulationResult::level_populations;
-    let _: fn(_, fn(&cudaq_pulse::simulation::Branch) -> bool) -> _ =
-        cudaq_pulse::SimulationResult::postselect;
+    type Callback0 = fn(&cudaq_pulse::simulation::Branch) -> bool;
+    let _: fn(_, Callback0) -> _ = cudaq_pulse::SimulationResult::postselect;
     let _ = cudaq_pulse::SimulationResult::true_records;
     let _ = cudaq_pulse::SweepResult::density_matrices;
     let _ = cudaq_pulse::SweepResult::dims;
@@ -262,8 +262,14 @@ fn parity_value_symbols() {
     let _ = cudaq_pulse::backends::BackendError::problems;
     let _ = cudaq_pulse::backends::FORMAT;
     let _ = cudaq_pulse::backends::GROUP;
-    let _ = cudaq_pulse::classical::HostFunction::fixed_bits;
-    let _: fn(cudaq_pulse::ClassicalFunction, fn(f64) -> f64) -> _ =
+    type Callback1 = fn(i64) -> [bool; 4];
+    let _: fn(cudaq_pulse::ClassicalFunction, Callback1) -> _ =
+        cudaq_pulse::classical::HostFunction::fixed;
+    type Callback2 = fn([bool; 12]) -> [bool; 2];
+    let _: fn(cudaq_pulse::ClassicalFunction, Callback2) -> _ =
+        cudaq_pulse::classical::HostFunction::fixed_bits;
+    type Callback3 = fn(f64) -> f64;
+    let _: fn(cudaq_pulse::ClassicalFunction, Callback3) -> _ =
         cudaq_pulse::classical::HostFunction::new;
     let _ = cudaq_pulse::classical::Link::attribute;
     let _ = cudaq_pulse::classical::Link::bytes_per_ns;
@@ -596,7 +602,7 @@ fn parity_value_symbols() {
     let _ = cudaq_pulse::system::QuantumSystem::qudits;
     let _ = cudaq_pulse::system::QuantumSystem::readout_crosstalk;
     let _ = cudaq_pulse::system::QuantumSystem::readout_return_delays_ns;
-    let _ = cudaq_pulse::system::QuantumSystem::replace_mlir_definitions;
+    let _ = cudaq_pulse::system::QuantumSystem::replace;
     let _ = cudaq_pulse::system::QuantumSystem::residual_zz;
     let _ = cudaq_pulse::system::QuantumSystem::sites;
     let _ = cudaq_pulse::system::QuantumSystem::t1_times;

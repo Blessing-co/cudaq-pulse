@@ -3,10 +3,11 @@
 
 use super::{
     BACKEND_FORMAT, CALIBRATION_FORMAT, Calibration, CatBuffer, CatModel, CompileData, Coupling,
-    DispersiveReadout, Drive, FluorescenceReadout, Frequency, MeasurementCalibration, ModelKind,
-    NeutralAtomModel, PhysicalQudit, Problem, ProblemKind, QuantumSystem, ReadoutChi,
-    ReadoutCrosstalk, RegisteredMeasurement, ResidualZZ, SYSTEM_FORMAT, SiteGeometry,
-    SourceCalibration, SystemError, SystemModel, derive_spectrum, frequency_value, registry,
+    DispersiveReadout, Drive, FluorescenceReadout, Frequency, InlineSpectrum,
+    MeasurementCalibration, ModelKind, NeutralAtomModel, PhysicalQudit, Problem, ProblemKind,
+    QuantumSystem, ReadoutChi, ReadoutCrosstalk, RegisteredMeasurement, ResidualZZ, SYSTEM_FORMAT,
+    SiteGeometry, SourceCalibration, SystemError, SystemModel, derive_spectrum, frequency_value,
+    registry,
 };
 use crate::{
     controller::{
@@ -1504,6 +1505,7 @@ pub(crate) fn normalize_controller_record(input: &Value) -> Result<Value, Vec<Pr
         Some(&json!({"controllers": [input]})),
         None,
         None,
+        None,
         &|_, _| true,
     );
     if reader.problems.is_empty() {
@@ -1642,10 +1644,11 @@ impl Reader {
         &mut self,
         input: Option<&Value>,
         declared: Option<f64>,
+        variant_clock: Option<f64>,
         qudits: Option<&BTreeMap<i64, PhysicalQudit>>,
         backend_given: &dyn Fn(&str, &str) -> bool,
     ) -> (Option<Value>, f64) {
-        let default_clock = declared.unwrap_or(2.0);
+        let default_clock = declared.or(variant_clock).unwrap_or(2.0);
         let Some(input) = input.filter(|value| !value.is_null()) else {
             return (None, default_clock);
         };
@@ -1711,11 +1714,16 @@ impl Reader {
                         });
                     if let Some((name, id)) = identity {
                         if !backend_given(name, id) {
+                            let fix = if variant_clock.is_some() {
+                                "supply that backend to replace_with_backends"
+                            } else {
+                                "supply that backend to from_dict_with_backends or load_with_backends"
+                            };
                             self.record(
                                 &path,
                                 ProblemKind::Invalid,
                                 &format!("backend {name:?} of {id} is not given"),
-                                Some("supply that backend to from_dict_with_backends or load_with_backends"),
+                                Some(fix),
                             );
                         }
                     } else {
@@ -2023,6 +2031,19 @@ impl Reader {
     }
 }
 
+pub(super) fn replacement_layout(
+    layout: &[i64],
+    qudits: &BTreeMap<i64, PhysicalQudit>,
+) -> Result<Vec<i64>, SystemError> {
+    let mut reader = Reader::default();
+    let layout = reader.layout(Some(&json!(layout)), qudits);
+    if reader.problems.is_empty() {
+        Ok(layout)
+    } else {
+        Err(SystemError::Definition(reader.problems))
+    }
+}
+
 fn check_connection(
     reader: &mut Reader,
     path: &str,
@@ -2324,7 +2345,7 @@ pub(super) fn read_with_backends(
     file: Option<&Path>,
     backend_given: &dyn Fn(&str, &str) -> bool,
 ) -> Result<QuantumSystem, SystemError> {
-    let mut system = read_definition(input, None, None, backend_given)?;
+    let mut system = read_definition(input, None, None, backend_given, None)?;
     system.source = file.map(|path| format!("file {}", path.display()).into());
     super::upgrade_notice::collect(&mut system.upgrade_notices, input, file);
     Ok(system)
@@ -2334,7 +2355,15 @@ pub(super) fn read_with_measurement(
     input: &Value,
     measurement: &MeasurementCalibration,
 ) -> Result<QuantumSystem, SystemError> {
-    read_definition(input, None, Some(measurement), &|_, _| false)
+    read_definition(input, None, Some(measurement), &|_, _| false, None)
+}
+
+pub(super) fn read_replacement(
+    input: &Value,
+    fallback_clock: f64,
+    backend_given: &dyn Fn(&str, &str) -> bool,
+) -> Result<QuantumSystem, SystemError> {
+    read_definition(input, None, None, backend_given, Some(fallback_clock))
 }
 
 fn read_definition(
@@ -2342,6 +2371,7 @@ fn read_definition(
     preset: Option<CompileData>,
     measurement: Option<&MeasurementCalibration>,
     backend_given: &dyn Fn(&str, &str) -> bool,
+    variant_clock: Option<f64>,
 ) -> Result<QuantumSystem, SystemError> {
     let mut reader = Reader::default();
     let Some(fields) = reader.object(input, "") else {
@@ -2387,7 +2417,13 @@ fn read_definition(
         if fields.keys().all(|key| {
             matches!(
                 key.as_str(),
-                "name" | "format" | "written_by" | "layout" | "calibration" | "measurement_run"
+                "name"
+                    | "format"
+                    | "written_by"
+                    | "layout"
+                    | "calibration"
+                    | "measurement_run"
+                    | "calibrations"
             )
         }) {
             let runtime_factory = registry::resolve(&name, false);
@@ -2421,7 +2457,7 @@ fn read_definition(
                 if !reader.problems.is_empty() {
                     return Err(SystemError::Definition(reader.problems));
                 }
-                return Ok(system);
+                return with_reference_definitions(system, fields, reader);
             }
             if let Some(preset) = embedded {
                 let mut target =
@@ -2458,16 +2494,19 @@ fn read_definition(
                             None
                         }
                     });
-                return read_definition(
+                let system = read_definition(
                     &description,
                     Some(CompileData::Registered {
                         target: Box::new(target),
+                        write_reference: true,
                         layout_explicit: layout.is_some(),
                         calibration,
                     }),
                     measurement,
                     backend_given,
-                );
+                    variant_clock,
+                )?;
+                return with_reference_definitions(system, fields, reader);
             }
         }
         reader.unsupported(
@@ -2619,6 +2658,7 @@ fn read_definition(
     let (control_system, clock_ghz) = reader.control(
         fields.get("control_system"),
         declared,
+        variant_clock,
         Some(&qudits),
         backend_given,
     );
@@ -2648,6 +2688,7 @@ fn read_definition(
     let compile_data = match preset {
         Some(CompileData::Registered {
             mut target,
+            write_reference,
             layout_explicit,
             calibration,
         }) => {
@@ -2657,11 +2698,15 @@ fn read_definition(
             }
             CompileData::Registered {
                 target,
+                write_reference,
                 layout_explicit,
                 calibration,
             }
         }
-        _ => CompileData::Inline(derive_spectrum(&model, &qudits, &couplings, dress)?),
+        _ if variant_clock.is_some() => {
+            CompileData::Inline(InlineSpectrum::Deferred(Arc::default()))
+        }
+        _ => CompileData::inline(derive_spectrum(&model, &qudits, &couplings, dress)?),
     };
     let link_order = control_system
         .as_ref()
@@ -2698,6 +2743,7 @@ fn read_definition(
         controller_move_rules: Default::default(),
         link_order,
         definitions,
+        reference_definitions: false,
         source_calibration,
         rabi_responses: Default::default(),
         compile_data,
@@ -2716,6 +2762,22 @@ fn read_definition(
         (calibrated, &mut system.compile_data)
     {
         **target = calibrated;
+    }
+    Ok(system)
+}
+
+fn with_reference_definitions(
+    mut system: QuantumSystem,
+    fields: &Map<String, Value>,
+    mut reader: Reader,
+) -> Result<QuantumSystem, SystemError> {
+    if fields.contains_key("calibrations") {
+        let definitions = read_definitions(fields, &mut reader);
+        if !reader.problems.is_empty() {
+            return Err(SystemError::Definition(reader.problems));
+        }
+        system.replace_mlir_definitions(definitions)?;
+        system.reference_definitions = true;
     }
     Ok(system)
 }

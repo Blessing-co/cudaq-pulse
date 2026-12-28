@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import sys
 from pathlib import Path
 
 import cudaq_pulse as pulse
 import pytest
 from cudaq_pulse.classical import wire
-from cudaq_pulse.classical._infer import InferenceError, _GiveUpError, infer_lengths
+from cudaq_pulse.classical._infer import InferenceError, _GiveUpError, _NoLengthError, infer_lengths
 
 
 @pulse.classical.function(max_latency_ns=20)
@@ -49,6 +50,65 @@ def shift_register(bits: pulse.Bits) -> pulse.Bits:
 @pulse.classical.function(max_latency_ns=20)
 def fixed_shift_register(bits: pulse.Bits) -> pulse.Length[pulse.Bits, 2]:
     return shift_register(bits)
+
+
+def variable_runtime_prefix(count: int) -> pulse.Bits:
+    return [1] * count
+
+
+@pulse.classical.function(max_latency_ns=20)
+def fixed_runtime_prefix(count: int) -> pulse.Length[pulse.Bits, 4]:
+    return [int(index < count) for index in range(4)]
+
+
+@pulse.classical.function(max_latency_ns=20)
+def fixed_runtime_values(count: int) -> pulse.Length[list[int], 4]:
+    return [count + index for index in range(4)]
+
+
+def test_runtime_integer_requires_a_fixed_result_length():
+    saw_no_length = False
+
+    def trace(_frame, event, arg):
+        nonlocal saw_no_length
+        if event == "exception" and arg[0] is _NoLengthError:
+            saw_no_length = True
+        return trace
+
+    description = r"`count` is a number parameter, known only when the function runs"
+    previous = sys.gettrace()
+    try:
+        sys.settrace(trace)
+        with pytest.raises(InferenceError, match=description):
+            infer_lengths(
+                variable_runtime_prefix, "variable_runtime_prefix", ("count",), {}, [(0, "Bits")], 1
+            )
+    finally:
+        sys.settrace(previous)
+    assert saw_no_length
+
+    declared = pulse.classical(variable_runtime_prefix, max_latency_ns=20)
+    with pytest.raises(pulse.InvalidTypeError, match=description):
+        declared.specialize()
+
+
+def test_fixed_runtime_callbacks_match_wire_fixture():
+    fixture_path = Path(__file__).with_name("fixed_length_host.json")
+    cases = json.loads(fixture_path.read_text(encoding="utf-8"))
+    for case in cases:
+        for function, expected in [
+            (fixed_runtime_prefix, case["bits"]),
+            (fixed_runtime_values, case["integers"]),
+        ]:
+            assert function.results[0].count == 4
+            packet = wire.encode_request(function, [case["count"]], request_id=17, timestamp=23)
+            assert list(packet) == expected["request"]
+            request, timestamp, arguments = wire.decode_request(function, packet)
+            answer = function.submit(*arguments)
+            assert answer.done()
+            assert answer.result() == expected["answer"]
+            response = wire.encode_answer(function, answer.result(), request, timestamp)
+            assert list(response) == expected["response"]
 
 
 def test_fixed_width_recovers_a_value_dependent_result():

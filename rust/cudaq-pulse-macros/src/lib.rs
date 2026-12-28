@@ -323,9 +323,11 @@ impl Lower<'_> {
         let attrs = &call.attrs;
         *expression = if keeps_measurement {
             self.visit_block_mut(&mut body.block);
+            let measured = Ident::new("__pulse_measurement", Span::mixed_site());
             parse_quote_spanned! {span=> #(#attrs)*
                 ::cudaq_pulse::__rt::repeat_measurement_with_result(#range, #option, |#builder| {
-                    ::core::result::Result::Ok(#body)
+                    let #measured = #body;
+                    ::core::result::Result::Ok(#measured)
                 }, #builder)
             }
         } else {
