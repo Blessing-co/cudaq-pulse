@@ -35,8 +35,9 @@ fn parallel_compile() -> BuildResult<()> {
         drive(&mut d0, gaussian(40, 0.1, 10.0)?)?;
         drive(&mut d1, gaussian(40, 0.1, 10.0)?)?;
         drive(&mut d2, gaussian(40, 0.1, 10.0)?)?;
-        drive(&mut d3, gaussian(40, 0.1, 10.0)?)
-    })
+        drive(&mut d3, gaussian(40, 0.1, 10.0)?)?;
+    })?;
+    Ok(())
 }
 
 fn duration(kernel: &Kernel<'_>, workers: usize) -> Duration {
