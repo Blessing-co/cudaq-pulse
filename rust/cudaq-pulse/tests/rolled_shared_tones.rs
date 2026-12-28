@@ -6,10 +6,27 @@
 use std::collections::BTreeSet;
 
 use cudaq_pulse::{
-    BuildResult, CompileOptions, ControllerLimits, ErrorKind, LoopMode, Schedule, compile,
+    BuildResult, CompileOptions, ControllerLimits, ErrorKind, LoopMode, Schedule, Target, compile,
     controller::check, kernel, system::QuantumSystem,
 };
 use serde_json::{Value, json};
+
+fn feedline_targets() -> (Target, QuantumSystem) {
+    let systems: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/controller_instruction_placement.json"
+    ))
+    .unwrap();
+    let dedicated = &systems["shared_output_active_tones"]["system"];
+    let target = QuantumSystem::from_dict(dedicated)
+        .unwrap()
+        .target()
+        .unwrap();
+    let mut shared = dedicated.clone();
+    shared["control_system"]["controllers"][0]["readout_lines"] =
+        json!([{"qudits": [0, 2], "max_concurrent_tones": 1}, 1, 3]);
+    let shared = QuantumSystem::from_dict(&shared).unwrap();
+    (target, shared)
+}
 
 #[kernel]
 fn rolled_readouts(share_arm: bool, trips: i64) -> BuildResult<()> {
@@ -33,19 +50,7 @@ fn rolled_readouts(share_arm: bool, trips: i64) -> BuildResult<()> {
 
 #[test]
 fn a_rolled_readout_shares_tones_only_with_its_branch_arm() {
-    let systems: Value = serde_json::from_str(include_str!(
-        "../../../tests/parity/controller_instruction_placement.json"
-    ))
-    .unwrap();
-    let dedicated = &systems["shared_output_active_tones"]["system"];
-    let target = QuantumSystem::from_dict(dedicated)
-        .unwrap()
-        .target()
-        .unwrap();
-    let mut shared = dedicated.clone();
-    shared["control_system"]["controllers"][0]["readout_lines"] =
-        json!([{"qudits": [0, 2], "max_concurrent_tones": 1}, 1, 3]);
-    let shared = QuantumSystem::from_dict(&shared).unwrap();
+    let (target, shared) = feedline_targets();
     let configuration = shared
         .control_configuration()
         .unwrap()
@@ -143,19 +148,7 @@ fn branch_across_periods() -> BuildResult<()> {
 
 #[test]
 fn a_branch_across_different_periods_matches_python() {
-    let systems: Value = serde_json::from_str(include_str!(
-        "../../../tests/parity/controller_instruction_placement.json"
-    ))
-    .unwrap();
-    let dedicated = &systems["shared_output_active_tones"]["system"];
-    let target = QuantumSystem::from_dict(dedicated)
-        .unwrap()
-        .target()
-        .unwrap();
-    let mut shared = dedicated.clone();
-    shared["control_system"]["controllers"][0]["readout_lines"] =
-        json!([{"qudits": [0, 2], "max_concurrent_tones": 1}, 1, 3]);
-    let shared = QuantumSystem::from_dict(&shared).unwrap();
+    let (target, shared) = feedline_targets();
     let configuration = shared
         .control_configuration()
         .unwrap()
@@ -202,19 +195,7 @@ fn drifting_readouts(trips: i64) -> BuildResult<()> {
 
 #[test]
 fn a_large_mixed_period_feedline_matches_python_without_replay() {
-    let systems: Value = serde_json::from_str(include_str!(
-        "../../../tests/parity/controller_instruction_placement.json"
-    ))
-    .unwrap();
-    let dedicated = &systems["shared_output_active_tones"]["system"];
-    let target = QuantumSystem::from_dict(dedicated)
-        .unwrap()
-        .target()
-        .unwrap();
-    let mut shared = dedicated.clone();
-    shared["control_system"]["controllers"][0]["readout_lines"] =
-        json!([{"qudits": [0, 2], "max_concurrent_tones": 1}, 1, 3]);
-    let shared = QuantumSystem::from_dict(&shared).unwrap();
+    let (target, shared) = feedline_targets();
     let configuration = shared
         .control_configuration()
         .unwrap()
@@ -247,6 +228,90 @@ fn a_large_mixed_period_feedline_matches_python_without_replay() {
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::ControllerLimit);
     assert!(error.to_string().contains(expected), "{error}");
+}
+
+#[kernel]
+fn nested_readouts() -> BuildResult<()> {
+    let mut feed = readout_line(&qudit(0)?)?;
+    let mut other = readout_line(&qudit(2)?)?;
+    repeat(0..200_000, LoopMode::Recorded, {
+        repeat(0..71, LoopMode::Recorded, {
+            sync(&mut feed, &mut other)?;
+            readout(&mut feed, square(100, 0.05)?)?;
+            readout(&mut other, square(100, 0.05)?)?;
+        })?;
+    })?;
+    Ok(())
+}
+
+#[kernel]
+fn nested_opposite_arms() -> BuildResult<()> {
+    let mut feed = readout_line(&qudit(0)?)?;
+    let mut other = readout_line(&qudit(2)?)?;
+    let mut trigger = readout_line(&qudit(1)?)?;
+    let outcome = readout(&mut trigger, square(100, 0.05)?)?;
+    sync(&mut feed, &mut other)?;
+    if outcome {
+        readout(&mut other, square(40000, 0.05)?)?;
+    } else {
+        repeat(0..101, LoopMode::Recorded, {
+            repeat(0..71, LoopMode::Recorded, {
+                readout(&mut feed, square(100, 0.05)?)?;
+            })?;
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn nested_feedline_replay_and_summary_match_python() {
+    let (target, shared) = feedline_targets();
+    let configuration = shared
+        .control_configuration()
+        .unwrap()
+        .controllers()
+        .next()
+        .unwrap();
+    let limits = ControllerLimits {
+        shared_output_lines: Some(configuration),
+        ..ControllerLimits::default()
+    };
+    let options = CompileOptions {
+        schedule: Schedule::Asap,
+        passes: &[],
+        ..CompileOptions::default()
+    };
+    let program = compile(&nested_readouts(&target).unwrap(), &options)
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+    let report = program.check_limits(&limits).unwrap();
+    assert!(report.unresolved.is_empty(), "{report:?}");
+    assert!(!report.needs_summary);
+    assert_eq!(report.violations.len(), 1);
+    let expected = "plays 2 tones at once from cycle 0 (the readouts of qudits 0, 2), and does so 14199999 more times";
+    assert!(report.violations[0].contains(expected), "{report:?}");
+    let configured = shared.target().unwrap();
+    let error = compile(&nested_readouts(&configured).unwrap(), &options)
+        .and_then(|compiled| compiled.lower(&[]))
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::ControllerLimit);
+    assert!(error.to_string().contains(expected), "{error}");
+
+    let opposite = compile(&nested_opposite_arms(&target).unwrap(), &options)
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+    let report = opposite.check_limits(&limits).unwrap();
+    assert!(
+        report.unresolved.is_empty() && report.violations.is_empty(),
+        "{report:?}"
+    );
+    assert!(!report.needs_summary);
+    compile(&nested_opposite_arms(&configured).unwrap(), &options)
+        .unwrap()
+        .lower(&[])
+        .unwrap();
 }
 
 #[test]

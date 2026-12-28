@@ -9,16 +9,20 @@ use crate::module::detail::timed::{
 };
 
 use super::{
-    COUNT_OVERFLOW, Error, PulseKind, SharedGroups, SharedOutput, Tone, ToneCheck, ToneSweep,
-    periodic, sweep_tones,
+    COUNT_OVERFLOW, DetailCondition, Error, PulseKind, SharedGroups, SharedOutput, Tone, ToneCheck,
+    ToneSweep, periodic, sweep_tones,
 };
 
 const TIMING_OVERFLOW: Error = Error::UnsupportedControllerReport("shared tone time overflows");
 
 struct Item<'a> {
-    tones: Vec<Tone<'a>>,
     window: (i64, i64),
-    repeat: Option<Repeat>,
+    body: ItemBody<'a>,
+}
+
+enum ItemBody<'a> {
+    Single(Tone<'a>),
+    Repeated(Repeat, Vec<Item<'a>>),
 }
 
 #[derive(Clone, Copy)]
@@ -34,33 +38,41 @@ impl<'a> Item<'a> {
     fn single(tone: Tone<'a>) -> Self {
         Self {
             window: (tone.start, tone.end),
-            tones: vec![tone],
-            repeat: None,
+            body: ItemBody::Single(tone),
         }
     }
 
     fn repeated(
-        tones: Vec<Tone<'a>>,
+        items: Vec<Self>,
         period: i64,
         copies: i64,
         parted: bool,
         begin: usize,
     ) -> Result<Self, Error> {
-        let start = tones.iter().map(|tone| tone.start).min().unwrap();
-        let end = tones.iter().map(|tone| tone.end).max().unwrap();
+        let start = items.iter().map(|item| item.window.0).min().unwrap();
+        let end = items.iter().map(|item| item.window.1).max().unwrap();
         let last = (copies - 1).checked_mul(period).ok_or(TIMING_OVERFLOW)?;
         let last_end = end.checked_add(last).ok_or(TIMING_OVERFLOW)?;
         Ok(Self {
             window: (start, last_end),
-            tones,
-            repeat: Some(Repeat {
-                begin,
-                period,
-                copies: copies as u64,
-                parted,
-                adjacent: end.checked_sub(start).is_some_and(|span| span <= period),
-            }),
+            body: ItemBody::Repeated(
+                Repeat {
+                    begin,
+                    period,
+                    copies: copies as u64,
+                    parted,
+                    adjacent: end.checked_sub(start).is_some_and(|span| span <= period),
+                },
+                items,
+            ),
         })
+    }
+
+    fn any_condition(&self, predicate: &mut impl FnMut(&DetailCondition) -> bool) -> bool {
+        match &self.body {
+            ItemBody::Single(tone) => tone.conditions.iter().any(predicate),
+            ItemBody::Repeated(_, items) => items.iter().any(|item| item.any_condition(predicate)),
+        }
     }
 }
 
@@ -118,7 +130,7 @@ pub(super) fn summarize(
         let checked = if handles < 2 {
             ToneCheck::Counted(ToneSweep::default())
         } else if let Some(tones) = &grouped[group] {
-            match flat_items(tones, &repeats)? {
+            match project_items(tones, &repeats)? {
                 Some(items) => match check_items(items, &outputs[group], &mut budget)? {
                     SummaryDecision::NeedsWalk => return Ok(SummaryDecision::NeedsWalk),
                     SummaryDecision::Complete(sweep) => {
@@ -141,35 +153,38 @@ pub(super) fn summarize(
     })
 }
 
-fn flat_items<'a>(
+fn project_items<'a>(
     tones: &[(usize, Tone<'a>)],
-    repeats: &[&TimedRepeat],
+    mut repeats: &[&TimedRepeat],
 ) -> Result<Option<Vec<Item<'a>>>, Error> {
     let mut items = Vec::new();
     let mut at = 0;
-    for repeat in repeats {
+    while let Some((&repeat, rest)) = repeats.split_first() {
+        // Repeat ranges are nested and sorted outer-first by the preview reader.
+        let child_count = rest.partition_point(|child| child.range.start < repeat.range.end);
+        let (children, rest) = rest.split_at(child_count);
+        repeats = rest;
         let begin = tones.partition_point(|(_, tone)| tone.index < repeat.range.start);
         let end = tones.partition_point(|(_, tone)| tone.index < repeat.range.end);
         if begin == end {
             continue;
         }
-        if begin < at {
-            // Nested repeats may need compact arithmetic before they can be classified.
-            return Ok(None);
-        }
         items.extend(tones[at..begin].iter().map(|(_, tone)| Item::single(*tone)));
-        let mut by_period = BTreeMap::<i64, Vec<Tone<'_>>>::new();
+        let mut by_period = BTreeMap::<i64, Vec<_>>::new();
         for &(line, tone) in &tones[begin..end] {
             let period = repeat.period_on(line);
             if period < 0 {
                 return Ok(None);
             }
-            by_period.entry(period).or_default().push(tone);
+            by_period.entry(period).or_default().push((line, tone));
         }
         let parted = by_period.len() > 1;
         for (period, tones) in by_period {
+            let Some(body) = project_items(&tones, children)? else {
+                return Ok(None);
+            };
             items.push(Item::repeated(
-                tones,
+                body,
                 period,
                 repeat.copies,
                 parted,
@@ -194,20 +209,18 @@ fn check_items(
             return Ok(SummaryDecision::NeedsWalk);
         }
         let trains = crowded.iter().all(|&i| {
-            let period = items[i].repeat.as_ref().unwrap().period;
-            period > 0
-                && items[i].tones.iter().all(|tone| {
-                    tone.end
-                        .checked_sub(tone.start)
-                        .is_some_and(|span| span <= period)
+            let ItemBody::Repeated(repeat, body) = &items[i].body else {
+                unreachable!()
+            };
+            repeat.period > 0
+                && body.iter().all(|item| {
+                    matches!(item.body, ItemBody::Single(tone)
+                    if tone.end.checked_sub(tone.start).is_some_and(|span| span <= repeat.period))
                 })
         });
         let branched_parts = crowded.iter().any(|&i| {
-            items[i].repeat.as_ref().unwrap().parted
-                && items[i]
-                    .tones
-                    .iter()
-                    .any(|tone| !tone.conditions.is_empty())
+            matches!(items[i].body, ItemBody::Repeated(repeat, _) if repeat.parted)
+                && items[i].any_condition(&mut |_| true)
         });
         if trains && branched_parts {
             // A branch across lines of different periods.
@@ -222,17 +235,28 @@ fn check_items(
     let mut crowded = crowded.into_iter().peekable();
     let mut singles = Vec::new();
     let mut recurring = Vec::new();
+    let mut pending = false;
     for (index, item) in items.into_iter().enumerate() {
-        if let Some(repeat) = item.repeat {
-            if crowded.next_if_eq(&index).is_some() {
-                recurring.extend(item.tones.into_iter().map(|tone| (tone, repeat)));
-            } else {
-                // Disjoint copies have the same tones and the same choices in each copy.
-                let local = sweep_tones(item.tones, output)?;
-                add_sweep(&mut sweep, local, repeat.copies)?;
+        match item.body {
+            ItemBody::Single(tone) => singles.push(tone),
+            ItemBody::Repeated(repeat, body) if crowded.next_if_eq(&index).is_some() => {
+                recurring.extend(body.into_iter().map(|item| {
+                    let ItemBody::Single(tone) = item.body else {
+                        unreachable!()
+                    };
+                    (tone, repeat)
+                }));
             }
-        } else {
-            singles.extend(item.tones);
+            ItemBody::Repeated(repeat, body) => {
+                // Disjoint copies have the same tones and the same choices in each copy.
+                match check_items(body, output, budget)? {
+                    SummaryDecision::Complete(local) => {
+                        add_sweep(&mut sweep, local, repeat.copies)?
+                    }
+                    SummaryDecision::NeedsWalk => return Ok(SummaryDecision::NeedsWalk),
+                    SummaryDecision::Pending => pending = true,
+                }
+            }
         }
     }
     if recurring.is_empty() {
@@ -240,7 +264,11 @@ fn check_items(
     } else if !count_periodic(&mut sweep, &singles, &recurring, output, budget)? {
         return Ok(SummaryDecision::NeedsWalk);
     }
-    Ok(SummaryDecision::Complete(sweep))
+    Ok(if pending {
+        SummaryDecision::Pending
+    } else {
+        SummaryDecision::Complete(sweep)
+    })
 }
 
 fn count_periodic(
@@ -325,7 +353,9 @@ fn crowded_repeats(items: &[Item<'_>]) -> Vec<usize> {
         .iter()
         .enumerate()
         .filter_map(|(index, item)| {
-            let repeat = item.repeat.as_ref()?;
+            let ItemBody::Repeated(repeat, _) = item.body else {
+                return None;
+            };
             let (start, end) = item.window;
             let left = by_start.partition_point(|&other| items[other].window.0 < end);
             let shared = left > 0 && {
@@ -340,28 +370,51 @@ fn crowded_repeats(items: &[Item<'_>]) -> Vec<usize> {
 fn across_branch(items: &[Item<'_>], crowded: &[usize]) -> bool {
     let mut arms = BTreeMap::<i64, [Option<(usize, bool)>; 2]>::new();
     for (item, node) in items.iter().enumerate() {
-        for condition in node.tones.iter().flat_map(|tone| tone.conditions) {
+        // Record every applicable arm, including those inside nested repeats.
+        node.any_condition(&mut |condition| {
             let owners = &mut arms.entry(condition.branch).or_default()[usize::from(condition.arm)];
             let (first, several) = owners.get_or_insert((item, false));
             *several |= *first != item;
-        }
+            false
+        });
     }
     crowded.iter().any(|&item| {
-        items[item]
-            .tones
-            .iter()
-            .flat_map(|tone| tone.conditions)
-            .any(|condition| {
-                arms[&condition.branch][usize::from(!condition.arm)]
-                    .is_some_and(|(first, several)| first != item || several)
-            })
+        items[item].any_condition(&mut |condition| {
+            arms[&condition.branch][usize::from(!condition.arm)]
+                .is_some_and(|(first, several)| first != item || several)
+        })
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::DetailCondition;
+
+    fn tone(index: usize, end: i64, conditions: &[DetailCondition]) -> Tone<'_> {
+        Tone {
+            start: 0,
+            end,
+            index,
+            kind: PulseKind::Readout,
+            qudit: Some(index as i64),
+            conditions,
+            iteration: None,
+            weight: 1,
+        }
+    }
+
+    fn branch(arm: bool) -> DetailCondition {
+        DetailCondition {
+            branch: 4,
+            arm,
+            test: "test".into(),
+            readouts: vec![],
+            answers: vec![],
+            result: None,
+            expression: None,
+            measurements: None,
+        }
+    }
 
     #[test]
     fn the_group_sweep_counts_billions_of_distinct_periods_compactly() {
@@ -377,8 +430,8 @@ mod tests {
         };
         let copies = 2_700_000_000;
         let items = vec![
-            Item::repeated(vec![tone(0, 100)], 100, copies, true, 0).unwrap(),
-            Item::repeated(vec![tone(1, 160)], 160, copies, true, 0).unwrap(),
+            Item::repeated(vec![Item::single(tone(0, 100))], 100, copies, true, 0).unwrap(),
+            Item::repeated(vec![Item::single(tone(1, 160))], 160, copies, true, 0).unwrap(),
         ];
         let output = SharedOutput {
             label: "the shared readout line".into(),
@@ -424,7 +477,10 @@ mod tests {
             let items = vec![
                 Item::single(tone(0, 30, &[])),
                 Item::repeated(
-                    vec![tone(1, 10, &then_arm), tone(2, 10, &else_arm)],
+                    vec![
+                        Item::single(tone(1, 10, &then_arm)),
+                        Item::single(tone(2, 10, &else_arm)),
+                    ],
                     10,
                     3,
                     false,
@@ -444,5 +500,52 @@ mod tests {
             };
             assert_eq!(result.count, expected);
         }
+    }
+
+    #[test]
+    fn disjoint_nested_copies_count_without_expansion() {
+        let inner = Item::repeated(
+            vec![
+                Item::single(tone(1, 10, &[])),
+                Item::single(tone(2, 10, &[])),
+            ],
+            10,
+            17,
+            false,
+            1,
+        )
+        .unwrap();
+        let outer = Item::repeated(vec![inner], 170, 200_000, false, 0).unwrap();
+        let output = SharedOutput {
+            label: "the shared readout line".into(),
+            tones: 1,
+        };
+        let mut budget = MAX_WALKED_COPIES;
+        let SummaryDecision::Complete(sweep) =
+            check_items(vec![outer], &output, &mut budget).unwrap()
+        else {
+            panic!("isolated nested loops are counted from their first copy");
+        };
+        assert_eq!(sweep.count, 3_400_000);
+        assert_eq!(budget, MAX_WALKED_COPIES);
+    }
+
+    #[test]
+    fn a_nested_loop_still_detects_the_opposite_arm() {
+        let positive = [branch(true)];
+        let negative = [branch(false)];
+        let inner =
+            Item::repeated(vec![Item::single(tone(1, 10, &positive))], 10, 31, false, 1).unwrap();
+        let outer = Item::repeated(vec![inner], 310, 39, false, 0).unwrap();
+        let other = Item::single(tone(2, 100, &negative));
+        let output = SharedOutput {
+            label: "the shared readout line".into(),
+            tones: 1,
+        };
+        let mut budget = MAX_WALKED_COPIES;
+        assert!(matches!(
+            check_items(vec![outer, other], &output, &mut budget).unwrap(),
+            SummaryDecision::NeedsWalk,
+        ));
     }
 }
