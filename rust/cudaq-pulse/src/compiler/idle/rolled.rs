@@ -545,7 +545,7 @@ pub(super) fn replace<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::SiteLine;
+    use crate::{Module, ReadOptions, SiteLine, module::FlatIdleFill};
 
     fn site(operation: &str, kind: SiteKind) -> Site {
         Site {
@@ -747,5 +747,35 @@ mod tests {
             ],
         );
         assert!(Sample::new(&tree).is_err());
+    }
+
+    #[test]
+    fn a_drive_fill_carries_the_tone_through_a_wait_only_loop() {
+        let host = Module::read(
+            include_bytes!("fixtures/wait-tone-host.mlirbc"),
+            &ReadOptions::default(),
+        )
+        .unwrap();
+        // The host carries the drive line through 32 wait/sync rounds. Its
+        // only authored use of the tone is the drive that follows the loop.
+        let filled = host
+            .insert_idle_fills(&[FlatIdleFill {
+                bytes: include_bytes!("fixtures/wait-tone-donor.mlirbc"),
+                qudit: 0,
+                start_cycles: 40,
+                end_cycles: 120,
+            }])
+            .unwrap();
+        let tree = filled.site_tree().unwrap();
+        let mut drives = tree.sites.iter().filter(|site| site.operation == "drive");
+        let repeated = drives.next().unwrap();
+        assert_eq!(repeated.start_cycles, Some(40));
+        assert_eq!(repeated.duration_cycles, Some(40));
+        assert_eq!(repeated.shifts, [Some(120)]);
+        let following = drives.next().unwrap();
+        assert_eq!(following.start_cycles, Some(32 * 120));
+        assert_eq!(following.duration_cycles, Some(40));
+        assert!(following.shifts.is_empty());
+        assert!(drives.next().is_none());
     }
 }
