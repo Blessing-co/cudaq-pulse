@@ -281,6 +281,34 @@ def test_tones_of_a_shared_line_in_a_long_loop_are_counted_too(trips):
     assert list(pulse.controller.check(_compiled(alone, shared=True))) == []
 
 
+def test_a_mixed_shared_line_checks_the_copy_budget_before_replay(monkeypatch):
+    from cudaq_pulse import controller
+
+    body = [
+        "for _ in range(2000):",
+        "    readout(ra, square(200, 0.05))",
+        "    wait(ra, next_tau.submit(tau0).result(), bounds=(16, 4000))",
+        "    readout(rb, square(200, 0.05))",
+        "    wait(rb, 200)",
+    ]
+    lowered = _compiled(body)
+    walk = controller._walk
+
+    def scaled(*args, **kwargs):
+        summaries = kwargs.get("summary")
+        assert summaries is not None, "the over-budget copy count should prevent replay"
+        result = walk(*args, **kwargs)
+        repeats, periods = summaries
+        assert repeats and periods
+        repeats[0][2] = 2_999_998
+        return result
+
+    monkeypatch.setattr(controller, "_walk", scaled)
+    output = Controller(readout_lines=[ReadoutLine([0, 1], max_concurrent_tones=1)])
+    with pytest.raises(UnsupportedError, match="would play 2999998 copies of rolled loops one by one"):
+        pulse.controller.check(lowered, output)
+
+
 def test_a_loop_whose_pulses_are_not_in_the_order_of_their_segments_is_not_counted_so():
     # Trip 2's pulse after its wait (segment 3) starts before the pulse
     # before the wait (segment 2) ends, as a line's delay can place it.

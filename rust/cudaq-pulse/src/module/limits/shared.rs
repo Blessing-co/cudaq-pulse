@@ -446,14 +446,7 @@ impl SharedGroups {
                     checked
                 }
                 Ok(RetryResult::Pending) => check_detail(detail, pulses, false)?,
-                Err(RetryError::Native(error)) => return Err(error),
-                Err(error @ RetryError::Budget(_)) => {
-                    return Err(Error::Diagnostic {
-                        kind: ErrorKind::Unsupported,
-                        message: error.to_string(),
-                        problems: Vec::new(),
-                    });
-                }
+                Err(error) => return Err(error.into_controller_error()),
             }
         } else {
             check_detail(detail, pulses, false)?
@@ -488,14 +481,12 @@ impl SharedGroups {
         }
         if !pending.is_empty() {
             if replay.is_none()
-                && preview
-                    .as_ref()
-                    .is_some_and(TimedDetail::fits_replay_budget)
+                && let Some(preview) = preview
             {
-                match module.bounded_timing_replay() {
+                match retry::replay_shared_lines(module, scope, preview) {
                     Ok(full) => replay = Some(full),
-                    Err(error) if error.kind() == ErrorKind::Unsupported => (),
-                    Err(error) => return Err(error),
+                    Err(RetryError::Native(error)) if error.kind() == ErrorKind::Unsupported => (),
+                    Err(error) => return Err(error.into_controller_error()),
                 }
             }
             if let Some((full, segments)) = replay {

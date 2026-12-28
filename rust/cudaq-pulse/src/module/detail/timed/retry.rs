@@ -6,7 +6,7 @@ use std::{cmp::Reverse, fmt};
 use num_bigint::BigUint;
 
 use super::{Module, TimedDetail, TimedRepeat, TimedSummary};
-use crate::{Detail, Error, Segment};
+use crate::{Detail, Error, ErrorKind, Segment};
 
 pub(in crate::module) const MAX_WALKED_COPIES: u64 = 1 << 20;
 
@@ -103,6 +103,19 @@ impl From<Error> for RetryError {
     }
 }
 
+impl RetryError {
+    pub(in crate::module) fn into_controller_error(self) -> Error {
+        match self {
+            Self::Native(error) => error,
+            error @ Self::Budget(_) => Error::Diagnostic {
+                kind: ErrorKind::Unsupported,
+                message: error.to_string(),
+                problems: Vec::new(),
+            },
+        }
+    }
+}
+
 fn refuse_past_budget(copies: BigUint) -> Result<(), RetryError> {
     if copies > BigUint::from(MAX_WALKED_COPIES) {
         return Err(RetryError::Budget(copies));
@@ -157,9 +170,39 @@ pub(in crate::module) fn module_retry<T>(
     scope: CheckScope,
     summarize: impl FnMut(&TimedDetail) -> Result<SummaryDecision<T>, Error>,
 ) -> Result<RetryResult<T, (Detail, Vec<Segment>)>, RetryError> {
+    retry_module(module, scope, None, summarize)
+}
+
+pub(in crate::module) fn replay_shared_lines(
+    module: &Module,
+    scope: CheckScope,
+    first: TimedDetail,
+) -> Result<(Detail, Vec<Segment>), RetryError> {
+    let RetryResult::Full(full) = retry_module(module, scope, Some(first), |_| {
+        Ok(SummaryDecision::<()>::NeedsWalk)
+    })?
+    else {
+        unreachable!("the caller has already requested replay");
+    };
+    Ok(full)
+}
+
+fn retry_module<T>(
+    module: &Module,
+    scope: CheckScope,
+    mut first: Option<TimedDetail>,
+    summarize: impl FnMut(&TimedDetail) -> Result<SummaryDecision<T>, Error>,
+) -> Result<RetryResult<T, (Detail, Vec<Segment>)>, RetryError> {
     retry_shared_lines(
         scope,
-        |summary| module.timed_detail(summary),
+        |summary| {
+            if summary == TimedSummary::LinePeriods
+                && let Some(first) = first.take()
+            {
+                return Ok(first);
+            }
+            module.timed_detail(summary)
+        },
         summarize,
         // The final pass uses the regular unrolled controller walk with a native
         // event and round budget. Shared tone checks only read the timed rows.

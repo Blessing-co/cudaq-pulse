@@ -185,10 +185,6 @@ impl TimedDetail {
                     )
             })
     }
-
-    pub(in crate::module) fn fits_replay_budget(&self) -> bool {
-        fits_sliding_budget(&self.repeats)
-    }
 }
 
 fn fits_sliding_budget(repeats: &[TimedRepeat]) -> bool {
@@ -591,7 +587,7 @@ mod tests {
         let preview = module.shared_sliding_preview().unwrap();
         drop(module);
         assert_eq!(preview.events.len(), 14);
-        assert!(!preview.fits_replay_budget());
+        assert!(!fits_sliding_budget(&preview.repeats));
         let metadata = preview.segments.as_ref().unwrap();
         assert_eq!(
             metadata.boundaries.keys().copied().collect::<Vec<_>>(),
@@ -623,6 +619,35 @@ mod tests {
             rolled_shared_tone_violation(&preview, &pulses, label, 2).unwrap(),
             RolledSharedTones::Counted(None)
         ));
+    }
+
+    #[test]
+    fn compact_declines_refuse_replay_above_the_exact_copy_budget() {
+        let module = Module::read(
+            include_bytes!(
+                "../../../../../tests/parity/fixtures/shared_sliding_three_million.mlir"
+            ),
+            &ReadOptions::default(),
+        )
+        .unwrap();
+        for scope in [retry::CheckScope::Explicit, retry::CheckScope::Configured] {
+            for different_periods in [false, true] {
+                let mut first = module.shared_sliding_preview().unwrap();
+                if different_periods {
+                    first.repeats[0].period_cycles = None;
+                }
+                let error = retry::replay_shared_lines(&module, scope, first)
+                    .unwrap_err()
+                    .into_controller_error();
+                assert_eq!(error.kind(), crate::ErrorKind::Unsupported);
+                assert!(
+                    error
+                        .to_string()
+                        .contains("would play 2999998 copies of rolled loops one by one"),
+                    "{error}"
+                );
+            }
+        }
     }
 
     #[test]
