@@ -3,8 +3,8 @@
 
 use cudaq_pulse::{
     ClassicalFunction, ClassicalType, Error,
-    classical::{Bits, HostFunction},
-    simulation::ClassicalHandler,
+    classical::{Bits, HostFunction, Length},
+    simulation::{CallHandler, ClassicalHandler},
     wire::{Field, FunctionCodec, Value},
 };
 use serde::Deserialize;
@@ -158,5 +158,144 @@ fn fixed_width_recovers_when_python_inference_cannot_follow_the_loop()
             case.response,
         );
     }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct FixedLengthCase {
+    count: i64,
+    bits: FixedLengthPacket<[u8; 4]>,
+    integers: FixedLengthPacket<[i32; 4]>,
+}
+
+#[derive(Deserialize)]
+struct FixedLengthPacket<T> {
+    answer: T,
+    request: Vec<u8>,
+    response: Vec<u8>,
+}
+
+#[test]
+fn a_runtime_integer_has_a_fixed_typed_reply() -> Result<(), Box<dyn std::error::Error>> {
+    let cases: Vec<FixedLengthCase> =
+        serde_json::from_str(include_str!("../../../tests/parity/fixed_length_host.json"))?;
+    let bits = HostFunction::fixed(
+        ClassicalFunction::new("fixed_runtime_prefix", 20.0),
+        |count: i64| -> Length<bool, 4> { std::array::from_fn(|index| (index as i64) < count) },
+    )?;
+    let integers = HostFunction::fixed(
+        ClassicalFunction::new("fixed_runtime_values", 20.0),
+        |count: i64| -> Length<i32, 4> {
+            std::array::from_fn(|index| i32::try_from(count + index as i64).unwrap())
+        },
+    )?;
+    assert_eq!(bits.declaration().args, [ClassicalType::I64]);
+    assert_eq!(bits.declaration().results, [ClassicalType::Bits(4)]);
+    assert_eq!(integers.declaration().args, [ClassicalType::I64]);
+    assert_eq!(integers.declaration().results, [ClassicalType::I32Array(4)]);
+    for case in cases {
+        assert_eq!(
+            bits.submit(case.count).into_result(),
+            case.bits.answer.map(|bit| bit != 0)
+        );
+        assert_eq!(
+            integers.submit(case.count).into_result(),
+            case.integers.answer
+        );
+        check_packet(
+            bits.declaration(),
+            &bits.wire_handler(),
+            case.count,
+            &case.bits,
+            Value::U8(case.bits.answer.into()),
+        )?;
+        check_packet(
+            integers.declaration(),
+            &integers.wire_handler(),
+            case.count,
+            &case.integers,
+            Value::I32(case.integers.answer.into()),
+        )?;
+    }
+    Ok(())
+}
+
+fn check_packet<T>(
+    declaration: &ClassicalFunction,
+    handler: &CallHandler<'_>,
+    count: i64,
+    fixture: &FixedLengthPacket<T>,
+    expected: Value,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let codec = FunctionCodec::new(declaration)?;
+    let packet = codec.encode_request(&[Field::I64(&[count])], 17, 23, None)?;
+    assert_eq!(packet, fixture.request);
+    let (request, fields) = codec.decode_request(&packet, None)?;
+    let registration = ClassicalHandler {
+        function: &declaration.name,
+        handle: handler,
+    };
+    let answer = (registration.handle)(&fields)?;
+    assert_eq!(answer, [expected]);
+    let field = match answer.as_slice() {
+        [Value::U8(values)] => Field::U8(values),
+        [Value::I32(values)] => Field::I32(values),
+        _ => panic!("the fixed callback returns one array field"),
+    };
+    assert_eq!(
+        codec.encode_answer(&[field], request.request_id, request.timestamp, 0)?,
+        fixture.response
+    );
+    Ok(())
+}
+
+#[test]
+fn a_fixed_tuple_validates_inputs_before_dispatch() -> Result<(), Box<dyn std::error::Error>> {
+    let calls = std::cell::Cell::new(0);
+    let host = HostFunction::fixed(
+        ClassicalFunction::new("mixed", 20.0),
+        |(bits, count): (Bits<2>, i64)| {
+            calls.set(calls.get() + 1);
+            (count, bits)
+        },
+    )?;
+    let declaration = host.declaration();
+    assert_eq!(
+        declaration.args,
+        [ClassicalType::Bits(2), ClassicalType::I64]
+    );
+    assert_eq!(
+        declaration.results,
+        [ClassicalType::I64, ClassicalType::Bits(2)]
+    );
+    let handle = host.wire_handler();
+    for malformed in [
+        vec![Value::I64(vec![2]), Value::U8(vec![1, 0])],
+        vec![Value::U8(vec![2, 0]), Value::I64(vec![2])],
+        vec![Value::U8(vec![1, 0]), Value::I64(vec![2, 3])],
+        vec![Value::U8(vec![1, 0])],
+        vec![
+            Value::U8(vec![1, 0]),
+            Value::I64(vec![2]),
+            Value::I64(vec![3]),
+        ],
+    ] {
+        assert!(matches!(
+            handle(&malformed),
+            Err(Error::InvalidWireInput(_))
+        ));
+    }
+    assert_eq!(calls.get(), 0);
+    assert_eq!(
+        handle(&[Value::U8(vec![1, 0]), Value::I64(vec![2])])?,
+        [Value::I64(vec![2]), Value::U8(vec![1, 0])]
+    );
+    assert_eq!(calls.get(), 1);
+
+    let mut conflicting = ClassicalFunction::new("wrong", 20.0);
+    conflicting.args = vec![ClassicalType::I32];
+    assert!(HostFunction::fixed(conflicting, |count: i64| [count > 0]).is_err());
+    let empty = ClassicalFunction::new("empty", 20.0);
+    assert!(HostFunction::fixed(empty, |(): ()| -> Bits<0> { [] }).is_err());
     Ok(())
 }

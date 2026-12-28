@@ -14,7 +14,10 @@ pub mod qec;
 mod host;
 mod link;
 
-pub use host::{Bits, FixedBitHostFunction, HostAnswer, HostFunction};
+pub use host::{
+    Bits, FixedBitHostFunction, FixedHostFields, FixedHostFunction, HostAnswer, HostFunction,
+    Length,
+};
 pub use link::{Link, LinkError, LinkOptions};
 
 use crate::{BuildError, BuildResult, ClassicalFunction, ClassicalType};

@@ -534,7 +534,8 @@ fn blocking_program(reference: &Oracle) -> Scheduled {
         let mut input = readout_line(&qudit)?;
         let probe = square(300, 0.05)?;
         let measured = readout(&mut input, probe)?;
-        let args = [ClassicalArgument::Measurements(&[measured])];
+        let measurements = [measured];
+        let args = [ClassicalArgument::Measurements(&measurements)];
         submit_classical(log, &args)?;
         let mut pending = submit_classical(decide, &args)?;
         let reply = wait_classical(&mut pending, None)?;

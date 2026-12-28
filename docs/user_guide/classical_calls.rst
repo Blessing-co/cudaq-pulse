@@ -138,11 +138,12 @@ whose lengths come from their calls need none of this.
    declared wire type, and supplied count. A callback list with the wrong
    length identifies the compiled function and result field.
 
-   For a host function with one bit-array argument and one bit-array
-   result, ``HostFunction::fixed_bits`` fills in the wire signature from
-   the callback's Rust types. The example's ``Bits<4>`` argument and
-   one-bit result are checked when Rust compiles the callback. Use
-   ``parity.declaration()`` in a kernel and ``parity.wire_handler()`` when
+   ``HostFunction::fixed`` fills in the wire signature from the callback's
+   Rust types. This callback takes 24 packed bits and four signed 32-bit
+   integers in a tuple and returns four packed bits. ``Length<T, N>`` is
+   an array with ``N`` elements. A runtime integer can determine the
+   contents of this array, while the return type fixes its length. Use
+   ``frozen.declaration()`` in a kernel and ``frozen.wire_handler()`` when
    registering it for simulation or emulation.
 
 **Dispatch keys.** Each request carries the key its service is registered
