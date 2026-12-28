@@ -1840,7 +1840,8 @@ impl KernelBuilder<'_> {
             payload[3 + 3 * offset] = state.kind.sync_code();
         }
         let result = self.reserve(lines.len())?;
-        for (offset, words) in payload[1..].chunks_exact_mut(3).enumerate() {
+        let (line_words, _) = payload[1..].as_chunks_mut::<3>();
+        for (offset, words) in line_words.iter_mut().enumerate() {
             words[1] = result + word(offset)?;
         }
         self.op(packed::write_sync, payload, 0)?;

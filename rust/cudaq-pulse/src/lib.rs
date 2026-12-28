@@ -326,6 +326,7 @@ pub mod classical;
 pub mod compiler;
 pub mod controller;
 pub use controller::load_controller as controller;
+mod diagnostics;
 pub mod doctor;
 #[doc = include_str!("python_links/electronics.md")]
 pub mod electronics;
@@ -378,6 +379,7 @@ pub use compiler::{
     ShotTimingOptions, StaggeredIdleFill, StaggeredIdleReplacement, WaitRequirements, compile,
     compile_for_idle, load, load_with_classical,
 };
+pub use diagnostics::{DiagnosticProblem, FrontendDiagnostic, ProblemLocation};
 pub use gates::{DragCalibration, DriveCalibration, Gate, GateCalibration, ReadoutCalibration};
 pub use simulation::{
     Dephasing, ReadoutMode, SimOptions, SimulationIntegrator, SimulationResult, SweepResult,
@@ -514,6 +516,13 @@ pub enum Error {
         message: String,
         /// Structured details in reporting order.
         problems: Vec<system::Problem>,
+    },
+    /// A caller-supplied diagnostic with optional corrections and source coordinates.
+    FrontendDiagnostic {
+        /// Category exposed by [Error::kind].
+        kind: ErrorKind,
+        /// Summary and structured details.
+        diagnostic: Box<FrontendDiagnostic>,
     },
     /// No item matched the requested name or key.
     NotFound(String),
@@ -722,6 +731,7 @@ impl fmt::Display for Error {
                 f.write_str(message)?;
                 system::write_problem_lines(f, problems.len(), problems.iter())
             }
+            Self::FrontendDiagnostic { diagnostic, .. } => diagnostic.fmt(f),
             Self::Compilation {
                 error,
                 code: ErrorCode::Timing,
@@ -910,6 +920,29 @@ impl std::error::Error for Error {
 }
 
 impl Error {
+    /// Create a caller-supplied diagnostic of the given category.
+    pub fn from_diagnostic(kind: ErrorKind, diagnostic: FrontendDiagnostic) -> Self {
+        Self::FrontendDiagnostic {
+            kind,
+            diagnostic: Box::new(diagnostic),
+        }
+    }
+
+    /// Caller-supplied diagnostic metadata, when available.
+    pub fn diagnostic(&self) -> Option<&FrontendDiagnostic> {
+        match self {
+            Self::FrontendDiagnostic { diagnostic, .. } => Some(diagnostic),
+            _ => None,
+        }
+    }
+
+    /// The first attached problem with source coordinates.
+    #[doc = include_str!("python_links/Error/located_problem.md")]
+    pub fn located_problem(&self) -> Option<&DiagnosticProblem> {
+        self.diagnostic()
+            .and_then(FrontendDiagnostic::located_problem)
+    }
+
     /// Controller limit violations grouped by location, limit, and schedule line.
     ///
     /// Counts from summarized pulse-length checks include every loop execution.
@@ -942,6 +975,11 @@ impl Error {
         };
         attached
             .iter()
+            .chain(
+                self.diagnostic()
+                    .into_iter()
+                    .flat_map(|diagnostic| diagnostic.problems.iter().map(|entry| &entry.problem)),
+            )
             .cloned()
             .chain(self.timing_problems().map(|problem| system::Problem {
                 path: String::new(),
@@ -971,7 +1009,7 @@ impl Error {
     /// Return the frontend diagnostic category.
     pub const fn kind(&self) -> ErrorKind {
         match self {
-            Self::Diagnostic { kind, .. } => *kind,
+            Self::Diagnostic { kind, .. } | Self::FrontendDiagnostic { kind, .. } => *kind,
             Self::Native(error) | Self::GpuRuntimeOverrideNotFile { error, .. } => error.kind(),
             Self::NotFound(_) => ErrorKind::NotFound,
             Self::InvalidRebindType(_) => ErrorKind::InvalidType,
@@ -1026,6 +1064,7 @@ impl Error {
     #[doc = include_str!("python_links/Error/error_code.md")]
     pub fn error_code(&self) -> Option<ErrorCode> {
         match self {
+            Self::FrontendDiagnostic { kind, diagnostic } => diagnostic.error_code(*kind),
             Self::Native(error) | Self::GpuRuntimeOverrideNotFile { error, .. } => {
                 error.error_code()
             }

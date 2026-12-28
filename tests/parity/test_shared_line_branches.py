@@ -8,7 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import cudaq_pulse as pulse
-from cudaq_pulse._shared_lines import _AtOnce
+import pytest
+from cudaq_pulse._shared_lines import _AtOnce, _TangledError
 from cudaq_pulse.controller import ControllerLimitError, ReadoutLine
 from cudaq_pulse.ops import get_readout_line, readout, square, wait
 from cudaq_pulse.quantum_systems import PhysicalQudit
@@ -25,7 +26,10 @@ def test_non_nested_branches_preserve_python_fallback_counts_and_witnesses():
                 "conditions": [{"branch": branch, "arm": arm} for branch, arm in path],
             }
             playing.append((0, 10, event, ()))
-        count = _AtOnce(SimpleNamespace(tones=case["tones"]))
+        line = SimpleNamespace(tones=case["tones"])
+        with pytest.raises(_TangledError):
+            _AtOnce(line)._sweep(playing, True, None)
+        count = _AtOnce(line)
         count.sweep(playing)
         assert count.count == case["count"]
         assert [event["index"] for event in count.playing] == case["playing"]

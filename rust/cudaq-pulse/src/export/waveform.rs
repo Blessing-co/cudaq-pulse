@@ -337,10 +337,8 @@ pub fn sample_waveform_at(
     }
     let (re, im) = bytes.split_at(bytes.len() / 2);
     fn unpack(channel: &[u8]) -> Vec<f64> {
-        channel
-            .chunks_exact(8)
-            .map(|sample| f64::from_ne_bytes(sample.try_into().expect("native double width")))
-            .collect()
+        let (samples, _) = channel.as_chunks::<8>();
+        samples.iter().copied().map(f64::from_ne_bytes).collect()
     }
     Ok(WaveformSamples {
         re: unpack(re),

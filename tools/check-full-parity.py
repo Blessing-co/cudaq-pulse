@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Summarize the full Rust parity acceptance criteria for a staging revision."""
+"""Report Rust parity and optionally require complete static coverage."""
 
 import argparse
 import json
 import runpy
+import sys
 import tomllib
 from collections import Counter
 from pathlib import Path
@@ -111,7 +112,9 @@ def summarize(
     macro_log: Path | None,
     rust_perf_artifact: Path | None = None,
     rust_perf_commit: str | None = None,
-) -> list[tuple[str, str]]:
+    *,
+    strict: bool = False,
+) -> tuple[list[tuple[str, str]], list[str]]:
     checker = runpy.run_path(str(root / "tools/check-rust-parity.py"))
     docs_tool = runpy.run_path(str(root / "tools/docs-rust.py"))
     kernel_tool = runpy.run_path(str(root / "tools/check-kernel-language.py"))
@@ -144,15 +147,20 @@ def summarize(
         systems = root / "rust/systems_subset.toml"
     keys = Counter(value for table in read(systems).values() for value in table.values())
     constructs = read(root / "rust/KERNEL_LANGUAGE.toml")["constructs"]
-    opcodes = {row["value"] for row in read(root / "core/schema/packed.toml")["opcodes"]}
+    schema = read(root / "core/schema/packed.toml")
+    opcodes = {row["value"] for row in schema["opcodes"]}
     done_constructs = sum(row["status"] == "done" for row in constructs.values())
+    builder_files = kernel_tool["builder_authoring_files"](root)
+    coverage = {
+        kind: kernel_tool["corpus_opcodes"](path, opcodes)
+        for kind, path in (("builder", builder_log), ("macro", macro_log))
+        if path is not None
+    }
 
-    def opcode_coverage(path):
-        return (
-            f"{len(kernel_tool['corpus_opcodes'](path, opcodes))}/{len(opcodes)}"
-            if path is not None
-            else "awaiting test output"
-        )
+    def opcode_coverage(kind: str) -> str:
+        if kind not in coverage:
+            return "awaiting test output"
+        return f"{len(coverage[kind])}/{len(opcodes)}"
 
     docs = root / "docs"
     blocks = Counter(
@@ -170,14 +178,12 @@ def summarize(
         for target in targets
         if target.get("test") and (examples / "rust" / target["path"]).is_file()
     }
-    relative_examples = (path.relative_to(examples) for path in python_examples)
-    path_twins = sum(
-        (
-            path.with_name("main.rs") if path.name == "__init__.py" else path.with_suffix(".rs")
-        ).as_posix()
-        in ci_examples
-        for path in relative_examples
-    )
+    missing_twins = []
+    for path in python_examples:
+        path = path.relative_to(examples)
+        twin = path.with_name("main.rs") if path.name == "__init__.py" else path.with_suffix(".rs")
+        if twin.as_posix() not in ci_examples:
+            missing_twins.append(path)
     display = sum(symbols.get(name, {}).get("display") == "done" for name in inventory["repr"])
     error_classes = checker["error_class_table"](inventory["errors"], definitions, aliases, symbols)
     error_statuses = Counter(row["status"] for row in error_classes.values())
@@ -189,7 +195,7 @@ def summarize(
         for callable_name, _, option in [name.rpartition(".")]
     )
     missing_display = sum("display" not in symbols.get(name, {}) for name in inventory["repr"])
-    return [
+    report = [
         (
             "E1",
             f"{verified}/{entries} API and keyword entries verified, "
@@ -206,8 +212,8 @@ def summarize(
         (
             "E4",
             f"{done_constructs}/{len(constructs)} constructs, "
-            f"builder {opcode_coverage(builder_log)}, macro {opcode_coverage(macro_log)}. "
-            f"{len(kernel_tool['builder_authoring_files'](root))} Rust docs, examples and "
+            f"builder {opcode_coverage('builder')}, macro {opcode_coverage('macro')}. "
+            f"{len(builder_files)} Rust docs, examples and "
             "benchmark files reference the builder.",
         ),
         ("E5", "Full P1–P25 and consecutive nightlies require hosted CI evidence"),
@@ -223,32 +229,91 @@ def summarize(
             "E8",
             f"{blocks['done']}/{sum(blocks.values())} paired code blocks, "
             f"{blocks['pending']} pending, {blocks['missing']} missing, {blocks['waived']} waived, "
-            f"{path_twins}/{len(python_examples)} Python examples with matching Rust test targets",
+            f"{len(python_examples) - len(missing_twins)}/{len(python_examples)} Python examples "
+            "with matching Rust test targets",
         ),
         ("E9", "Python instruction-count gate requires hosted CI evidence for this revision"),
         ("E10", "Stable ABI 1.0 comparison requires built-library and release lock evidence"),
+        ("E11", "Sustained acceptance on main requires release history"),
         ("E12", performance_evidence(root, rust_perf_artifact, rust_perf_commit)),
     ]
+    problems = []
+    if strict:
+        if checker["main"](["--root", str(root), "--require-complete"]):
+            problems.append("E1–E3: Rust API inventory or ledger validation failed")
+        if keys["refused"]:
+            problems.append(f"E3: {keys['refused']} system-reader keys remain refused")
+        for name, row in constructs.items():
+            if row["status"] != "done" or not all(
+                isinstance(row.get(field), str) and row[field].strip()
+                for field in ("source", "python", "rust", "test")
+            ):
+                problems.append(f"E4: kernel-language construct {name} lacks complete evidence")
+        if schema["rust_pending"]:
+            problems.append("E4: packed schema still lists pending Rust writers")
+        if builder_files:
+            problems.extend(
+                f"E4: builder authoring appears outside implementation tests in {path}"
+                for path in builder_files
+            )
+        for kind, observed in coverage.items():
+            if missing := opcodes - observed:
+                problems.append(f"E4: supplied {kind} log is missing opcodes {sorted(missing)}")
+        if error_statuses["pending"]:
+            problems.append(f"E6: {error_statuses['pending']} diagnostic classes remain pending")
+        for name in sorted(inventory["repr"]):
+            row = symbols.get(name, {})
+            display_status = row.get("display")
+            if display_status != "done" and (
+                display_status != "waived"
+                or row.get("status") != "waived"
+                or checker["check_language_waiver"](name, row, approvals)
+            ):
+                problems.append(f"E7: {name} needs a Display implementation or approved waiver")
+        if docs_tool["main"](["--root", str(root), "--check", "--strict"]):
+            problems.append("E8: documentation sources or generated snippets failed validation")
+        problems.extend(
+            f"E8: examples/{path} has no matching Rust example test target"
+            for path in missing_twins
+        )
+    return report, problems
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--builder-log", type=Path)
     parser.add_argument("--macro-log", type=Path)
     parser.add_argument("--rust-perf-artifact", type=Path)
     parser.add_argument("--rust-perf-commit", help="full head SHA recorded in the Rust artifact")
-    args = parser.parse_args()
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="fail on static parity gaps or incomplete supplied opcode logs",
+    )
+    args = parser.parse_args(argv)
     if bool(args.rust_perf_artifact) != bool(args.rust_perf_commit):
         parser.error("--rust-perf-artifact and --rust-perf-commit must be used together")
+    try:
+        report, problems = summarize(
+            args.root.resolve(),
+            args.builder_log,
+            args.macro_log,
+            args.rust_perf_artifact,
+            args.rust_perf_commit,
+            strict=args.strict,
+        )
+    except (KeyError, OSError, SyntaxError, ValueError) as error:
+        print(f"full-parity: {error}", file=sys.stderr)
+        return 1
     print("## Rust feature-parity audit\n")
     print("| Criterion | Evidence |")
     print("| --- | --- |")
-    for criterion, evidence in summarize(
-        args.root, args.builder_log, args.macro_log, args.rust_perf_artifact, args.rust_perf_commit
-    ):
+    for criterion, evidence in report:
         print(f"| {criterion} | {evidence} |")
-    return 0
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    return int(bool(problems))
 
 
 if __name__ == "__main__":

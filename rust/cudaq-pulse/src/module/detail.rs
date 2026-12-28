@@ -705,8 +705,8 @@ fn acquisition(
                 .ok_or_else(|| invalid("acquisition window start overflows"))
         })
         .transpose()?;
-    let levels = section(numbers, raw.levels)?.chunks_exact(3);
-    if !levels.remainder().is_empty() {
+    let (levels, remainder) = section(numbers, raw.levels)?.as_chunks::<3>();
+    if !remainder.is_empty() {
         return Err(invalid("incomplete discriminator coefficients"));
     }
     Ok(Acquisition {
@@ -718,7 +718,7 @@ fn acquisition(
         detector: None,
         weights: waveform_index(raw.weights, waveform_count)?
             .ok_or_else(|| invalid("acquisition is missing weights"))?,
-        levels: levels.map(|row| [row[0], row[1], row[2]]).collect(),
+        levels: levels.to_vec(),
     })
 }
 

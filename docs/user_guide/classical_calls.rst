@@ -138,6 +138,13 @@ whose lengths come from their calls need none of this.
    declared wire type, and supplied count. A callback list with the wrong
    length identifies the compiled function and result field.
 
+   For a host function with one bit-array argument and one bit-array
+   result, ``HostFunction::fixed_bits`` fills in the wire signature from
+   the callback's Rust types. The example's ``Bits<4>`` argument and
+   one-bit result are checked when Rust compiles the callback. Use
+   ``parity.declaration()`` in a kernel and ``parity.wire_handler()`` when
+   registering it for simulation or emulation.
+
 **Dispatch keys.** Each request carries the key its service is registered
 under: the 32-bit FNV-1a hash of the compiled name
 (``classical.dispatch_key("flip__3")``), the hash CUDA-Q Realtime registers

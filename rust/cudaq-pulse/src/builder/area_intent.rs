@@ -171,14 +171,14 @@ impl KernelBuilder<'_> {
         keeps_scaling: bool,
         keeps_peak: bool,
     ) {
-        if let Some(diagnostics) = &mut self.diagnostics {
-            if let Some(mut intent) = diagnostics.area_intents.get(&source).cloned() {
-                intent.scalable &= keeps_scaling;
-                if !keeps_peak {
-                    intent.peak = None;
-                }
-                diagnostics.area_intents.insert(result, intent);
+        if let Some(diagnostics) = &mut self.diagnostics
+            && let Some(mut intent) = diagnostics.area_intents.get(&source).cloned()
+        {
+            intent.scalable &= keeps_scaling;
+            if !keeps_peak {
+                intent.peak = None;
             }
+            diagnostics.area_intents.insert(result, intent);
         }
     }
 

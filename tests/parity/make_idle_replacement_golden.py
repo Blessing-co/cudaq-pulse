@@ -116,7 +116,11 @@ def _drive_lane_system(lanes):
 
 
 def drive_lane_cases():
+    from cudaq_pulse._idle import _LaneGapError
+    from cudaq_pulse._idle_windows import LANES
     from cudaq_pulse._target import export
+
+    from tests.parity.make_idle_active_reset_golden import lower_with_idle_diagnostic
 
     cases = []
     for lanes in (1, 2):
@@ -124,7 +128,14 @@ def drive_lane_cases():
         compiled = pulse.compile(two_lines, schedule="alap_rcp", quantum_system=system)
         plain = compiled.lower(*system.qudits)
         rule = pulse.IdleReplacement(pi, threshold=100, leading=True)
-        program = compiled.replace_idle(rule).lower(*system.qudits)
+        replacing = compiled.replace_idle(rule)
+        if lanes == 1:
+            program, _ = lower_with_idle_diagnostic(replacing, _LaneGapError, *system.qudits)
+            (window,) = program.idle_windows
+            assert not window.filled
+            assert window.result == LANES
+        else:
+            program = replacing.lower(*system.qudits)
         cases.append(
             {
                 "lanes": lanes,

@@ -26,7 +26,7 @@ pub fn two_photon_exchange(a: &[Complex64], b: &[Complex64]) -> Result<Vec<Compl
         return Ok(Vec::new());
     }
     let width = a.len().isqrt();
-    if width == 0 || width * width != a.len() || b.len() % width != 0 {
+    if width == 0 || width * width != a.len() || !b.len().is_multiple_of(width) {
         return Err(Error::InvalidSimulationInput(
             "two-photon exchange needs a square storage matrix and matching buffer columns".into(),
         ));

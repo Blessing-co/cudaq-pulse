@@ -295,6 +295,47 @@
     "plain": "calibration could not be applied",
     "with_problems": "calibration could not be applied:\n  readout.gain: expected a positive gain; use a gain above zero"
   },
+  "caller_supplied_compilation_diagnostic": {
+    "suggestion_only": {
+      "code": "unknown_name",
+      "exact_message": "unknown pulse op: drve; did you mean drive()?",
+      "fix": "did you mean drive()?",
+      "did_you_mean": "drive",
+      "misspelled": null
+    },
+    "misspelling_only": {
+      "code": "other",
+      "exact_message": "unknown pulse op: drve",
+      "fix": "",
+      "did_you_mean": null,
+      "misspelled": "drve"
+    },
+    "timing": {
+      "code": "timing",
+      "exact_message": "unknown schedule policy: aspa; use asap",
+      "fix": "use asap",
+      "did_you_mean": "asap",
+      "misspelled": "aspa"
+    }
+  },
+  "caller_supplied_unsupported_diagnostic": {
+    "no_problems": {
+      "exact_message": "routing is unavailable",
+      "location": null
+    },
+    "file_only": {
+      "exact_message": "routing is unavailable:\n  later.py: devices: unsupported device",
+      "location": {"file": "later.py", "line": null, "column": null, "source": "", "path": "devices"}
+    },
+    "column_without_line": {
+      "exact_message": "routing is unavailable:\n  later.py: devices: unsupported device",
+      "location": {"file": "later.py", "line": null, "column": 3, "source": "", "path": "devices"}
+    },
+    "first_located": {
+      "exact_message": "routing is unavailable:\n  controller: a controller is required\n  layout.py:7:3: routes: unknown route; choose a configured route\n  later.py: devices: unsupported device",
+      "location": {"file": "layout.py", "line": 7, "column": 3, "source": "route = unknown", "path": "routes"}
+    }
+  },
   "system_definition_message": {
     "custom": "invalid readout settings:\n  readout.gain: expected a positive gain; use a gain above zero",
     "default": "1 problem in the quantum system definition:\n  readout.gain: expected a positive gain; use a gain above zero",
@@ -396,5 +437,153 @@
     "message": "NeutralAtomModel simulates on the CPU only; pass backend='cpu'",
     "location": null,
     "problems": []
-  }
+  },
+  "controller_timing_entries": [
+    {
+      "id": "supports_timeouts",
+      "violations": [
+        "the wait for check_bit__1 at 701 has a timeout; the controller cannot stop waiting for an answer, so take it with result() (no timeout)"
+      ],
+      "entries": [
+        {
+          "where": "controllers[0]",
+          "limit": "supports_timeouts",
+          "line": null,
+          "value": null,
+          "bound": null,
+          "unit": "",
+          "cycle": 701,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "update_buses",
+      "violations": [
+        "controllers[0]: update bus 0 (drive line of qudit 0 and readout line of qudit 0): the readout on line 1 at 16 updates its tone 0 cycles after the drive on line 0 at 16; the bus carries one update per 8 cycles (Controller.update_buses)"
+      ],
+      "entries": [
+        {
+          "where": "controllers[0]",
+          "limit": "update_buses",
+          "line": 1,
+          "value": 0,
+          "bound": 8,
+          "unit": "cycles",
+          "cycle": 16,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "blocks_on_calls",
+      "violations": [
+        "controllers[1] (box.b): line 2: the drive at 300 plays while the call to decode sent at 100 is out, until its answer is due at 400; the controller blocks on calls (Controller.blocks_on_calls)"
+      ],
+      "entries": [
+        {
+          "where": "controllers[1] (box.b)",
+          "limit": "blocks_on_calls",
+          "line": 2,
+          "value": 300,
+          "bound": 400,
+          "unit": "cycles",
+          "cycle": 300,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "sample_rate_ghz",
+      "violations": [
+        "line 0: the drive at 16 plays samples made for 2 GHz, and the controller's lines play 1 GHz"
+      ],
+      "entries": [
+        {
+          "where": "controllers[0]",
+          "limit": "sample_rate_ghz",
+          "line": 0,
+          "value": 2,
+          "bound": 1,
+          "unit": "GHz",
+          "cycle": 16,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "feedback_latency_cycles",
+      "violations": [
+        "controllers[1]: the drive on line 3 at 200 waits for the readout of controllers[0] ending at 150, whose outcome reaches it 60 cycles later, at 210 (40 of feedback and peer latency, and 20 of the two controllers' start uncertainty); start it at 210 or later: schedule with rcp, which waits for it, or wait 10 cycles before it on its line"
+      ],
+      "entries": [
+        {
+          "where": "controllers[1]",
+          "limit": "feedback_latency_cycles",
+          "line": 3,
+          "value": 50,
+          "bound": 60,
+          "unit": "cycles",
+          "cycle": 200,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "alignment_tolerance_cycles",
+      "violations": [
+        "controllers[1]: the sync at 0 lines up the drive on line 1 with the pulses of controllers[0], but they land within 2 of its cycles of where they are meant to (2 of clock_skew_cycles), more than its alignment_tolerance_cycles of 1; raise its alignment_tolerance_cycles to 2",
+        "controllers[1]: the sync at 8 lines up the drive on line 1 with the pulses of controllers[0], but they land within 2.75 of its cycles of where they are meant to (2.75 of clock_skew_cycles), more than its alignment_tolerance_cycles of 1; raise its alignment_tolerance_cycles to 2.75"
+      ],
+      "entries": [
+        {
+          "where": "controllers[1]",
+          "limit": "alignment_tolerance_cycles",
+          "line": null,
+          "value": 2.75,
+          "bound": 1,
+          "unit": "cycles",
+          "cycle": 0,
+          "count": 2
+        }
+      ]
+    },
+    {
+      "id": "coupling_pulse_lengths",
+      "violations": [
+        "line 0 (coupling of qudit 0): the drive at 40 lasts 40 cycles; the line plays none shorter than 50 (CouplingLine(0).min_pulse_cycles)",
+        "line 0 (coupling of qudit 0): the drive at 0 lasts 36 cycles; the line plays none shorter than 50 (CouplingLine(0).min_pulse_cycles)"
+      ],
+      "entries": [
+        {
+          "where": "controllers[0]",
+          "limit": "min_pulse_cycles",
+          "line": 0,
+          "value": 36,
+          "bound": 50,
+          "unit": "cycles",
+          "cycle": 0,
+          "count": 2
+        }
+      ]
+    },
+    {
+      "id": "runtime_idle_distance",
+      "violations": [
+        "line 0: the drive at 4 starts 4 cycles after the drive at 0 with the waits of run-time length at their lowest lengths, and 5 with them at another length; the controller needs exactly 4 or at least 8 cycles"
+      ],
+      "entries": [
+        {
+          "where": "controllers[0]",
+          "limit": "min_idle_cycles",
+          "line": 0,
+          "value": 5,
+          "bound": 8,
+          "unit": "cycles",
+          "cycle": 4,
+          "count": 1
+        }
+      ]
+    }
+  ]
 }

@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::{ControllerLimitReport, Module, WaveformMemoryScope, ratio};
 use crate::{
-    Detail, Error, Pulse, PulseKind,
+    Detail, Error, ErrorKind, Pulse, PulseKind, Site, SiteKind,
     compiler::waveform_samples,
     export::LineRole,
     system::{ControllerConfiguration, controller_ratio},
@@ -18,6 +18,9 @@ use crate::{
 };
 
 mod branches;
+
+const MAX_WALKED_LOOP_COPIES: usize = 1 << 20;
+const MAX_WALKED_SITES: usize = 1 << 22;
 
 impl Module {
     pub(crate) fn check_shared_output_capacity(
@@ -44,6 +47,11 @@ impl Module {
         }
         let detail = self.summary_detail(true, true)?;
         let pulses = groups.pulses(&detail, outputs.lines.len());
+        let expanded = groups.expand_branch_tones(self, &detail, &pulses)?;
+        let tone_detail = expanded.as_ref().unwrap_or(&detail);
+        let expanded_pulses = expanded
+            .as_ref()
+            .map(|detail| groups.pulses(detail, outputs.lines.len()));
         let [num, den] = if memory.is_some() {
             let controller_ghz = limits["clock_ghz"].as_f64().unwrap_or(clock_ghz);
             let rate = limits["sample_rate_ghz"].as_f64().unwrap_or(controller_ghz);
@@ -58,7 +66,10 @@ impl Module {
             let label = &output.label;
             let pulses = &pulses[group];
             if handles > 1 {
-                check_active_tones(&mut report, &detail, output, pulses)?;
+                let active = expanded_pulses
+                    .as_ref()
+                    .map_or(pulses, |pulses| &pulses[group]);
+                check_active_tones(&mut report, tone_detail, output, active, expanded.is_some())?;
             }
             if max_frequencies.is_none() && memory.is_none() {
                 continue;
@@ -99,15 +110,10 @@ fn check_active_tones(
     detail: &Detail,
     output: &SharedOutput,
     pulses: &[&Pulse],
+    expanded: bool,
 ) -> Result<(), Error> {
-    let rolled = pulses.iter().any(|pulse| !pulse.iteration.is_empty());
-    if rolled
-        || pulses.iter().any(|pulse| {
-            detail.event_segment(pulse.index) != Some(0)
-                || pulse.start_cycles.is_none()
-                || pulse.duration_cycles.is_none()
-        })
-    {
+    let rolled = !expanded && pulses.iter().any(|pulse| !pulse.iteration.is_empty());
+    if rolled || !fixed_tone_timing(detail, pulses) {
         report
             .unresolved
             .push(format!("{}: concurrent tones", output.label));
@@ -211,6 +217,14 @@ fn check_active_tones(
     Ok(())
 }
 
+fn fixed_tone_timing(detail: &Detail, pulses: &[&Pulse]) -> bool {
+    pulses.iter().all(|pulse| {
+        detail.event_segment(pulse.index) == Some(0)
+            && pulse.start_cycles.is_some()
+            && pulse.duration_cycles.is_some()
+    })
+}
+
 fn check_frequencies(
     report: &mut ControllerLimitReport,
     label: &str,
@@ -260,6 +274,41 @@ struct SharedGroups {
 }
 
 impl SharedGroups {
+    fn expand_branch_tones(
+        &self,
+        module: &Module,
+        detail: &Detail,
+        pulses: &[Vec<&Pulse>],
+    ) -> Result<Option<Detail>, Error> {
+        if !self.order.iter().any(|&(group, handles)| {
+            handles > 1
+                && pulses[group]
+                    .iter()
+                    .any(|pulse| !pulse.iteration.is_empty())
+                && pulses[group]
+                    .iter()
+                    .any(|pulse| !pulse.conditions.is_empty())
+                && fixed_tone_timing(detail, &pulses[group])
+        }) {
+            return Ok(None);
+        }
+        let sites = match module.site_tree() {
+            Ok(tree) => tree.sites,
+            Err(error) if error.kind() == ErrorKind::Unsupported => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if !fits_walk_budget(&sites) {
+            return Ok(None);
+        }
+        // The full native walk gives each execution of a branch its own ID,
+        // while iterations inside an arm retain their enclosing branch's ID.
+        match module.summary_detail(false, true) {
+            Ok(detail) => Ok(Some(detail)),
+            Err(error) if error.kind() == ErrorKind::Unsupported => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     fn pulses<'a>(&self, detail: &'a Detail, group_count: usize) -> Vec<Vec<&'a Pulse>> {
         let mut pulses = vec![Vec::new(); group_count];
         for pulse in &detail.pulses {
@@ -272,6 +321,37 @@ impl SharedGroups {
         }
         pulses
     }
+}
+
+// The site tree includes the trips already visited by Python's summary walk,
+// so the total here bounds its remaining copies from above.
+fn fits_walk_budget(sites: &[Site]) -> bool {
+    let mut loops = Vec::new();
+    let mut iterations = 1_usize;
+    let mut copies = 0_usize;
+    let mut walked_sites = 0_usize;
+    for (index, site) in sites.iter().enumerate() {
+        while let Some(&(end, outer)) = loops.last()
+            && end == index
+        {
+            iterations = outer;
+            loops.pop();
+        }
+        if let SiteKind::Loop { trips, .. } = site.kind {
+            let Ok(trips) = usize::try_from(trips) else {
+                return false;
+            };
+            loops.push((site.subtree_end, iterations));
+            iterations = iterations.saturating_mul(trips);
+            copies = copies.saturating_add(iterations);
+        } else {
+            walked_sites = walked_sites.saturating_add(iterations);
+        }
+        if copies > MAX_WALKED_LOOP_COPIES || walked_sites > MAX_WALKED_SITES {
+            return false;
+        }
+    }
+    true
 }
 
 fn is_shared(line: &Value) -> bool {
@@ -312,10 +392,21 @@ impl SharedOutputs {
         }
         let detail = module.summary_detail(true, true)?;
         let pulses = groups.pulses(&detail, self.lines.len());
+        let expanded = groups.expand_branch_tones(module, &detail, &pulses)?;
+        let detail = expanded.as_ref().unwrap_or(&detail);
+        let pulses = expanded
+            .as_ref()
+            .map_or(pulses, |detail| groups.pulses(detail, self.lines.len()));
         let mut report = empty_report();
         for (group, handles) in groups.order {
             if handles > 1 {
-                check_active_tones(&mut report, &detail, &self.lines[group], &pulses[group])?;
+                check_active_tones(
+                    &mut report,
+                    detail,
+                    &self.lines[group],
+                    &pulses[group],
+                    expanded.is_some(),
+                )?;
             }
         }
         Ok(report.violations)
@@ -393,5 +484,51 @@ impl SharedOutputs {
             }
         }
         Self { lines, locations }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ops::Range;
+
+    use super::{MAX_WALKED_LOOP_COPIES, Site, SiteKind, fits_walk_budget};
+
+    fn loop_site(trips: usize, body: Range<usize>) -> Site {
+        let subtree_end = body.end;
+        Site {
+            kind: SiteKind::Loop {
+                trips: trips.try_into().unwrap(),
+                body,
+            },
+            operation: "for".into(),
+            number: None,
+            line: None,
+            tone: None,
+            start_cycles: None,
+            duration_cycles: None,
+            shifts: Vec::new(),
+            variable: false,
+            subtree_end,
+        }
+    }
+
+    #[test]
+    fn full_walk_budget_includes_nested_loop_copies() {
+        let limit = MAX_WALKED_LOOP_COPIES;
+        assert!(fits_walk_budget(&[loop_site(limit, 1..1)]));
+        assert!(!fits_walk_budget(&[loop_site(limit + 1, 1..1)]));
+        assert!(fits_walk_budget(&[
+            loop_site(2, 1..2),
+            loop_site(limit / 2 - 1, 2..2)
+        ]));
+        assert!(!fits_walk_budget(&[
+            loop_site(2, 1..2),
+            loop_site(limit / 2, 2..2)
+        ]));
+        assert!(fits_walk_budget(&[
+            loop_site(2, 1..2),
+            loop_site(1, 2..2),
+            loop_site(limit - 4, 3..3)
+        ]));
     }
 }

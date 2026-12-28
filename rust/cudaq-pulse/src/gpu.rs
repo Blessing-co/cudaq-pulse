@@ -393,13 +393,12 @@ impl GpuRuntime {
                 reason: "invalid density dimensions",
             });
         }
-        let density = bytes
-            .chunks_exact(16)
+        let (values, _) = bytes.as_chunks::<16>();
+        let density = values
+            .iter()
             .map(|value| {
-                Complex64::new(
-                    f64::from_ne_bytes(value[..8].try_into().unwrap()),
-                    f64::from_ne_bytes(value[8..].try_into().unwrap()),
-                )
+                let (parts, _) = value.as_chunks::<8>();
+                Complex64::new(f64::from_ne_bytes(parts[0]), f64::from_ne_bytes(parts[1]))
             })
             .collect();
         Ok(DensityResult { dimension, density })

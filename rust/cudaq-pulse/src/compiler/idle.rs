@@ -513,12 +513,14 @@ pub enum IdleWindowStatus {
     #[doc = include_str!("../python_links/compiler/IdleWindowStatus/EmptyFill.md")]
     EmptyFill,
     /// The readout fill does not fit in the available window.
+    #[doc = include_str!("../python_links/compiler/IdleWindowStatus/ReadoutDoesNotFit.md")]
     ReadoutDoesNotFit,
     /// A readout line used by the fill is unavailable in the window.
     ReadoutUnavailable,
     /// A reading fill would change authored timing or violate a controller limit.
     ResetRefused,
     /// A drive fill would exceed the available lanes under a resource-constrained policy.
+    #[doc = include_str!("../python_links/compiler/IdleWindowStatus/DriveLaneConflict.md")]
     DriveLaneConflict,
     /// Another carrier used by the fill is busy during part of the window.
     OtherCarrierBusy(i64),
@@ -894,6 +896,7 @@ enum Fill<'a> {
 impl Scheduled {
     /// Place independently recorded drive fills while preserving authored event times.
     /// Drive-line synchronization points divide its idle time into separate windows.
+    #[doc = include_str!("../python_links/compiler/Scheduled/replace_idle.md")]
     pub fn replace_idle(
         &self,
         target: &Target,

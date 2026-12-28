@@ -232,12 +232,12 @@ fn target_limits(controller: &Value) -> Value {
     let mut limits = controller_limits(controller);
     if let Some(lines) = limits["readout_lines"].as_array_mut() {
         for item in lines {
-            if let Some(line) = item.as_object_mut() {
-                if line.remove("return_delay_ns").is_some() && line.len() == 1 {
-                    if let Some(qudit) = line.get("qudit").and_then(Value::as_i64) {
-                        *item = json!(qudit);
-                    }
-                }
+            if let Some(line) = item.as_object_mut()
+                && line.remove("return_delay_ns").is_some()
+                && line.len() == 1
+                && let Some(qudit) = line.get("qudit").and_then(Value::as_i64)
+            {
+                *item = json!(qudit);
             }
         }
     }
@@ -369,10 +369,10 @@ pub(super) fn system_controller(controller: &Value) -> Value {
     {
         row["fine_delay_step_ns"] = controller["fine_delay_step_ns"].clone();
     }
-    if let Ok(shot) = crate::controller::Shot::from_dict(&controller["shot"]) {
-        if shot != crate::controller::Shot::default() {
-            row["shot"] = shot.as_dict();
-        }
+    if let Ok(shot) = crate::controller::Shot::from_dict(&controller["shot"])
+        && shot != crate::controller::Shot::default()
+    {
+        row["shot"] = shot.as_dict();
     }
     row
 }

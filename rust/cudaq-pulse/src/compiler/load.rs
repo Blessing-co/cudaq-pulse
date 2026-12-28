@@ -793,25 +793,23 @@ impl Scheduled {
         if !changed_value && original.values == updated.values {
             return Ok(self.clone());
         }
-        if !changes_schedule {
-            if let Some(symbolic) = &updated.bindings.symbolic {
-                let floats = argument_values(&updated.bindings.arguments, |name| {
-                    updated.values.get(name).map(OwnedValue::as_load_value)
-                })?;
-                let concrete = symbolic.bind_values(&floats)?;
-                let source = &updated.source;
-                verify_bound(
-                    &concrete,
-                    &self.schedule,
-                    &source.target,
-                    (!source.config.schedule).then_some(source.config.link_ids.as_slice()),
-                    source.controller_limits.as_deref(),
-                )?;
-                let mut rebound = self.clone();
-                rebound.module = Arc::new(concrete);
-                rebound.loaded = Some(Arc::new(updated));
-                return rebound.apply_instruction_limits();
-            }
+        if !changes_schedule && let Some(symbolic) = &updated.bindings.symbolic {
+            let floats = argument_values(&updated.bindings.arguments, |name| {
+                updated.values.get(name).map(OwnedValue::as_load_value)
+            })?;
+            let concrete = symbolic.bind_values(&floats)?;
+            let source = &updated.source;
+            verify_bound(
+                &concrete,
+                &self.schedule,
+                &source.target,
+                (!source.config.schedule).then_some(source.config.link_ids.as_slice()),
+                source.controller_limits.as_deref(),
+            )?;
+            let mut rebound = self.clone();
+            rebound.module = Arc::new(concrete);
+            rebound.loaded = Some(Arc::new(updated));
+            return rebound.apply_instruction_limits();
         }
         updated.reload(Arc::clone(&self.target))
     }

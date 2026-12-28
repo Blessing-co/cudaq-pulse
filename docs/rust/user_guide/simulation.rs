@@ -520,7 +520,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     let grid = simulate_sweep(&chevron, &[5, 3], points, &cpu)?;
     println!("{:?}", grid.shape());
-    for row in grid.level_population(0, 1).unwrap().chunks_exact(3) {
+    for row in grid.level_population(0, 1).unwrap().as_chunks::<3>().0 {
         println!("{:.2} {:.2} {:.2}", row[0], row[1], row[2]);
     }
     // [/docs:chevron]

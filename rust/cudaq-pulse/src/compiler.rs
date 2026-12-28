@@ -233,6 +233,15 @@ pub enum CompileError {
         /// Ordered diagnostic messages from the report.
         violations: Vec<String>,
     },
+    /// A controller limit failure with caller-supplied grouped entries.
+    ControllerLimitWithEntries {
+        /// Diagnostics for the controller limits that were exceeded.
+        violations: Vec<String>,
+        /// Whether the limit applies to the whole control system.
+        system: bool,
+        /// Entries to return in the supplied order.
+        entries: Vec<ScheduleLimitViolation>,
+    },
     /// One or more processor functions have no supplied static cost summary.
     MissingClassicalCosts {
         /// Manifest names for which a summary is required.
@@ -303,6 +312,20 @@ impl CompileError {
         }
     }
 
+    /// Caller-supplied diagnostic metadata, when available.
+    pub fn diagnostic(&self) -> Option<&crate::FrontendDiagnostic> {
+        match self {
+            Self::Native { error, .. } => error.diagnostic(),
+            _ => None,
+        }
+    }
+
+    /// The first attached problem with source coordinates.
+    pub fn located_problem(&self) -> Option<&crate::DiagnosticProblem> {
+        self.diagnostic()
+            .and_then(crate::FrontendDiagnostic::located_problem)
+    }
+
     /// Structured problems reported by the compiler, when it supplied them.
     #[doc = include_str!("python_links/CompileError/problems.md")]
     pub fn problems(&self) -> impl Iterator<Item = crate::system::Problem> + '_ {
@@ -336,7 +359,8 @@ impl CompileError {
     ///
     /// A rolled pulse-length check reports the full counts from its compact
     /// summary. Diagnostics without a recognized limit contribute count-only
-    /// entries. Other compilation failures return an empty list.
+    /// entries. [`Self::ControllerLimitWithEntries`] returns the supplied entries.
+    /// Other compilation failures return an empty list.
     #[doc = include_str!("python_links/CompileError/controller_limits_exceeded.md")]
     pub fn controller_limits_exceeded(&self) -> Result<Vec<ScheduleLimitViolation>, Error> {
         match self {
@@ -344,6 +368,7 @@ impl CompileError {
             Self::ControllerUsageLimit { usage, violations } => {
                 schedule_summary::limits::usage_entries(usage, violations)
             }
+            Self::ControllerLimitWithEntries { entries, .. } => Ok(entries.clone()),
             _ => Ok(Vec::new()),
         }
     }
@@ -355,7 +380,9 @@ impl CompileError {
             Self::UnsupportedConstruct { .. } | Self::ScheduleBlockBudget { .. } => {
                 ErrorKind::Compilation
             }
-            Self::ControllerUsageLimit { .. } => ErrorKind::ControllerLimit,
+            Self::ControllerUsageLimit { .. } | Self::ControllerLimitWithEntries { .. } => {
+                ErrorKind::ControllerLimit
+            }
             Self::ArgumentCount { .. }
             | Self::ArgumentType { .. }
             | Self::CarrierCount { .. }
@@ -373,7 +400,9 @@ impl CompileError {
             Self::Native { error, .. } => error.error_code(),
             Self::UnsupportedConstruct { .. } => Some(ErrorCode::UnsupportedConstruct),
             Self::ScheduleBlockBudget { .. } => Some(ErrorCode::ScheduleBlock),
-            Self::ControllerUsageLimit { .. } => Some(ErrorCode::ControllerLimit),
+            Self::ControllerUsageLimit { .. } | Self::ControllerLimitWithEntries { .. } => {
+                Some(ErrorCode::ControllerLimit)
+            }
             _ => None,
         }
     }
@@ -397,11 +426,8 @@ impl fmt::Display for CompileError {
             Self::Native {
                 error,
                 location: Some(location),
-            } => write!(f, "{location}: {error}"),
-            Self::Native {
-                error,
-                location: None,
-            } => error.fmt(f),
+            } if error.located_problem().is_none() => write!(f, "{location}: {error}"),
+            Self::Native { error, .. } => error.fmt(f),
             Self::UnsupportedConstruct { message, .. } => f.write_str(message),
             Self::ScheduleBlockBudget { callee, .. } => write!(
                 f,
@@ -413,6 +439,14 @@ impl fmt::Display for CompileError {
                 f.write_str("\n")?;
                 usage.write_usage(f, false)
             }
+            Self::ControllerLimitWithEntries {
+                violations, system, ..
+            } => crate::controller::write_limit_error(
+                f,
+                *system,
+                violations,
+                violations.len() as u64,
+            ),
             Self::MissingClassicalCosts { functions } => write!(
                 f,
                 "missing static classical costs for processor functions: {}",
