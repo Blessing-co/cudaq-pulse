@@ -167,10 +167,9 @@ fn kernel_returns_follow_authored_readouts_with_out_of_order_measurements() -> B
     use pulse::simulation::{Complex64, CpuProgramOptions};
 
     type Readouts = ([pulse::Measurement; 2], Chosen<i64>, &'static str);
-    type KernelOutcome = BuildResult<Readouts>;
 
     #[pulse::kernel]
-    fn measure() -> KernelOutcome {
+    fn measure() -> BuildResult<Readouts> {
         let mut later = readout_line(&qudit(0)?)?;
         let mut earlier = readout_line(&qudit(1)?)?;
         wait(&mut later, 40)?;

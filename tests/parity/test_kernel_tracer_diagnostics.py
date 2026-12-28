@@ -8,10 +8,29 @@ from itertools import product
 from pathlib import Path
 
 import cudaq_pulse as pulse
+import pytest
 from cudaq_pulse.ops import drive, get_drive_line, get_readout_line, readout, square, sync, wait
 
 FIXTURE = Path(__file__).parent / "fixtures/kernel_tracer_diagnostics.json"
 EXPECTED = json.loads(FIXTURE.read_bytes())
+
+
+@pulse.kernel
+def one_arm_amplitude(q):
+    output = get_drive_line(q)
+    measured = readout(get_readout_line(q), square(40, 0.05))
+    if measured:
+        amplitude = 0.3
+    drive(output, square(40, amplitude))
+
+
+def test_measured_arm_local_is_unassigned_after_the_join():
+    target = pulse.quantum_system("transmon_surface17")
+    with pytest.raises(
+        pulse.CompilationError, match="amplitude.*assigned in only one arm"
+    ) as caught:
+        pulse.compile(one_arm_amplitude, quantum_system=target).lower(target.qudits[0])
+    assert caught.value.code == "unassigned_name"
 
 
 @pulse.kernel

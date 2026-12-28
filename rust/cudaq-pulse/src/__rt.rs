@@ -42,46 +42,6 @@ pub fn record_returning<'a, R: KernelReturn>(
     ReturningKernel::record(name, arguments, target, body)
 }
 
-/// Resolve a kernel's recording type when its return signature uses a Rust alias.
-pub trait AliasedKernelResult {
-    /// The recording produced by this result type.
-    type Recorded<'a>;
-
-    /// Record the aliased kernel body.
-    fn record<'a>(
-        name: &'static str,
-        arguments: &'static str,
-        target: &'a Target,
-        body: impl FnOnce(&mut Recorder<'a>) -> Self,
-    ) -> BuildResult<Self::Recorded<'a>>;
-}
-
-impl AliasedKernelResult for BuildResult<()> {
-    type Recorded<'a> = Kernel<'a>;
-
-    fn record<'a>(
-        name: &'static str,
-        arguments: &'static str,
-        target: &'a Target,
-        body: impl FnOnce(&mut Recorder<'a>) -> Self,
-    ) -> BuildResult<Self::Recorded<'a>> {
-        record(name, arguments, target, body)
-    }
-}
-
-impl<R: KernelReturn> AliasedKernelResult for BuildResult<R> {
-    type Recorded<'a> = ReturningKernel<'a, R>;
-
-    fn record<'a>(
-        name: &'static str,
-        arguments: &'static str,
-        target: &'a Target,
-        body: impl FnOnce(&mut Recorder<'a>) -> Self,
-    ) -> BuildResult<Self::Recorded<'a>> {
-        record_returning(name, arguments, target, body)
-    }
-}
-
 /// Declare a runtime numeric argument and return its symbolic expression.
 #[track_caller]
 pub fn runtime_numeric(

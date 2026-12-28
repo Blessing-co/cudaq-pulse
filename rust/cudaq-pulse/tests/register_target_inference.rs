@@ -12,9 +12,33 @@ use std::{collections::HashMap, sync::OnceLock};
 use cudaq_pulse::{
     Argument, BuildError, BuildResult, CompileError, CompileOptions, EventKind, IrLevel, Param,
     Schedule, Target, compile, kernel,
-    system::{QuantumSystem, QuditHandle, Register, RegisterCompileError},
+    system::{Problem, ProblemKind, QuantumSystem, QuditHandle, Register, RegisterCompileError},
 };
 use serde_json::{Value, json};
+
+#[test]
+fn caller_supplied_mismatch_problems_follow_python_display() {
+    let oracle: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/fixtures/frontend_diagnostics.json"
+    ))
+    .unwrap();
+    let expected = &oracle["custom_frontend_diagnostic"];
+    let problem = Problem {
+        path: "readout.gain".into(),
+        kind: ProblemKind::Invalid,
+        message: "expected a positive gain".into(),
+        value: None,
+        fix: Some("use a gain above zero".into()),
+    };
+    for (case, problems) in [("plain", vec![]), ("with_problems", vec![problem])] {
+        let error = RegisterCompileError::MismatchDiagnostic {
+            message: "calibration could not be applied".into(),
+            problems: problems.clone(),
+        };
+        assert_eq!(error.to_string(), expected[case]);
+        assert_eq!(error.problems(), problems.as_slice());
+    }
+}
 
 #[kernel]
 fn pair(first_cycles: i64) -> BuildResult<()> {

@@ -130,6 +130,132 @@ static void check_concurrent_builds(void) {
   assert(pthread_mutex_destroy(&gate.mutex) == 0);
 }
 
+static void check_dense_cpu_simulation(void) {
+  const cqp_complex_f64 initial[] = {{1.0, 0.0}, {0}, {0}, {0}};
+  const cqp_complex_f64 hamiltonian[] = {{0}, {0.5, 0.0}, {0.5, 0.0}, {0}};
+  const cqp_cpu_interval interval = {
+      .kind = CQP_CPU_CONSTANT,
+      .time_ns = 1.5707963267948966,
+  };
+  const cqp_cpu_simulation inputs = {
+      .size = sizeof(inputs),
+      .version = CQP_CPU_SIMULATION_VERSION,
+      .dimension = 2,
+      .hamiltonian = {hamiltonian, 4},
+      .initial_density = {initial, 4},
+      .intervals = &interval,
+      .interval_count = 1,
+  };
+  cqp_complex_f64 density[4] = {{0}};
+  assert(cqp_simulate_cpu(&inputs, density, 3) == CQP_ERR_INVALID_VALUE);
+  assert(cqp_simulate_cpu(&inputs, density, 4) == CQP_OK);
+  assert(fabs(density[0].real - 0.5) < 1e-12);
+  assert(fabs(density[3].real - 0.5) < 1e-12);
+  assert(fabs(density[1].imaginary - 0.5) < 1e-12);
+  assert(fabs(density[2].imaginary + 0.5) < 1e-12);
+}
+
+static void check_scheduled_cpu_simulation(void) {
+  const double frequency = 5.0e9;
+  const cqp_build_inputs inputs = {
+      .size = sizeof(inputs),
+      .schema_major = CQP_PACKED_SCHEMA_MAJOR,
+      .schema_minor = CQP_PACKED_SCHEMA_MINOR,
+      .clock_ghz = 2.0,
+      .qudit_count = 1,
+      .qubit_freqs = &frequency,
+      .qubit_freq_count = 1,
+  };
+  const int64_t words[] = {
+      (3 << CQP_PACKED_PAYLOAD_LEN_SHIFT) | CQP_OP_ALLOC_DRIVE,
+      0,
+      1,
+      2,
+      // A 20 ns resonant square with amplitude pi / 40 rotates by pi / 2.
+      (4 << CQP_PACKED_PAYLOAD_LEN_SHIFT) | CQP_OP_WF_SQUARE,
+      3,
+      40,
+      INT64_C(0x3fb41b2f769cf0e0),
+      0,
+      (7 << CQP_PACKED_PAYLOAD_LEN_SHIFT) | CQP_OP_DRIVE,
+      1,
+      3,
+      2,
+      4,
+      5,
+      CQP_PACKED_UNSCHEDULED,
+      CQP_PACKED_UNSCHEDULED,
+  };
+  const cqp_schedule_options schedule = {.size = sizeof(schedule),
+                                         .policy = "asap",
+                                         .max_drives = 1,
+                                         .max_readouts = 1};
+  cqp_context context = NULL;
+  cqp_module module = NULL;
+  assert(cqp_context_acquire(&context) == CQP_OK);
+  assert(cqp_module_build_packed(context, words, sizeof(words) / sizeof(*words),
+                                 &inputs, &module) == CQP_OK);
+  cqp_context_release(context);
+  assert(cqp_module_schedule(module, &schedule) == CQP_OK);
+
+  const int64_t mode = 0;
+  const int64_t levels = 2;
+  const double scale = 1.0;
+  cqp_cpu_program_options options = {
+      .size = sizeof(options),
+      .version = CQP_CPU_SIMULATION_VERSION,
+      .modes = {&mode, 1},
+      .level_counts = {&levels, 1},
+      .drive_scale_rad_per_ns = {&scale, 1},
+  };
+  cqp_complex_f64 density[4] = {{0}};
+  size_t dimension = 0;
+  assert(cqp_module_simulate_cpu(module, &options, density, 3, &dimension) ==
+         CQP_ERR_INVALID_VALUE);
+  assert(dimension == 0);
+  assert(cqp_module_simulate_cpu(module, &options, density, 4, &dimension) ==
+         CQP_OK);
+  assert(dimension == 2 && fabs(density[3].real - 0.5) < 1e-9);
+
+  cqp_final_drive_tone_table tones = {0};
+  assert(cqp_module_final_drive_tones(module, NULL, 0, &tones) == CQP_ERR_ABI);
+  tones.size = sizeof(tones);
+  assert(cqp_module_final_drive_tones(module, NULL, 0, &tones) == CQP_OK);
+  assert(tones.count == 1 && !tones.tones_on_branches);
+  assert(tones.tones[0].qudit == 0 && tones.tones[0].frequency_hz == frequency);
+  cqp_buffer_free(tones.storage);
+
+  cqp_complex_f64 ket[] = {{1.0, 0.0}, {0}};
+  double threshold = 0.25;
+  uint64_t random = 42;
+  assert(cqp_module_evolve_cpu_trajectory(module, &options, ket, 1, &threshold,
+                                          &random) == CQP_ERR_INVALID_VALUE);
+  assert(ket[0].real == 1.0 && threshold == 0.25 && random == 42);
+  assert(cqp_module_evolve_cpu_trajectory(module, &options, ket, 2, &threshold,
+                                          &random) == CQP_OK);
+  const double excited =
+      ket[1].real * ket[1].real + ket[1].imaginary * ket[1].imaginary;
+  assert(fabs(excited - density[3].real) < 1e-8);
+  assert(threshold == 0.25 && random == 42);
+
+  const double t1_ns = 40.0;
+  const cqp_complex_f64 ground[] = {{1.0, 0.0}, {0}};
+  const cqp_span_complex_f64 initial = {ground, 2};
+  options.t1_ns = (cqp_span_f64){&t1_ns, 1};
+  cqp_cpu_first_jumps jumps = {0};
+  assert(cqp_module_cpu_trajectory_first_jumps(module, &options, initial,
+                                               &jumps) == CQP_ERR_ABI);
+  jumps.size = sizeof(jumps);
+  assert(cqp_module_cpu_trajectory_first_jumps(module, &options, initial,
+                                               &jumps) == CQP_OK);
+  assert(jumps.count == 1 && jumps.channels[0].mode == 0);
+  assert(jumps.channels[0].kind == CQP_CPU_JUMP_DECAY);
+  assert(jumps.channels[0].probability > 0.0 &&
+         jumps.channels[0].probability < 1.0);
+  cqp_buffer_free(jumps.storage);
+  cqp_module_free(module);
+}
+
 static void check_gpu_runtime_bounds(void) {
   cqp_gpu_runtime runtime = NULL;
   const char marker[] = "caller data";
@@ -278,6 +404,18 @@ static void check_modules(void) {
   assert(strstr((const char *)controller.data, "cudaq-pulse.controller/1"));
   cqp_buffer_free(controller);
 
+  assert(cqp_export_controller_v2(first, &export, &controller, &controller) ==
+         CQP_ERR_INVALID_VALUE);
+  assert(controller.data == NULL && controller.size == 0);
+  cqp_buffer places = {0};
+  assert(cqp_export_controller_v2(first, &export, &controller, &places) ==
+         CQP_OK);
+  assert(strstr((const char *)controller.data, "cudaq-pulse.controller/2"));
+  assert(strstr((const char *)controller.data, "\"events\":[]"));
+  assert(places.data == NULL && places.size == 0);
+  cqp_buffer_free(controller);
+  cqp_buffer_free(places);
+
   cqp_buffer emulator = {0};
   assert(cqp_export_emulator(first, &export, -2, &emulator) ==
          CQP_ERR_INVALID_VALUE);
@@ -411,6 +549,43 @@ static void check_simulation_stops(void) {
          sites.rows[0].body_end == 1 && sites.rows[0].subtree_end == 1);
   cqp_buffer_free(sites.storage);
 
+  cqp_site_tone_table tones = {.size =
+                                   offsetof(cqp_site_tone_table, tone_amounts)};
+  assert(cqp_module_site_tree_with_tones(module, &tones) == CQP_ERR_ABI);
+  tones.size = sizeof(tones);
+  assert(cqp_module_site_tree_with_tones(module, &tones) == CQP_OK);
+  assert(tones.sites.row_count == 1 && tones.sites.rows[0].tone == 0);
+  assert(isnan(tones.tone_amounts[0]));
+  cqp_buffer_free(tones.sites.storage);
+
+  cqp_timing_table timing = {.size = offsetof(cqp_timing_table, line_lists)};
+  assert(cqp_module_timing(module, &timing) == CQP_ERR_ABI);
+  timing.size = sizeof(timing);
+  assert(cqp_module_timing(module, &timing) == CQP_OK);
+  assert(timing.line_count == 1 && timing.lines[0].qudit == 3 &&
+         timing.lines[0].latest_end == 30);
+  assert(timing.break_count == 0 && timing.loop_count == 0 &&
+         timing.reserved_count == 0);
+  cqp_buffer_free(timing.storage);
+
+  cqp_buffer places = {0};
+  assert(cqp_module_line_places(module, NULL) == CQP_ERR_INVALID_VALUE);
+  assert(cqp_module_line_places(module, &places) == CQP_OK);
+  assert(places.size == sizeof(int64_t) && places.data);
+  assert(((const int64_t *)places.data)[0] == 0);
+  cqp_buffer_free(places);
+
+  cqp_buffer detail = {0};
+  assert(cqp_module_controller_detail(module, 1, &detail) ==
+         CQP_ERR_INVALID_VALUE);
+  assert(detail.data == NULL && detail.size == 0);
+  assert(cqp_module_controller_detail(module, 0, &detail) == CQP_OK);
+  assert(strstr(detail.data, "\"qudit\":3"));
+  assert(strstr(detail.data, "\"role\":\"readout\""));
+  assert(strstr(detail.data, "\"start_cycles\":10"));
+  assert(strstr(detail.data, "\"duration_cycles\":20"));
+  cqp_buffer_free(detail);
+
   cqp_controller_limits limits = {
       .size = offsetof(cqp_controller_limits, max_amplitude),
       .samples_num = 1,
@@ -532,6 +707,52 @@ static void check_simulation_stops(void) {
   assert(expectation->qudits.size == 1 && expectation->qudits.data[0] == 3);
   assert(expectation->start_cycles == 30);
   cqp_buffer_free(expectations.storage);
+}
+
+static void check_acquisition_windows(void) {
+  const char ir[] =
+      "module attributes {pulse.qudit_count = 4 : i64} {"
+      "  func.func @main() {"
+      "    %q = pulse.qudit_alloc {qudit = 3 : i64} : !pulse.qudit"
+      "    %line, %tone = pulse.get_readout_line %q {frequency_hz = 7.0e9 : "
+      "f64}"
+      "      : (!pulse.qudit) -> (!pulse.readout_line, !pulse.tone)"
+      "    %duration = arith.constant 16 : i64"
+      "    %length = arith.constant 8 : i64"
+      "    %early = arith.constant 4 : i64"
+      "    %late = arith.constant 20 : i64"
+      "    %zero = arith.constant 0.0 : f64"
+      "    %one = arith.constant 1.0 : f64"
+      "    %amp = arith.constant 0.1 : f64"
+      "    %wave = pulse.square %duration, %amp, %zero :"
+      "      i64, f64, f64 -> !pulse.waveform"
+      "    %weights = pulse.square %length, %one, %zero :"
+      "      i64, f64, f64 -> !pulse.waveform"
+      "    %line2, %tone2, %probe = pulse.probe %line, %wave, %tone"
+      "      <{duration_cycles = 16 : i64, start_cycles = 10 : i64}> :"
+      "      !pulse.readout_line, !pulse.waveform, !pulse.tone ->"
+      "      !pulse.readout_line, !pulse.tone, !pulse.probe"
+      "    %m1 = pulse.acquire %probe, %early, %weights"
+      "      levels(%zero, %zero, %zero, %one, %zero, %zero) :"
+      "      i64 -> !pulse.measurement"
+      "    %m2 = pulse.acquire %probe, %late, %weights"
+      "      levels(%zero, %zero, %zero, %one, %zero, %zero) :"
+      "      i64 -> !pulse.measurement"
+      "    return"
+      "  }"
+      "}";
+  cqp_module module = NULL;
+  assert(cqp_module_read(ir, sizeof(ir) - 1, NULL, &module) == CQP_OK);
+  cqp_acquisition_window_table windows = {0};
+  assert(cqp_module_acquisition_windows(module, &windows) == CQP_ERR_ABI);
+  windows.size = sizeof(windows);
+  assert(cqp_module_acquisition_windows(module, &windows) == CQP_OK);
+  cqp_module_free(module);
+
+  assert(windows.window_count == 2 && windows.round_count == 0);
+  assert(windows.windows[0].qudit == 3 && windows.windows[0].end == 22);
+  assert(windows.windows[1].qudit == 3 && windows.windows[1].end == 38);
+  cqp_buffer_free(windows.storage);
 }
 
 static void check_unclocked_alignment(void) {
@@ -898,6 +1119,96 @@ static void check_loaded_arguments(void) {
   cqp_module_free(placed);
 }
 
+static void check_calibration_definitions(void) {
+  const char ir[] =
+      "module {"
+      "  func.func @x(%amp: f64, %q: !pulse.qudit) attributes "
+      "      {pulse.schedule_state = #pulse.schedule_state<timed>} {"
+      "    %n = arith.constant 40 : i64"
+      "    %zero = arith.constant 0.0 : f64"
+      "    %d, %t = pulse.get_drive_line %q :"
+      "      (!pulse.qudit) -> (!pulse.drive_line, !pulse.tone)"
+      "    %w = pulse.square %n, %amp, %zero :"
+      "      i64, f64, f64 -> !pulse.waveform"
+      "    %d1, %t1 = pulse.drive %d, %w, %t"
+      "      <{duration_cycles = 40 : i64, start_cycles = 0 : i64}> :"
+      "      !pulse.drive_line, !pulse.waveform, !pulse.tone ->"
+      "      !pulse.drive_line, !pulse.tone"
+      "    return"
+      "  }"
+      "}";
+  const cqp_load_definition definition = {
+      .name = {"x", 1},
+      .module = {ir, sizeof(ir) - 1},
+  };
+  assert(cqp_check_calibration_definition(&definition, 0.0) ==
+         CQP_ERR_INVALID_VALUE);
+  assert(cqp_check_calibration_definition(&definition, 2.0) == CQP_OK);
+
+  cqp_buffer signature = {0};
+  cqp_load_qudit_lines lines = {.drive = 2};
+  assert(cqp_calibration_definition_signature(
+             &definition, &lines, 1, &signature) == CQP_ERR_INVALID_VALUE);
+  assert(signature.data == NULL && signature.size == 0);
+  lines.drive = 1;
+  assert(cqp_calibration_definition_signature(&definition, &lines, 1,
+                                              &signature) == CQP_OK);
+  // The returned byte span is not NUL-terminated.
+  char json[256];
+  assert(signature.size < sizeof(json));
+  memcpy(json, signature.data, signature.size);
+  json[signature.size] = '\0';
+  cqp_buffer_free(signature);
+  assert(strstr(json, "\"values\":[[\"amp\",\"f64\",0]]"));
+  assert(strstr(json, "\"qudits\":[[true,false]]"));
+  assert(strstr(json, "\"readouts\":0"));
+}
+
+static void check_loaded_names(void) {
+  const char ir[] =
+      "!d = !pulse.drive_line\n"
+      "!t = !pulse.tone\n"
+      "module attributes {classical.links = {"
+      "  \"10\" = {name = \"slow\"}, \"2\" = {name = \"fast\"}}} {"
+      "  func.func private @alpha(%d: !d, %t: !t) -> (!d, !t) {"
+      "    return %d, %t : !d, !t"
+      "  }"
+      "  func.func private @beta(%d: !d, %t: !t) -> (!d, !t) {"
+      "    return %d, %t : !d, !t"
+      "  }"
+      "  func.func @main(%q: !pulse.qudit) {"
+      "    %d, %t = pulse.get_drive_line %q : (!pulse.qudit) -> (!d, !t)"
+      "    %d1, %t1 = pulse.call @beta(%d, %t) : (!d, !t) -> (!d, !t)"
+      "    %d2, %t2 = pulse.call @alpha(%d1, %t1) : (!d, !t) -> (!d, !t)"
+      "    %d3, %t3 = pulse.call @beta(%d2, %t2) : (!d, !t) -> (!d, !t)"
+      "    return"
+      "  }"
+      "}";
+  cqp_module source = NULL;
+  assert(cqp_module_read(ir, sizeof(ir) - 1, NULL, &source) == CQP_OK);
+
+  cqp_held_call_table calls = {0};
+  assert(cqp_module_held_calls(source, &calls) == CQP_ERR_ABI);
+  calls.size = sizeof(calls);
+  assert(cqp_module_held_calls(source, &calls) == CQP_OK);
+  cqp_link_name_table links = {.size = sizeof(links)};
+  assert(cqp_module_link_names(NULL, &links) == CQP_ERR_INVALID_VALUE);
+  assert(links.count == 0 && links.storage.data == NULL);
+  assert(cqp_module_link_names(source, &links) == CQP_OK);
+  cqp_module_free(source);
+
+  assert(calls.count == 2 && calls.names[0].size == 4 &&
+         strcmp(calls.names[0].data, "beta") == 0 && calls.names[1].size == 5 &&
+         strcmp(calls.names[1].data, "alpha") == 0);
+  assert(links.count == 2 && links.names[0].id == 2 && links.names[1].id == 10);
+  assert(links.names[0].name.size == 4 &&
+         strcmp(links.names[0].name.data, "fast") == 0);
+  assert(links.names[1].name.size == 4 &&
+         strcmp(links.names[1].name.data, "slow") == 0);
+  cqp_buffer_free(calls.storage);
+  cqp_buffer_free(links.storage);
+}
+
 static void check_classical_declarations(void) {
   const char ir[] =
       "module attributes {pulse.coupling_lines} {"
@@ -931,6 +1242,10 @@ static void check_classical_declarations(void) {
          CQP_ERR_INVALID_VALUE);
   assert(!metadata.data && !metadata.size);
 
+  cqp_segment_table segments = {.size = sizeof(segments)};
+  assert(cqp_module_segments(source, &segments) == CQP_ERR_UNSUPPORTED);
+  assert(segments.count == 0 && segments.storage.data == NULL);
+
   cqp_classical_declaration_table view = {0};
   assert(cqp_module_classical_declarations(source, &view) == CQP_ERR_ABI);
   view.size = sizeof(view);
@@ -956,6 +1271,55 @@ static void check_classical_declarations(void) {
   assert(strcmp(random->latency_mode.data, "bounded") == 0 &&
          strcmp(random->submission_policy.data, "eager") == 0);
   cqp_buffer_free(view.storage);
+}
+
+static void check_classical_segments(void) {
+  const char ir[] =
+      "module attributes {pulse.control_system ="
+      "    #pulse.control_system<clock_period_fs = 500000>,"
+      "  pulse.qudit_count = 2 : i64} {"
+      "  classical.callable @waited {args = [\"bits:1\"], device = 0 : i64,"
+      "    dispatch_key = 2283663265 : i64, latency_max_ns = 200.0 : f64,"
+      "    latency_min_ns = 0.0 : f64, latency_nominal_ns = 200.0 : f64,"
+      "    mode = \"blocking\", results = [\"bits:1\"], submit = \"eager\"}"
+      "  func.func @main() attributes {"
+      "      pulse.schedule_state = #pulse.schedule_state<timed>} {"
+      "    %q = pulse.qudit_alloc {qudit = 1 : i64} : !pulse.qudit"
+      "    %r, %t = pulse.get_readout_line %q {frequency_hz = 5.1e9 : f64} :"
+      "      (!pulse.qudit) -> (!pulse.readout_line, !pulse.tone)"
+      "    %n = arith.constant 400 : i64"
+      "    %a = arith.constant 0.05 : f64"
+      "    %z = arith.constant 0.0 : f64"
+      "    %w = pulse.square %n, %a, %z : i64, f64, f64 -> !pulse.waveform"
+      "    %r1, %t1, %m = pulse.readout %r, %w, %t, iq"
+      "      <{duration_cycles = 400 : i64, start_cycles = 0 : i64}> :"
+      "      !pulse.readout_line, !pulse.waveform, !pulse.tone ->"
+      "      !pulse.readout_line, !pulse.tone, !pulse.measurement"
+      "    %l = classical.get_link {device = 0 : i64} : !classical.link"
+      "    %l1, %f = classical.submit %l, @waited(%m)"
+      "      <{duration_cycles = 8 : i64, start_cycles = 400 : i64}>"
+      "      {classical.budget_cycles = 416 : i64, classical.device = 0 : i64,"
+      "       classical.eager, classical.slots = 64 : i64,"
+      "       classical.submit_cycles = 8 : i64} :"
+      "      (!pulse.measurement) -> (!classical.link, !classical.future)"
+      "    %answer = classical.wait %f, @waited"
+      "      <{duration_cycles = 0 : i64, start_cycles = 824 : i64}>"
+      "      {classical.blocking, classical.device = 0 : i64} : i1"
+      "    return"
+      "  }"
+      "}";
+  cqp_module module = NULL;
+  assert(cqp_module_read(ir, sizeof(ir) - 1, NULL, &module) == CQP_OK);
+  cqp_segment_table table = {.size = sizeof(table)};
+  assert(cqp_module_segments(module, &table) == CQP_OK);
+  cqp_module_free(module);
+  assert(table.count == 1 && table.strings.count == 1);
+  const cqp_segment *segment = &table.segments[0];
+  assert(segment->kind == 0 && strcmp(table.strings.bytes, "answer") == 0);
+  assert(segment->start == 824 && segment->line_or_link == 0 &&
+         segment->previous == 0 && segment->lowest == 0 &&
+         segment->highest == -1);
+  cqp_buffer_free(table.storage);
 }
 
 static void check_wire(void) {
@@ -1119,13 +1483,19 @@ static void check_idle_pump_carrier_and_line_identity(void) {
 int main(void) {
   check_modules();
   check_concurrent_builds();
+  check_dense_cpu_simulation();
+  check_scheduled_cpu_simulation();
   check_gpu_runtime_bounds();
   check_simulation_stops();
+  check_acquisition_windows();
   check_unclocked_alignment();
   check_instruction_detail();
   check_outcome_forwarding();
   check_loaded_arguments();
+  check_calibration_definitions();
+  check_loaded_names();
   check_classical_declarations();
+  check_classical_segments();
   check_waveform_sample_offset();
   check_wire();
   check_idle_pump_carrier_and_line_identity();

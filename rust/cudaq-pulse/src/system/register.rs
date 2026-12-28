@@ -147,6 +147,13 @@ pub enum RegisterCompileError {
         /// Physical carriers in the other system's logical order.
         found_layout: Vec<i64>,
     },
+    /// A caller-supplied quantum system mismatch diagnostic.
+    MismatchDiagnostic {
+        /// Summary of the mismatch.
+        message: String,
+        /// Details in reporting order.
+        problems: Vec<Problem>,
+    },
     /// The register's quantum system could not supply a target.
     Target(SystemError),
     /// The bare kernel failed while recording operations.
@@ -168,10 +175,11 @@ impl RegisterCompileError {
         }
     }
 
-    /// Return validation problems from deriving the register's target.
+    /// Return validation problems from target inference or a supplied mismatch.
     #[doc = include_str!("../python_links/system/RegisterCompileError/problems.md")]
     pub fn problems(&self) -> &[Problem] {
         match self {
+            Self::MismatchDiagnostic { problems, .. } => problems,
             Self::Target(error) => error.problems(),
             _ => &[],
         }
@@ -206,6 +214,10 @@ impl fmt::Display for RegisterCompileError {
                     )?;
                 }
                 f.write_str("; pass handles of one quantum system")
+            }
+            Self::MismatchDiagnostic { message, problems } => {
+                f.write_str(message)?;
+                super::write_problem_lines(f, problems.len(), problems.iter())
             }
             Self::Target(error) => {
                 write!(f, "could not derive the register's compile target: {error}")
@@ -247,7 +259,10 @@ impl std::error::Error for RegisterCompileError {
         match self {
             Self::Target(error) => Some(error),
             Self::Record(error) => Some(error),
-            Self::NoQudits | Self::MixedSystems { .. } | Self::TargetMismatch => None,
+            Self::NoQudits
+            | Self::MixedSystems { .. }
+            | Self::MismatchDiagnostic { .. }
+            | Self::TargetMismatch => None,
             Self::Compile(error) => Some(error),
         }
     }

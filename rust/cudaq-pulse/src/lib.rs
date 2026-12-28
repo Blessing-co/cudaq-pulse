@@ -24,6 +24,10 @@ pub mod __rt;
 /// names such as `qudit`, `drive_line`, `square`, `drive` and `readout`
 /// are reserved inside this form. Use qualified calls for ordinary Rust functions.
 ///
+/// For a typed shot return, spell the outer type as `BuildResult<T>` or
+/// `Result<T, BuildError>`. The macro uses that signature to generate a
+/// [`ReturningKernel`], and `T` can name a Rust type alias.
+///
 /// ```
 /// use cudaq_pulse::{BuildResult, kernel};
 ///

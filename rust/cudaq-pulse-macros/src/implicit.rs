@@ -38,23 +38,14 @@ pub(super) fn wrap(
         ),
         ReturnType::Type(_, ty) => (ty.as_ref().clone(), body.as_ref().clone()),
     };
-    let unit_result = matches!(function.sig.output, ReturnType::Default);
-    let (record, kernel_type) = match result_value(&function.sig.output) {
-        Some(value) if !matches!(value, Type::Tuple(tuple) if tuple.elems.is_empty()) => (
+    let (record, kernel_type) = match returned_type(&function.sig.output) {
+        Some(value) => (
             quote::quote!(::cudaq_pulse::__rt::record_returning),
             quote::quote!(::cudaq_pulse::ReturningKernel<#lifetime, #value>),
         ),
-        Some(_) => (
-            quote::quote!(::cudaq_pulse::__rt::record),
-            quote::quote!(::cudaq_pulse::Kernel<#lifetime>),
-        ),
-        None if unit_result => (
-            quote::quote!(::cudaq_pulse::__rt::record),
-            quote::quote!(::cudaq_pulse::Kernel<#lifetime>),
-        ),
         None => (
-            quote::quote!(<#output as ::cudaq_pulse::__rt::AliasedKernelResult>::record),
-            quote::quote!(<#output as ::cudaq_pulse::__rt::AliasedKernelResult>::Recorded<#lifetime>),
+            quote::quote!(::cudaq_pulse::__rt::record),
+            quote::quote!(::cudaq_pulse::Kernel<#lifetime>),
         ),
     };
     let span = name.span();
@@ -84,7 +75,7 @@ pub(super) fn wrap(
     function.sig.output = parse_quote!(-> ::cudaq_pulse::BuildResult<#kernel_type>);
 }
 
-fn result_value(output: &ReturnType) -> Option<&Type> {
+fn returned_type(output: &ReturnType) -> Option<&Type> {
     let ReturnType::Type(_, output) = output else {
         return None;
     };
@@ -101,7 +92,7 @@ fn result_value(output: &ReturnType) -> Option<&Type> {
     let GenericArgument::Type(value) = arguments.args.first()? else {
         return None;
     };
-    Some(value)
+    (!matches!(value, Type::Tuple(tuple) if tuple.elems.is_empty())).then_some(value)
 }
 
 fn is_f64_literal(expression: &Expr) -> bool {

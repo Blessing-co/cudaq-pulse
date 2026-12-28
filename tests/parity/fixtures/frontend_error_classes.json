@@ -333,13 +333,31 @@
     "status": "pending"
   },
   "cudaq_pulse.kernel._emitter._UndefinedLocalError": {
-    "status": "pending"
+    "status": "done",
+    "rust": [
+      {
+        "path": "cudaq_pulse::kernel",
+        "test": "rust/cudaq-pulse/src/lib.rs::measured branch local compile-fail doctest"
+      }
+    ]
   },
   "cudaq_pulse.kernel._host_state.ChangesStateError": {
-    "status": "pending"
+    "status": "done",
+    "rust": [
+      {
+        "path": "cudaq_pulse::kernel",
+        "test": "rust/cudaq-pulse/src/kernel_macro_corpus.rs::host_helpers_preserve_recorded_and_expanded_loop_semantics"
+      }
+    ]
   },
   "cudaq_pulse.kernel._kept_slots.CrossingError": {
-    "status": "pending"
+    "status": "done",
+    "rust": [
+      {
+        "path": "cudaq_pulse::kernel",
+        "test": "rust/cudaq-pulse/src/kernel_macro_corpus.rs::crossed_line_slots_preserve_python_channels_and_durations"
+      }
+    ]
   },
   "cudaq_pulse.kernel._kernel._QuditTwiceError": {
     "status": "done",
@@ -351,7 +369,13 @@
     ]
   },
   "cudaq_pulse.kernel._settled.EnteringResultError": {
-    "status": "pending"
+    "status": "done",
+    "rust": [
+      {
+        "path": "cudaq_pulse::kernel",
+        "test": "rust/cudaq-pulse/src/kernel_macro_corpus.rs::settled_rebound_aliases_match_python_for_every_readout_outcome"
+      }
+    ]
   },
   "cudaq_pulse.kernel._unit_warnings.UnitWarning": {
     "status": "done",
