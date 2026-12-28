@@ -10,9 +10,7 @@ use super::{
 };
 use crate::{
     Detail, DetailCondition, Error, ErrorKind, Kernel, LineRole, PulseKind, Site, SiteKind,
-    SiteLineRole, SiteTree, Target,
-    controller::LinkUsage,
-    module::{ControlAttributes, independent_timelines},
+    SiteLineRole, SiteTree, Target, controller::LinkUsage, module::ControlAttributes,
 };
 
 pub(super) mod limits;
@@ -208,6 +206,9 @@ impl Scheduled {
         )?;
         let loops = placement.loop_rows(&lines)?;
         let detectors = summarize_detectors(self.target(), &lines)?;
+        let sliding = segments
+            && !self.module.classical_declarations()?.is_empty()
+            && self.module.has_sliding_lane_timing()?;
         let mut window = if !rolled || placement.events <= MAX_DETAIL_EVENTS {
             LaneWindow::Expanded
         } else if !timing.exact() {
@@ -219,7 +220,7 @@ impl Scheduled {
             .then(|| self.module.summary_detail(false, segments))
             .transpose()?;
         let timed = expanded.as_ref().unwrap_or(&detail);
-        if segments && lanes_slide(timed) {
+        if sliding {
             window = LaneWindow::Sliding;
         }
         let [drive, readout] = summarize_lanes(timed, &tree, self.target(), window)?;
@@ -558,21 +559,6 @@ enum LaneWindow<'a> {
     Sliding,
     Expanded,
     FirstRound { period: i64, sites: &'a [Site] },
-}
-
-fn lanes_slide(detail: &Detail) -> bool {
-    [PulseKind::Drive, PulseKind::Readout]
-        .into_iter()
-        .any(|kind| {
-            independent_timelines(
-                detail.lines.len(),
-                detail
-                    .pulses
-                    .iter()
-                    .filter(|pulse| pulse.kind == kind)
-                    .map(|pulse| Some((pulse.line?, detail.event_segment(pulse.index)?))),
-            )
-        })
 }
 
 fn isolated_round<'a>(tree: &'a SiteTree, loops: &[ScheduleLoopUsage]) -> Option<LaneWindow<'a>> {

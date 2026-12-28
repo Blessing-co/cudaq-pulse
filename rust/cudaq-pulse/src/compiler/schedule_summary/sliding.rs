@@ -548,6 +548,7 @@ mod tests {
                 .has_bounded_sliding_lanes([Some(3), None])
                 .unwrap()
         );
+        assert!(program.module.has_sliding_lane_timing().unwrap());
         assert!(
             crate::controller::check(&program, None)
                 .unwrap()

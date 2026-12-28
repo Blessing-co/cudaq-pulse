@@ -122,24 +122,22 @@ impl Module {
         limits: [Option<i64>; 2],
     ) -> Result<bool, Error> {
         let summary = self.timed_detail(TimedSummary::LinePeriods)?;
-        let mut sliding = false;
-        for (limit, kind) in limits.into_iter().zip(["drive", "readout"]) {
-            if limit.is_none() {
-                continue;
-            }
-            let events = || summary.events.iter().filter(|event| event.kind == kind);
-            if events().any(|event| event.timing.end.is_none() || event.line.is_none()) {
+        let include = limits.map(|limit| limit.is_some());
+        for (included, kind) in include.into_iter().zip(["drive", "readout"]) {
+            if included
+                && summary.events.iter().any(|event| {
+                    event.kind == kind && (event.timing.end.is_none() || event.line.is_none())
+                })
+            {
                 return Ok(false);
             }
-            sliding |= independent_timelines(
-                summary.lines.len(),
-                events().map(|event| {
-                    let line = usize::try_from(event.line?).ok()?;
-                    Some((line, event.segment))
-                }),
-            );
         }
-        Ok(sliding && fits_sliding_budget(&summary.repeats))
+        Ok(summary.sliding_lanes(include) && fits_sliding_budget(&summary.repeats))
+    }
+
+    pub(crate) fn has_sliding_lane_timing(&self) -> Result<bool, Error> {
+        let summary = self.timed_detail(TimedSummary::LinePeriods)?;
+        Ok(summary.sliding_lanes([true, true]))
     }
 
     fn timed_detail(&self, summary: TimedSummary) -> Result<TimedDetail, Error> {
@@ -153,6 +151,27 @@ impl Module {
             };
         let (raw, storage) = self.native_detail(flags)?;
         copy_timed_detail(&raw, &storage, summary)
+    }
+}
+
+impl TimedDetail {
+    fn sliding_lanes(&self, include: [bool; 2]) -> bool {
+        include
+            .into_iter()
+            .zip(["drive", "readout"])
+            .any(|(included, kind)| {
+                included
+                    && independent_timelines(
+                        self.lines.len(),
+                        self.events
+                            .iter()
+                            .filter(|event| event.kind == kind)
+                            .map(|event| {
+                                let line = usize::try_from(event.line?).ok()?;
+                                Some((line, event.segment))
+                            }),
+                    )
+            })
     }
 }
 
