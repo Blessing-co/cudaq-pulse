@@ -586,6 +586,7 @@ pub enum IdleWindowStatus {
     /// A synchronization starts the next iteration before the fill can be written.
     ToneChangesNextRound,
     /// The reshaped candidate exceeded the authored timing comparison limit.
+    #[doc = include_str!("../python_links/compiler/IdleWindowStatus/AuthoredTimingUncompared.md")]
     AuthoredTimingUncompared,
     /// Another carrier used by the fill is busy during part of the window.
     OtherCarrierBusy(i64),
