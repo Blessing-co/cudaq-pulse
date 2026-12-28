@@ -128,7 +128,8 @@ ForeignModule readForeign(const std::string &data, const Reading &options) {
     auto program = readWithContext(
         SharedContextPool::acquireForLoad(requireCoupled), data, !resolve);
     if (resolve && !resolveDefinitionsIn(*program.module, options.definitions,
-                                         options.entry, options.lines))
+                                         options.entry, options.lines,
+                                         /*keepParsed=*/true))
       loader::verify(*program.module);
     return program;
   };

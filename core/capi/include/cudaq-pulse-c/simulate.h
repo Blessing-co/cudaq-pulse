@@ -173,7 +173,7 @@ typedef struct {
   /* Optional couplings that replace the program's exchange terms. */
   const cqp_exchange_coupling *exchange_couplings;
   size_t exchange_coupling_count;
-  /* Optional simulation frame frequencies indexed by physical carrier.
+  /* Optional simulation reference frequencies indexed by physical carrier.
    * Drive tones keep their frequencies from compilation. */
   cqp_span_f64 qudit_frequency_hz;
   /* Optional CPU tuning for individual carriers driven at baseband on their

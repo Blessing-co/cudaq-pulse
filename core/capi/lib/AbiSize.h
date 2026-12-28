@@ -6,7 +6,12 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
+#include <limits>
+#include <span>
+#include <stdexcept>
+#include <string>
 #include <type_traits>
 
 namespace cudaq_pulse::capi {
@@ -27,6 +32,20 @@ void storeSizedOutput(T *out, const T &value, std::size_t capacity) noexcept {
     *out = value;
   else
     std::memcpy(out, &value, std::min(capacity, sizeof(T)));
+}
+
+template <typename T>
+std::span<const T> inputSpan(const T *data, std::size_t count,
+                             const char *name) {
+  if (!count)
+    return {};
+  if (!data)
+    throw std::invalid_argument(std::string(name) + " must be provided");
+  auto maxCount = std::numeric_limits<std::ptrdiff_t>::max() / sizeof(T);
+  if (count > maxCount || reinterpret_cast<std::uintptr_t>(data) % alignof(T))
+    throw std::invalid_argument(std::string(name) +
+                                " must be an aligned input span of valid size");
+  return {data, count};
 }
 
 } // namespace cudaq_pulse::capi

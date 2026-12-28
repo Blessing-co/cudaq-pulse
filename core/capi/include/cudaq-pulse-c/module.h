@@ -92,6 +92,13 @@ CQP_API cqp_status cqp_module_schedule(cqp_module module,
  * for same-timing definition swaps. The caller owns a non-NULL snapshot. */
 CQP_API cqp_status cqp_module_schedule_with_placed(
     cqp_module module, const cqp_schedule_options *options, cqp_module *placed);
+/* Consume an exclusively owned handle in *module and schedule it. On success,
+ * ownership returns through *module. On failure, *module is NULL and the old
+ * handle is freed. A separate placed output can retain a loaded call snapshot.
+ */
+CQP_API cqp_status cqp_module_schedule_owned(
+    cqp_module *module, const cqp_schedule_options *options,
+    cqp_module *placed);
 
 typedef enum {
   CQP_RESULT_WAIT_DRIVE = 0,
@@ -135,6 +142,8 @@ CQP_API cqp_status cqp_module_apply_loaded_line_delays(cqp_module module,
 /* Clone a fixed schedule and place the recorded fills at their absolute
  * times. Reading fills require the base to hold their synchronized lines.
  * A reading fill can submit classical requests without taking the answers.
+ * In a single fixed-period drive loop, a same-round window in the first
+ * round places its one ordinary drive in the retained body for every round.
  * The caller owns the result. */
 CQP_API cqp_status cqp_module_insert_idle_fills(cqp_module module,
                                                 const cqp_idle_fill *fills,

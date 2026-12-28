@@ -76,6 +76,7 @@
     cqp_module_root_event_count;
     cqp_module_run_passes;
     cqp_module_schedule;
+    cqp_module_schedule_owned;
     cqp_module_schedule_with_placed;
     cqp_module_segments;
     cqp_module_serialize;

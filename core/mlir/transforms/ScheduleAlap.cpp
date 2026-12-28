@@ -39,6 +39,7 @@
 // enclosing schedule. Once that is placed, the block's ops are moved to
 // their place in it and the block is inlined.
 
+#include "cudaq-pulse/Analysis/DiagnosticCode.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/Support/CheckedArithmetic.h"
@@ -17140,20 +17141,23 @@ static mlir::LogicalResult checkBudget(mlir::Operation *root,
                                        int64_t budget, int64_t latency) {
   auto [stretch, unbounded] = stretchIn(root);
   if (unbounded && mlir::isa<classical::WaitOp>(unbounded))
-    return unbounded->emitError()
+    return cudaq_pulse::withFailureCode(unbounded->emitError(),
+                                        cudaq_pulse::PassFailure::Timing)
            << what << " has max_duration_cycles=" << budget
            << ", but it waits for an answer of a blocking classical function, "
               "which has no bound; use latency_mode=\"bounded\" or "
               "\"timeout\", or drop max_duration_cycles";
   if (unbounded)
-    return unbounded->emitError()
+    return cudaq_pulse::withFailureCode(unbounded->emitError(),
+                                        cudaq_pulse::PassFailure::Timing)
            << what << " has max_duration_cycles=" << budget
            << ", but this wait in it has no highest length; bound it with "
               "wait(..., bounds=(lowest, highest)), or drop "
               "max_duration_cycles";
   if (length + stretch <= budget)
     return mlir::success();
-  auto diagnostic = at->emitError()
+  auto diagnostic = cudaq_pulse::withFailureCode(
+                        at->emitError(), cudaq_pulse::PassFailure::Timing)
                     << what << " takes " << (stretch ? "up to " : "")
                     << length + stretch << " cycles";
   if (stretch)
@@ -18742,10 +18746,13 @@ static mlir::LogicalResult scheduleFunction(mlir::func::FuncOp function,
   if (resources.enabled) {
     auto blocks = outermostBlocks(function.getBody());
     if (!blocks.empty())
-      return blocks.front().emitError(
-          "resource-constrained scheduling (rcp, alap_rcp) does not support "
-          "kernels with their own schedule yet; drop schedule= from the "
-          "called kernels, or flatten them with flatten_schedules=True");
+      return cudaq_pulse::withFailureCode(
+          blocks.front().emitError(
+              "resource-constrained scheduling (rcp, alap_rcp) does not "
+              "support "
+              "kernels with their own schedule yet; drop schedule= from the "
+              "called kernels, or flatten them with flatten_schedules=True"),
+          cudaq_pulse::PassFailure::ScheduleBlock);
   }
   mlir::FailureOr<bool> annotated = classical::annotateClassicalCalls(function);
   if (mlir::failed(annotated))

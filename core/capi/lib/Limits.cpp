@@ -25,11 +25,7 @@ namespace {
 
 template <typename T>
 std::span<const T> entries(const T *data, size_t count, const char *name) {
-  if (!count)
-    return {};
-  if (!data)
-    throw std::invalid_argument(std::string(name) + " must be provided");
-  return {data, count};
+  return capi::inputSpan(data, count, name);
 }
 
 std::set<std::pair<bool, int64_t>>

@@ -57,6 +57,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <thread>
 #include <tuple>
 #include <utility>
 
@@ -100,12 +101,15 @@ constexpr char kDefinitionCallsRefused[] = "packed: calls definitions by name";
                                               llvm::StringRef kernelName) {
   std::string why;
   {
-    mlir::ScopedDiagnosticHandler capture(op->getContext(),
-                                          [&](mlir::Diagnostic &diagnostic) {
-                                            if (why.empty())
-                                              why = diagnostic.str();
-                                            return mlir::success();
-                                          });
+    const auto owner = std::this_thread::get_id();
+    mlir::ScopedDiagnosticHandler capture(
+        op->getContext(), [&why, owner](mlir::Diagnostic &diagnostic) {
+          if (std::this_thread::get_id() != owner)
+            return mlir::failure();
+          if (why.empty())
+            why = diagnostic.str();
+          return mlir::success();
+        });
     if (mlir::succeeded(mlir::verify(op, /*verifyRecursively=*/false)))
       return;
   }
@@ -1308,6 +1312,7 @@ DecodedModule decodePacked(mlir::OpBuilder &opBuilder,
   // Classical calls: the declared functions by index, and the current
   // version of each link, created at function entry when first used.
   std::vector<classical::CallableOp> callables;
+  bool hasClassicalTimingOrigins = false;
   std::map<int64_t, mlir::Value> links;
   auto linkOf = [&](int64_t device) -> mlir::Value {
     auto it = links.find(device);
@@ -1477,7 +1482,7 @@ DecodedModule decodePacked(mlir::OpBuilder &opBuilder,
     auto positive = [&](int slot, const char *what) {
       if (literal(slot) && !(i2f(p[slot]) > 0.0)) [[unlikely]]
         rejectFloat(what, "must be positive", i2f(p[slot]), cur,
-                    PackedFailure::InvalidWaveform);
+                    PackedFailure::WrongArgument);
       return finite(slot, what);
     };
 
@@ -2785,6 +2790,8 @@ DecodedModule decodePacked(mlir::OpBuilder &opBuilder,
       llvm::StringRef results = llvm::StringRef(text).substr(
           static_cast<size_t>(p[9] + p[10]), static_cast<size_t>(p[11]));
       int64_t flags = p[3];
+      hasClassicalTimingOrigins |=
+          inputs.trackClassicalTimingOrigins && ((flags & 32) || reaction);
       static const char *modes[] = {"bounded", "timeout", "blocking"};
       if ((flags & 3) > 2)
         throw std::invalid_argument("packed: unknown latency mode");
@@ -2820,6 +2827,13 @@ DecodedModule decodePacked(mlir::OpBuilder &opBuilder,
           classical::FutureType::get(context), linkOf(device),
           mlir::FlatSymbolRefAttr::get(callable.getSymNameAttr()), args,
           /*start_cycles=*/{}, /*duration_cycles=*/{}, /*period_cycles=*/{});
+      if (hasClassicalTimingOrigins &&
+          (callable.getDeadlineNs() || callable.getReactionDeadlineNs())) {
+        const auto word = static_cast<uint64_t>(cur);
+        submit->setLoc(mlir::FileLineColLoc::get(
+            context, kPackedTimingOrigin, static_cast<uint32_t>(word >> 32),
+            static_cast<uint32_t>(word)));
+      }
       links[device] = submit.getUpdatedLink();
       bind(p[1], submit.getFuture());
       runTime = true;

@@ -72,6 +72,7 @@ _cqp_module_resolve_definitions
 _cqp_module_root_event_count
 _cqp_module_run_passes
 _cqp_module_schedule
+_cqp_module_schedule_owned
 _cqp_module_schedule_with_placed
 _cqp_module_segments
 _cqp_module_serialize

@@ -956,9 +956,8 @@ cqp_status cqp_module_classical_report(cqp_module module,
                            sizeof(cqp_classical_report::iterations);
     cqp_classical_report view{};
     view.size = prepare<end>(module, out);
-    if (depletion.size && !depletion.data)
-      throw std::invalid_argument("readout depletion values must be provided");
-    const std::span<const double> times(depletion.data, depletion.size);
+    const auto times =
+        capi::inputSpan(depletion.data, depletion.size, "readout depletion");
     if (std::any_of(times.begin(), times.end(), [](double value) {
           return !std::isfinite(value) || value < 0;
         }))

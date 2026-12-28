@@ -253,7 +253,7 @@ void checkUnclockedAlignment(const ControllerDetail &detail,
     }
   }
   if (!violations.empty())
-    throw ControllerLimitError(violations);
+    throw ControlSystemAlignmentError(violations);
 }
 
 void checkControllerRestrictions(mlir::ModuleOp module) {
