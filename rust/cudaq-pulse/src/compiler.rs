@@ -337,6 +337,7 @@ impl CompileError {
     /// A rolled pulse-length check reports the full counts from its compact
     /// summary. Diagnostics without a recognized limit contribute count-only
     /// entries. Other compilation failures return an empty list.
+    #[doc = include_str!("python_links/CompileError/controller_limits_exceeded.md")]
     pub fn controller_limits_exceeded(&self) -> Result<Vec<ScheduleLimitViolation>, Error> {
         match self {
             Self::Native { error, .. } => Ok(error.controller_limits_exceeded()),

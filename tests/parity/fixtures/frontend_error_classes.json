@@ -327,10 +327,22 @@
     ]
   },
   "cudaq_pulse.kernel._emitter._ChosenOperandError": {
-    "status": "pending"
+    "status": "done",
+    "rust": [
+      {
+        "path": "cudaq_pulse::kernel",
+        "test": "rust/cudaq-pulse/src/kernel_macro_corpus.rs::joins_a_local_assigned_in_both_recorded_arms"
+      }
+    ]
   },
   "cudaq_pulse.kernel._emitter._NotRollableError": {
-    "status": "pending"
+    "status": "done",
+    "rust": [
+      {
+        "path": "cudaq_pulse::kernel",
+        "test": "rust/cudaq-pulse/src/kernel_macro_corpus.rs::loop_exit_and_saved_condition_records_match_python"
+      }
+    ]
   },
   "cudaq_pulse.kernel._emitter._UndefinedLocalError": {
     "status": "done",
