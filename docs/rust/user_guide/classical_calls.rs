@@ -7,6 +7,7 @@ use cudaq_pulse::{
     BuildError, BuildResult, ClassicalAnswer, ClassicalArgument, ClassicalFunction, ClassicalType,
     Comparison, CompileOptions, Expr, IrLevel, MS, NS, NumericType, S,
     classical::{
+        Bits, HostFunction,
         calibration::{GoldenSection, golden_section_step, t1_update, t1_wait},
         calibration_loop::ParameterStore,
         emulation::{EmulationOptions, LinkSelector, ServiceTime, Transport},
@@ -165,6 +166,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     frozen.args = vec![ClassicalType::Bits(24), ClassicalType::I32Array(4)];
     frozen.results = vec![ClassicalType::Bits(4)];
     declarations.push(frozen); // docs:hide
+
+    let parity = HostFunction::fixed_bits(
+        ClassicalFunction::new("parity", 4500.0),
+        |[a, b, c, d]: Bits<4>| [a ^ b ^ c ^ d],
+    )?;
+    assert!(parity.submit([true, false, false, false]).into_result()[0]); // docs:hide
     // [/docs:fixed_signature]
 
     // [docs:external]
