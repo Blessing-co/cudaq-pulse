@@ -28,6 +28,10 @@ namespace pulse {
 /// `pulse.set_phase` at the window's start, then removes the attribute.
 inline constexpr llvm::StringLiteral kWindowToneAttr = "pulse.window_tone";
 
+/// Add a value to a loop's carried state. The body yields the new argument
+/// unchanged, and the returned loop has its corresponding result last.
+mlir::scf::ForOp carryLoopValue(mlir::scf::ForOp loop, mlir::Value value);
+
 /// Write the first round of a fixed, top-level scheduled loop before the loop
 /// that keeps its remaining rounds. Preserve the authored locations, starts,
 /// induction values, and readout iterations. Return the remaining loop. If

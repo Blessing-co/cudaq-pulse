@@ -44,7 +44,6 @@
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/IRMapping.h"
-#include "mlir/IR/PatternMatch.h"
 #include "mlir/IR/SymbolTable.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
 
@@ -1239,17 +1238,11 @@ mlir::Value carryIdleTone(mlir::scf::ForOp &loop, pulse::GetDriveLineOp host) {
     tone = nextIdleValue(*after);
     after = nextIdleUse(tone);
   }
-  mlir::IRRewriter rewriter(loop.getContext());
-  auto extended = loop.replaceWithAdditionalYields(
-      rewriter, {tone}, false,
-      [](mlir::OpBuilder &, mlir::Location,
-         llvm::ArrayRef<mlir::BlockArgument> added) {
-        return llvm::SmallVector<mlir::Value>{added.front()};
-      });
-  if (mlir::failed(extended))
+  auto extended = pulse::carryLoopValue(loop, tone);
+  if (!extended)
     throw Unsupported(
         "a retained idle fill could not carry its tone through the loop");
-  loop = mlir::cast<mlir::scf::ForOp>(*extended);
+  loop = extended;
   if (after)
     after->set(loop.getResults().back());
   return loop.getRegionIterArgs().back();

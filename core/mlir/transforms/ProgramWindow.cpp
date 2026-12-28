@@ -41,6 +41,7 @@
 #include "mlir/Dialect/UB/IR/UBOps.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/IRMapping.h"
+#include "mlir/IR/PatternMatch.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
 #include "mlir/Pass/Pass.h"
 #include "mlir/Transforms/RegionUtils.h"
@@ -594,6 +595,19 @@ void startTones(mlir::Block &body) {
 }
 
 } // namespace
+
+mlir::scf::ForOp carryLoopValue(mlir::scf::ForOp loop, mlir::Value value) {
+  mlir::IRRewriter rewriter(loop.getContext());
+  auto extended = loop.replaceWithAdditionalYields(
+      rewriter, {value}, false,
+      [](mlir::OpBuilder &, mlir::Location,
+         llvm::ArrayRef<mlir::BlockArgument> added) {
+        return llvm::SmallVector<mlir::Value>{added.front()};
+      });
+  if (mlir::failed(extended))
+    return {};
+  return mlir::cast<mlir::scf::ForOp>(*extended);
+}
 
 mlir::scf::ForOp peelScheduledFirstRound(mlir::scf::ForOp loop,
                                          std::string &error) {
