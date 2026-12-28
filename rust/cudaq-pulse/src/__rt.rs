@@ -13,7 +13,11 @@ pub use crate::builder::KernelBuilder as Recorder;
 
 /// Report an assertion raised at the kernel's source location.
 #[track_caller]
-pub fn check(recorder: &Recorder<'_>, condition: bool, message: impl Into<String>) -> BuildResult<()> {
+pub fn check(
+    recorder: &Recorder<'_>,
+    condition: bool,
+    message: impl Into<String>,
+) -> BuildResult<()> {
     recorder.check(condition, message)
 }
 
