@@ -162,7 +162,7 @@ CQP_API cqp_status cqp_module_apply_loaded_line_delays(cqp_module module,
  * times. Reading fills require the base to hold their synchronized lines.
  * A reading fill can submit classical requests without taking the answers.
  * In a single fixed-period drive loop, a same-round window in the first
- * round places its one ordinary drive in the retained body for every round.
+ * round places its ordinary drives in the retained body for every round.
  * The caller owns the result. */
 CQP_API cqp_status cqp_module_insert_idle_fills(cqp_module module,
                                                 const cqp_idle_fill *fills,

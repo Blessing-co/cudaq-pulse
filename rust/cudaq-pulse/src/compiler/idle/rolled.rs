@@ -551,13 +551,10 @@ pub(super) fn replace<'a>(
                              lane for each line and no line switch penalty",
                         ));
                     }
-                    if fill.readout
-                        || fill.coupling_pair.is_some()
-                        || !fill.other_qudits.is_empty()
-                        || fill.pulses != 1
+                    if fill.readout || fill.coupling_pair.is_some() || !fill.other_qudits.is_empty()
                     {
                         return Err(IdleReplacementError::InvalidFill(
-                            "a retained idle fill needs one ordinary drive on its selected carrier",
+                            "a retained idle fill needs fixed drives and waits on its own line",
                         ));
                     }
                     window.status = IdleWindowStatus::Filled;

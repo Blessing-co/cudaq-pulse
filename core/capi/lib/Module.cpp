@@ -1581,40 +1581,13 @@ void placeRetainedIdleDrive(mlir::ModuleOp base, mlir::scf::ForOp &loop,
 
   auto donor = loader::read(base.getContext(),
                             {fill.bytecode, fill.bytecode_size}, true);
-  if (pulse::saysCouplingLines(*donor) ||
-      pulse::clockGHz(base) != pulse::clockGHz(*donor))
-    throw Unsupported(
-        "a retained idle fill needs an ordinary drive at the program clock");
-  auto source = flatIdleMain(*donor);
-  pulse::DriveOp drive;
-  for (auto &op : source.getBody().front()) {
-    if (auto next = mlir::dyn_cast<pulse::DriveOp>(op)) {
-      if (drive)
-        throw Unsupported("a retained idle fill must contain one drive");
-      drive = next;
-    } else if (!mlir::isa<pulse::GetDriveLineOp, pulse::QuditAllocOp,
-                          mlir::func::ReturnOp>(&op) &&
-               !mlir::isPure(&op)) {
-      throw Unsupported("a retained idle fill must contain one drive");
-    }
-  }
-  if (!drive)
-    throw Unsupported("a retained idle fill must contain one drive");
-  auto root = drive.getLine().getDefiningOp<pulse::GetDriveLineOp>();
-  if (!root || !root.getOthers().empty() ||
-      idleCarrier(root.getQudit()) != fill.qudit ||
-      drive.getTone() != root.getTone() ||
-      pulse::lineNumberOf(root) != pulse::lineNumberOf(host) ||
-      drive->hasAttr("phase_offset") || drive->hasAttr("frame_phase_offset"))
+  const auto pattern =
+      idleSourceDonor(*donor, pulse::clockGHz(base), fill.qudit);
+  if (pulse::lineNumberOf(pattern.root) != pulse::lineNumberOf(host))
     throw Unsupported(
         "a retained idle fill must use its selected line's ordinary tone");
-  const auto offset = pulse::startCycles(drive),
-             length = pulse::durationCycles(drive);
-  const auto start =
-      offset ? checkedAdd(fill.start_cycles, *offset) : std::nullopt;
-  const auto end = start && length ? checkedAdd(*start, *length) : std::nullopt;
-  if (!offset || *offset < 0 || !length || *length <= 0 || !end ||
-      *end > fill.end_cycles)
+  const auto end = checkedAdd(fill.start_cycles, pattern.duration);
+  if (!end || *end > fill.end_cycles)
     throw InvalidValue("a retained idle drive is outside its available window");
   if (!tone) {
     const auto argument = mlir::cast<mlir::BlockArgument>(line).getArgNumber();
@@ -1622,8 +1595,11 @@ void placeRetainedIdleDrive(mlir::ModuleOp base, mlir::scf::ForOp &loop,
     line = loop.getBody()->getArgument(argument);
   }
   const auto stride = *period;
-  insertIdleDrive(*loop.getBody(), line, tone, drive, *start, *end, roundEnd,
-                  llvm::ArrayRef<int64_t>(stride));
+  for (const auto &event : pattern.pulses)
+    insertIdleDrive(*loop.getBody(), line, tone, event.drive,
+                    fill.start_cycles + event.start,
+                    fill.start_cycles + event.end, roundEnd,
+                    llvm::ArrayRef<int64_t>(stride));
 }
 
 bool placeIdleFill(mlir::ModuleOp base, mlir::func::FuncOp main,

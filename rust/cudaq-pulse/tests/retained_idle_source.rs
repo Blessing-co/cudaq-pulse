@@ -4,9 +4,9 @@
 #![cfg(feature = "macros")]
 
 use cudaq_pulse::{
-    Argument, BuildResult, CompileOptions, ErrorCode, ErrorKind, IdleAlign, IdleReplacement,
-    IdleReplacementError, IdleWindow, LoopMode, Schedule, Scheduled, Target, compile_for_idle,
-    kernel, system::QuantumSystem,
+    Argument, BuildResult, CompileOptions, ErrorCode, ErrorKind, EventKind, IdleAlign,
+    IdleReplacement, IdleReplacementError, IdleWindow, LoopMode, Schedule, Scheduled, Target,
+    compile_for_idle, kernel, system::QuantumSystem,
 };
 
 const UNCOMPARED: &str = "left alone: with it filled the schedule lists the rounds of the kernel's loops in loops of another shape, and whether an operation moved was not checked: the kernel's operations run more than 65536 times, the most that are compared one by one";
@@ -148,6 +148,19 @@ fn two(carrier: i64, _window_cycles: i64) -> BuildResult<()> {
     drive(&mut line, gaussian(40, 0.2, 10)?)?;
     wait(&mut line, 40)?;
     drive(&mut line, gaussian(40, 0.2, 10)?)
+}
+
+#[kernel]
+fn steady_gap() -> BuildResult<()> {
+    let mut first = drive_line(&qudit(0)?)?;
+    let mut second = drive_line(&qudit(1)?)?;
+    repeat(0..32, LoopMode::Recorded, {
+        drive(&mut first, square(40, 0.1)?)?;
+        sync(&mut first, &mut second)?;
+        drive(&mut second, square(200, 0.2)?)?;
+        sync(&mut first, &mut second)?;
+    })?;
+    drive(&mut first, square(40, 0.2)?)
 }
 
 #[test]
@@ -383,4 +396,46 @@ fn retained_idle_fills_preserve_waits_between_drives() {
             (2, 8_000, 40)
         ]
     );
+}
+
+#[test]
+fn steady_idle_fills_keep_each_drive_train_compact() {
+    let target = ladder();
+    let kernel = steady_gap(&target).unwrap();
+    let options = CompileOptions {
+        schedule: Schedule::Asap,
+        ..CompileOptions::default()
+    };
+    let filled = compile_for_idle(&kernel, &options)
+        .unwrap()
+        .lower(&[])
+        .unwrap()
+        .replace_idle(
+            &target,
+            &IdleReplacement {
+                threshold_cycles: 200,
+                qudits: Some(&[0]),
+                fill: Some(&two),
+                align: IdleAlign::Start,
+                ..IdleReplacement::default()
+            },
+        )
+        .unwrap();
+    expect_windows(&filled.windows, &[(0, 40, 240, 32, "filled by two()")]);
+    expect_drive_exposure(&filled.schedule, [(0, 3_880), (1, 6_400), (2, 0)]);
+
+    let table = filled.schedule.events(-1).unwrap();
+    let events = table.root_events();
+    assert_eq!(events[0].kind, EventKind::Loop { trips: 32 });
+    let starts: Vec<_> = events[1..events[0].subtree_end]
+        .iter()
+        .filter(|event| event.operation() == Some("drive") && event.qudit() == Some(0))
+        .map(|event| {
+            assert_eq!(event.shifts, [Some(240)]);
+            assert_eq!(event.duration_cycles(), Some(40));
+            event.start().unwrap()
+        })
+        .collect();
+    assert_eq!(starts, [0, 60, 140]);
+    assert_eq!(filled.schedule.duration_cycles().unwrap(), 7_720);
 }
