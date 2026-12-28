@@ -231,7 +231,13 @@
     ]
   },
   "cudaq_pulse._idle_fills._LaneGapError": {
-    "status": "pending"
+    "status": "done",
+    "rust": [
+      {
+        "path": "cudaq_pulse::compiler::IdleWindowStatus::ResetRefused",
+        "test": "rust/cudaq-pulse/tests/exposure.rs::reading_idle_fill_reports_the_controller_pulse_budget_refusal"
+      }
+    ]
   },
   "cudaq_pulse._idle_reads.NotPlainError": {
     "status": "done",
@@ -261,7 +267,13 @@
     ]
   },
   "cudaq_pulse._shared_lines._TangledError": {
-    "status": "pending"
+    "status": "done",
+    "rust": [
+      {
+        "path": "cudaq_pulse::controller::check",
+        "test": "rust/cudaq-pulse/src/module/limits/shared/branches.rs::non_nested_branches_count_like_python"
+      }
+    ]
   },
   "cudaq_pulse._shared_lines._WalkedError": {
     "status": "pending"
@@ -315,7 +327,13 @@
     ]
   },
   "cudaq_pulse.classical._infer.InferenceError": {
-    "status": "pending"
+    "status": "done",
+    "rust": [
+      {
+        "path": "cudaq_pulse::ClassicalFunction::specialize",
+        "test": "rust/cudaq-pulse/tests/fixed_bit_host.rs::fixed_width_recovers_a_value_dependent_result; rust/cudaq-pulse/src/builder/classical.rs::ClassicalFunction::specialize compile-fail doctest"
+      }
+    ]
   },
   "cudaq_pulse.classical._infer._GiveUpError": {
     "status": "pending"

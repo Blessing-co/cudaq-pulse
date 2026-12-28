@@ -509,6 +509,8 @@ pub enum IdleWindowStatus {
     Leading,
     /// The rule excludes idle time after the carrier's last operation.
     Trailing,
+    /// The drive-only fill would enter a window next to a branch arm.
+    BranchAdjacent,
     /// The callback produced no drives or readouts.
     #[doc = include_str!("../python_links/compiler/IdleWindowStatus/EmptyFill.md")]
     EmptyFill,
@@ -518,6 +520,7 @@ pub enum IdleWindowStatus {
     /// A readout line used by the fill is unavailable in the window.
     ReadoutUnavailable,
     /// A reading fill would change authored timing or violate a controller limit.
+    #[doc = include_str!("../python_links/compiler/IdleWindowStatus/ResetRefused.md")]
     ResetRefused,
     /// A drive fill would exceed the available lanes under a resource-constrained policy.
     #[doc = include_str!("../python_links/compiler/IdleWindowStatus/DriveLaneConflict.md")]
@@ -633,6 +636,9 @@ impl IdleWindow {
             }
             IdleWindowStatus::Trailing => {
                 "left alone: after the qudit's last operation (trailing=True fills it)".into()
+            }
+            IdleWindowStatus::BranchAdjacent => {
+                "left alone: in or next to an arm of a branch".into()
             }
             IdleWindowStatus::EmptyFill => format!(
                 "left alone: {fill}() plays no pulse in a window of {} cycles",
@@ -1019,6 +1025,11 @@ impl Scheduled {
         let syncs = line_syncs(&authored, SiteLineRole::Drive)?;
         let readout_syncs = line_syncs(&authored, SiteLineRole::Readout)?;
         let operation_starts = idle_operation_starts(&authored);
+        let branch_starts = if authored_branches {
+            branch_drive_starts(&authored)
+        } else {
+            BTreeSet::new()
+        };
         let mut windows = Vec::new();
         let mut recorded = Vec::new();
         let mut claims = BTreeMap::<i64, Vec<(usize, IdleInterval)>>::new();
@@ -1090,7 +1101,14 @@ impl Scheduled {
                         boundary,
                         end == duration,
                     );
-                    record(target, &mut window, rule.align, fill, fetches)?
+                    record(
+                        target,
+                        &mut window,
+                        rule.align,
+                        fill,
+                        fetches,
+                        branch_starts.contains(&(span.qudit, span.end_cycles)),
+                    )?
                 } else {
                     None
                 };
@@ -1536,6 +1554,24 @@ fn idle_operation_starts(tree: &SiteTree) -> BTreeMap<(i64, i64), usize> {
     result
 }
 
+fn branch_drive_starts(tree: &SiteTree) -> BTreeSet<(i64, i64)> {
+    let mut starts = BTreeSet::new();
+    let mut arm_end = 0;
+    for (index, site) in tree.sites.iter().enumerate() {
+        if matches!(site.kind, SiteKind::Branch { .. }) {
+            arm_end = arm_end.max(site.subtree_end);
+        } else if index < arm_end
+            && site.operation == "drive"
+            && let Some(line) = site.line.and_then(|line| tree.lines.get(line))
+            && line.role == SiteLineRole::Drive
+            && let Some(start) = line.carrier.zip(site.start_cycles)
+        {
+            starts.insert(start);
+        }
+    }
+    starts
+}
+
 fn readout_available(tree: &SiteTree, interval: IdleInterval, syncs: &LineSyncs) -> bool {
     if let Some(cycles) = syncs.get(&interval.qudit) {
         return cycles
@@ -1588,6 +1624,7 @@ fn record(
     align: IdleAlign,
     fill: Fill<'_>,
     fetches: Option<ReadoutFetchCheck<'_>>,
+    before_branch: bool,
 ) -> IdleResult<Option<RecordedFill>> {
     let interval = window.interval;
     let carrier = interval.qudit;
@@ -1613,6 +1650,31 @@ fn record(
     };
     let donor = compile(&kernel, &options)?.lower(&[])?;
     let (tree, coupling_members) = donor.module.sites_with_coupling_members()?;
+    if before_branch
+        && !kernel.has_definition_calls
+        && kernel.used_links.is_empty()
+        && !kernel.sources.iter().any(|&(offset, _)| {
+            matches!(
+                kernel.words[offset] & packed::OPCODE_MASK,
+                packed::OP_SYNC | packed::OP_IF_BEGIN | packed::OP_PROBE | packed::OP_ACQUIRE
+            )
+        })
+        && tree.sites.iter().any(|site| site.operation == "drive")
+        && tree.sites.iter().all(|site| {
+            matches!(site.kind, SiteKind::Timed)
+                && !site.variable
+                && matches!(site.operation.as_str(), "drive" | "wait")
+                && site
+                    .line
+                    .and_then(|line| tree.lines.get(line))
+                    .is_some_and(|line| {
+                        line.role == SiteLineRole::Drive && line.carrier == Some(carrier)
+                    })
+        })
+    {
+        window.status = IdleWindowStatus::BranchAdjacent;
+        return Ok(None);
+    }
     let reads_out = tree.sites.iter().any(|site| {
         matches!(site.operation.as_str(), "readout" | "pulse.readout")
             && site

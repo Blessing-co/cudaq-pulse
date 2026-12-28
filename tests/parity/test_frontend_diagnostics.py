@@ -726,3 +726,42 @@ def test_idle_active_reset_diagnostics_match_python():
         assert actual_levels == expected_levels
         assert actual_prob == pytest.approx(expected_prob, abs=1e-6)
     assert actual == expected
+
+
+def test_idle_fill_reports_a_controller_limit_at_placement(monkeypatch):
+    from cudaq_pulse._idle_fills import _LaneGapError
+    from cudaq_pulse.controller import ControllerLimitError
+
+    from tests.parity.make_idle_active_reset_golden import (
+        active_reset,
+        host,
+        lower_with_idle_diagnostic,
+    )
+
+    fixture = Path(__file__).with_name("idle_active_reset.json")
+    data = json.loads(fixture.read_bytes())["controller_budget"]["system"]
+    # Leave room to measure the fill. Reject the placement after its length is known.
+    data["control_system"]["controllers"][0]["max_pulses"] = 100
+    system = pulse.QuantumSystem.from_dict(data)
+    values = (*system.qudits, 2000, False)
+    compiled = pulse.compile(host, quantum_system=system, schedule="asap")
+    plain = compiled.lower(*values)
+    replacement = compiled.replace_idle(
+        pulse.IdleReplacement(active_reset, threshold=100, align="start", qudits=[system.qudits[0]])
+    )
+    specialize = type(host)._specialize
+
+    def refuse_measured_fill(self, values, target, options):
+        if getattr(getattr(options, "_sites", None), "measured", None):
+            raise ControllerLimitError(["controllers[0]: pulse budget reached"], system=True)
+        return specialize(self, values, target, options)
+
+    monkeypatch.setattr(type(host), "_specialize", refuse_measured_fill)
+    program, gap = lower_with_idle_diagnostic(replacement, _LaneGapError, *values)
+    (window,) = program.idle_windows
+    assert gap.moves
+    expected = (
+        "left alone: with active_reset() written in, the program does not fit the control system"
+    )
+    assert gap.reason == window.result == expected
+    assert list(program.schedule) == list(plain.schedule)
