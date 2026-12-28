@@ -87,8 +87,14 @@ fn rounds_the_fill_evens_out(trips: i64) -> BuildResult<()> {
     Ok(())
 }
 
+enum Tail {
+    None,
+    Drive,
+    Loop,
+}
+
 #[kernel]
-fn synced_waits(trips: i64, #[runtime] cycles: i64) -> BuildResult<()> {
+fn synced_waits(trips: i64, tail: Tail, #[runtime] cycles: i64) -> BuildResult<()> {
     let a = qudit(2)?;
     let b = qudit(0)?;
     let c = qudit(1)?;
@@ -105,6 +111,19 @@ fn synced_waits(trips: i64, #[runtime] cycles: i64) -> BuildResult<()> {
         sync(&mut ra, &mut dc)?;
         wait(&mut ra, cycles.clone())?;
     })?;
+    match tail {
+        Tail::None => {}
+        Tail::Drive => {
+            sync(&mut ra, &mut da)?;
+            drive(&mut da, gaussian(40, 0.3, 10)?)?;
+        }
+        Tail::Loop => {
+            sync(&mut dc, &mut ra, &mut da, &mut rb, &mut db, &mut rc)?;
+            repeat(0..80, LoopMode::Recorded, {
+                wait(&mut ra, cycles.clone())?;
+            })?;
+        }
+    }
     Ok(())
 }
 
@@ -169,7 +188,11 @@ fn a_backward_timing_difference_is_checked_at_the_cap_after_specialization() {
             schedule,
             ..CompileOptions::default()
         };
-        compile_for_idle(&synced_waits(&target, rounds).unwrap(), &options).unwrap()
+        compile_for_idle(
+            &synced_waits(&target, rounds, Tail::None).unwrap(),
+            &options,
+        )
+        .unwrap()
     };
     let try_alap = |rounds| {
         compile_policy(Schedule::Alap, rounds)
@@ -205,4 +228,56 @@ fn a_backward_timing_difference_is_checked_at_the_cap_after_specialization() {
         expect_drive_exposure(&constrained.schedule, [(0, 40), (1, 40), (2, 0)]);
     }
     assert_eq!(compiled.cache_info().hits, 1);
+}
+
+#[test]
+fn retained_idle_fills_keep_an_authored_drive_and_respect_a_second_loop() {
+    const NEXT_TONE: &str = "left alone: its tone plays or changes at the start of the next round";
+    let target = ladder();
+    let rule = IdleReplacement {
+        threshold_cycles: 100,
+        qudits: Some(&[0, 1]),
+        fill: Some(&one),
+        align: IdleAlign::Start,
+        leading: true,
+        trailing: true,
+        ..IdleReplacement::default()
+    };
+    let options = CompileOptions {
+        schedule: Schedule::Asap,
+        ..CompileOptions::default()
+    };
+    let replace = |tail| {
+        let kernel = synced_waits(&target, 8, tail).unwrap();
+        compile_for_idle(&kernel, &options)
+            .unwrap()
+            .lower(&[Argument::Integer(1_000)])
+            .unwrap()
+            .replace_idle(&target, &rule)
+            .unwrap()
+    };
+
+    let drive = replace(Tail::Drive);
+    expect_windows(
+        &drive.windows,
+        &[
+            (0, 0, 8_040, 1, "filled by one()"),
+            (1, 0, 1_000, 7, NEXT_TONE),
+            (1, 7_000, 8_040, 1, "filled by one()"),
+        ],
+    );
+    expect_drive_exposure(&drive.schedule, [(0, 40), (1, 40), (2, 40)]);
+
+    let loops = replace(Tail::Loop);
+    expect_windows(
+        &loops.windows,
+        &[
+            (0, 0, 8_000, 1, "filled by one()"),
+            (0, 8_000, 88_000, 1, "filled by one()"),
+            (1, 0, 1_000, 7, NEXT_TONE),
+            (1, 7_000, 8_000, 1, "filled by one()"),
+            (1, 8_000, 88_000, 1, "filled by one()"),
+        ],
+    );
+    expect_drive_exposure(&loops.schedule, [(0, 80), (1, 80), (2, 0)]);
 }

@@ -79,7 +79,10 @@ impl SourceBoundaries {
                 let Some(qudit) = line.carrier.filter(|_| line.role == SiteLineRole::Drive) else {
                     continue;
                 };
-                if periodic.contains(&origin.site) {
+                // A top-level sync cuts a window between two loops just as it
+                // does inside a steady round. Keep the initial syncs as source
+                // anchors for fills that start at zero.
+                if periodic.contains(&origin.site) || (origin.loop_site.is_none() && start > 0) {
                     sync_starts.entry((qudit, start)).or_insert(index);
                     result.ends.insert((qudit, start), index);
                     result.cuts.entry(qudit).or_default().insert(start);
@@ -232,14 +235,6 @@ pub(super) fn replace<'a>(
     rule_for: impl Fn(i64) -> Option<&'a IdleReplacement<'a>>,
 ) -> IdleResult<IdleOutcome> {
     let source = scheduled.prepared_idle_source().ok_or_else(unsupported)?;
-    if sample.loops.len() != 1
-        || original
-            .sites
-            .iter()
-            .any(|site| matches!(site.kind, SiteKind::Timed) && site.operation != "wait")
-    {
-        return Err(unsupported());
-    }
     let bounds = SourceBoundaries::new(sample)?;
     let (mut plans, rules): (Vec<_>, Vec<_>) = bounds
         .plans(sample, threshold)?
