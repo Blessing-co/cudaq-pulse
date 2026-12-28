@@ -33,27 +33,14 @@ nanobind_add_module(
   bindings.cpp
   bindingsCoupled.cpp
   "${CUDAQ_PULSE_BUILD_STAMP}"
-  ContextDialects.cpp
-  DetectorLeases.cpp
   HoldWaits.cpp
   LengthInference.cpp
   Lines.cpp
   ModuleLoader.cpp
-  LoaderCoupled.cpp
   CoupledSites.cpp
   ProgramLimitError.cpp
-  SegmentBoundaries.cpp
-  TimingBreaks.cpp
-  ControllerExportHash.cpp
-  ControllerExportValue.cpp
-  ControllerExportWaveforms.cpp
-  InPlacePool.cpp
   # The pulse-broadcast-lines pass, which registers itself (transforms/).
   $<TARGET_OBJECTS:CudaqPulseBroadcastLines>
-  $<TARGET_OBJECTS:CudaqPulseRunOutLoops>
-  # Last, so that the code before them keeps its place in the module: makeCallee
-  # and pulse-make-callees, which registers itself, and what calls makeCallee.
-  $<TARGET_OBJECTS:CudaqPulseDefinitions>
   CalibrationDefinitions.cpp
   # Last of all: cutting a program into windows (pulse-program-window), which
   # only a program too long for its controller runs.
@@ -62,19 +49,15 @@ nanobind_add_module(
   # module that holds a coupling line (backends._coupling_pulses).
   DriveTones.cpp
   DriveTonesCoupled.cpp
-  # Last too: what backends._without_coupling_lines reads.
-  WithoutCouplingLines.cpp
+  # Keep the eraser last so the preceding native extension code keeps its order.
+  ../core/WithoutCouplingLines.cpp
 )
-
-# It derives from an LLVM class, whose type information an LLVM built
-# without RTTI does not have.
-set_source_files_properties(InPlacePool.cpp PROPERTIES COMPILE_OPTIONS
-  "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fno-rtti>")
 
 # The bytecode the extension writes states the dialect source.
 add_dependencies(_cudaq_pulse_native CudaqPulseDialectSourceInc CudaqPulseBuildStamp)
 
 target_link_libraries(_cudaq_pulse_native PRIVATE
+  CudaqPulseCore
   CudaqPulsePulse
   CudaqPulseClassical
   CudaqPulseSimulation

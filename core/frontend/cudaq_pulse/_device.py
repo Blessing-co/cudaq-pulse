@@ -1698,6 +1698,7 @@ def _json_positions(text: str) -> dict[str, tuple[int, int]]:
 
 def _located(problems: list[Problem], file: str, text: str) -> list[Problem]:
     positions = _json_positions(text)
+    lines = text.split("\n")
     located = []
     for problem in problems:
         # A path the file has no value at (a missing key) points at the
@@ -1706,7 +1707,10 @@ def _located(problems: list[Problem], file: str, text: str) -> list[Problem]:
         while path and path not in positions:
             path = path[: max(path.rfind("."), path.rfind("["), 0)]
         line, column = positions.get(path, (None, None))
-        located.append(dataclasses.replace(problem, file=file, line=line, column=column))
+        source = lines[line - 1].strip() if line is not None else ""
+        located.append(
+            dataclasses.replace(problem, file=file, line=line, column=column, source=source)
+        )
     return located
 
 
@@ -2120,7 +2124,9 @@ def _from_file(path: str | os.PathLike[str]) -> QuantumSystem:
             line = column = 1
         elif file.endswith((".toml", ".yaml", ".yml")):
             message += "; a quantum system file is JSON, whatever its extension"
-        problem = Problem(message, file=file, line=line, column=column)
+        lines = text.split("\n")
+        source = lines[line - 1].strip() if line <= len(lines) else ""
+        problem = Problem(message, file=file, line=line, column=column, source=source)
         raise QuantumSystemDefinitionError(
             f"1 problem in quantum system file {file}", problems=[problem]
         ) from error

@@ -165,6 +165,7 @@ jobs:
       - name: Configure
         if: env.PART == 'build' || env.PART == 'all'
         run: uv run --no-sync cmake --preset dev
+          -DCUDAQ_PULSE_BUILD_CAPI=${{ matrix.platform == 'linux-x86_64' && matrix.python == '3.12' && 'ON' || 'OFF' }}
 
       - name: Build
         if: env.PART == 'build' || env.PART == 'all'
@@ -175,6 +176,9 @@ jobs:
       - name: check-pulse (lit and runtime host tests)
         if: env.PART == 'build' || env.PART == 'all'
         run: uv run --no-sync cmake --build build/dev --target check-pulse-mlir check-pulse-runtime
+      - name: Check the installed C API surface
+        if: (env.PART == 'build' || env.PART == 'all') && matrix.platform == 'linux-x86_64' && matrix.python == '3.12'
+        run: uv run --no-sync cmake --build build/dev --target check-pulse-capi
       - if: env.PART == 'build' || env.PART == 'all'
         uses: ./.github/actions/ccache
         with:
