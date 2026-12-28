@@ -1,0 +1,67 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+name: Verify out-of-step detector and feedback limits
+
+on:
+  push:
+    branches: [verify/rust-wave17-unsynced-controller]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    concurrency:
+      group: pulse-rust-staging-native-1
+      queue: max
+    env:
+      CANDIDATE: b555d4f6f1ca5b96b9017d95b536f6cb3f005a78
+      PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/build/dev/python
+      CUDAQ_PULSE_BUILD_DIR: ${{ github.workspace }}/build/replay
+      CMAKE_BUILD_PARALLEL_LEVEL: '4'
+      CARGO_BUILD_JOBS: '4'
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select the exact candidate
+        run: |
+          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
+          git checkout --detach "$CANDIDATE"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: '3.12'
+      - run: uv sync --locked
+      - uses: ./.github/actions/mlir-toolchain
+      - uses: ./.github/actions/ccache
+        with:
+          step: setup
+          key: linux-x86_64-py3.12
+          save: 'false'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-audit-cpu-build
+          path: ${{ runner.temp }}/archive
+          run-id: 52318663219
+          github-token: ${{ github.token }}
+      - name: Run the Python detector and feedback oracle
+        run: |
+          tar -xf "$RUNNER_TEMP/archive/build.tar"
+          uv run --no-sync python -m pytest -q tests/parity/test_unsynced_controller_limits.py
+      - name: Build the revised C API
+        run: |
+          uv run --no-sync cmake --preset dev -B build/replay \
+            -DCUDAQ_PULSE_BUILD_CAPI=ON -DCUDAQ_PULSE_BUILD_PYTHON=OFF \
+            -DCUDAQ_PULSE_BUILD_OPT=OFF -DCUDAQ_PULSE_BUILD_TESTS=OFF
+          uv run --no-sync cmake --build build/replay --target cudaq_pulse_c
+      - name: Verify bounded native replay through the Rust frontend
+        working-directory: rust
+        run: |
+          cargo test --locked -p cudaq-pulse --features linked-backends --test unsynced_controller_limits
+          cargo test --locked -p cudaq-pulse --features linked-backends --test rolled_shared_tones
