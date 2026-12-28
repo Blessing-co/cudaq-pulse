@@ -311,6 +311,7 @@ fn load_entry(
         Scheduled {
             module: Arc::new(module),
             callback_source: None,
+            idle_source: None,
             carriers: None,
             metrics,
             schedule,

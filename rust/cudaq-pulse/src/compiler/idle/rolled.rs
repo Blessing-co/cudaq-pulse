@@ -10,6 +10,10 @@ use super::{
 };
 use crate::Site;
 
+mod source;
+
+pub(super) const UNCOMPARED_WINDOW: &str = "left alone: with it filled the schedule lists the rounds of the kernel's loops in loops of another shape, and whether an operation moved was not checked: the kernel's operations run more than 65536 times, the most that are compared one by one";
+
 #[derive(Clone, Copy)]
 struct Origin {
     site: usize,
@@ -62,11 +66,13 @@ impl PlacementScope {
     }
 }
 
+type GapIdentity = (i64, usize, usize, usize, i64);
+
 #[derive(Default)]
 struct SampledGaps {
     // The same boundary sites can name both an exceptional first round and
     // a steady gap. Only steady gaps are deduplicated here.
-    repeated: BTreeMap<(i64, usize, usize, usize, i64), (i64, i64)>,
+    repeated: BTreeMap<GapIdentity, (i64, i64)>,
 }
 
 impl SampledGaps {
@@ -426,7 +432,9 @@ pub(super) fn replace<'a>(
         .values()
         .any(|bounds| bounds.first_steady_round != 0)
     {
-        return Err(unsupported());
+        return source::replace(
+            scheduled, target, original, &sample, duration, threshold, rule_for,
+        );
     }
     let (starts, ends) = boundaries(&sample.tree)?;
     let syncs = super::line_syncs(&sample.tree, SiteLineRole::Drive)?;

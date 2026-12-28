@@ -542,6 +542,7 @@ fn matches_call(key: &[ArgumentKey], arguments: &[Argument], carriers: &[i64]) -
 struct ConcreteSchedule {
     module: Arc<Module>,
     callback_source: Option<Arc<Module>>,
+    idle_source: Option<Arc<Module>>,
     carriers: Option<Arc<[i64]>>,
     shot_qudits: Option<Arc<[i64]>>,
 }
@@ -594,6 +595,7 @@ pub struct WaitRequirements {
 pub struct Scheduled {
     module: Arc<Module>,
     callback_source: Option<Arc<Module>>,
+    idle_source: Option<idle::PreparedIdleSource>,
     carriers: Option<Arc<[i64]>>,
     metrics: CompileMetrics,
     schedule: ScheduleOptions<'static>,
@@ -1365,6 +1367,8 @@ struct CompiledState {
     signature: KernelSignature,
     source: Arc<Module>,
     callback_source: Option<Arc<Module>>,
+    idle_source: Option<Arc<Module>>,
+    keep_idle_source: bool,
     backend_timing_source: Option<BackendTimingSource>,
     has_rolled_classical_calls: bool,
     timing_origins: Box<[(usize, &'static Location<'static>)]>,
@@ -1561,6 +1565,11 @@ fn compile_recorded(
     idle: Option<idle::IdleRecording>,
 ) -> Result<CompiledKernel, CompileError> {
     let ffi_started = Instant::now();
+    let keep_idle_source = idle.is_some()
+        && kernel
+            .sources
+            .iter()
+            .any(|&(offset, _)| kernel.words[offset] & packed::OPCODE_MASK == packed::OP_FOR_BEGIN);
     let parameters = kernel
         .parameters()
         .iter()
@@ -1683,7 +1692,7 @@ fn compile_recorded(
             module.bind_values(&[])?,
         )))
     };
-    let callback_source = if specialize {
+    let prepared_source = if specialize {
         None
     } else {
         let passes = if backend_timing_source.is_some() {
@@ -1691,7 +1700,11 @@ fn compile_recorded(
         } else {
             passes.as_slice()
         };
-        prepare_for_schedule(&module, passes, kernel.has_rolled_classical_calls)?
+        prepare_for_schedule(
+            &module,
+            passes,
+            kernel.has_rolled_classical_calls || keep_idle_source,
+        )?
     };
     let passes_finished = Instant::now();
     let passes_duration = passes_finished.duration_since(passes_started);
@@ -1735,7 +1748,17 @@ fn compile_recorded(
     let state = Arc::new(CompiledState {
         signature: kernel.signature,
         source: Arc::new(module),
-        callback_source,
+        callback_source: if kernel.has_rolled_classical_calls {
+            prepared_source.clone()
+        } else {
+            None
+        },
+        idle_source: if keep_idle_source {
+            prepared_source
+        } else {
+            None
+        },
+        keep_idle_source,
         backend_timing_source,
         has_rolled_classical_calls: kernel.has_rolled_classical_calls,
         timing_origins: timing_origins.into_boxed_slice(),
@@ -1752,14 +1775,15 @@ fn compile_recorded(
         shot_qudits: (!kernel.shot_qudits.is_empty())
             .then(|| Arc::from(kernel.shot_qudits.as_slice())),
         passes,
-        bind_placed_values: simple_binding
+        bind_placed_values: !keep_idle_source
+            && simple_binding
             && kernel.slot_count > 0
             && !kernel.parameters().is_empty()
             && kernel
                 .parameters()
                 .iter()
                 .all(|parameter| parameter.dtype == NumericType::F64),
-        reuse_amplitude: simple_binding && kernel.slot_count == 0,
+        reuse_amplitude: !keep_idle_source && simple_binding && kernel.slot_count == 0,
         parameters: kernel.parameters().to_vec(),
         unit_warnings: kernel.unit_warnings().to_vec(),
         warnings: kernel.warnings.clone(),
@@ -1901,6 +1925,7 @@ impl CompiledKernel {
         Ok(ConcreteSchedule {
             module: Arc::new(module),
             callback_source: None,
+            idle_source: None,
             carriers: Some(Arc::clone(placed_carriers)),
             shot_qudits: self.specialized_shot_qudits(carriers),
         })
@@ -1943,6 +1968,7 @@ impl CompiledKernel {
         Some(ConcreteSchedule {
             module: Arc::new(module),
             callback_source: None,
+            idle_source: None,
             carriers: None,
             shot_qudits: concrete.shot_qudits.clone(),
         })
@@ -2123,6 +2149,10 @@ impl CompiledKernel {
             return Ok(Scheduled {
                 module: Arc::clone(&self.state.source),
                 callback_source: self.state.callback_source.clone(),
+                idle_source: idle::PreparedIdleSource::for_schedule(
+                    self.state.idle_source.as_ref(),
+                    &self.state.source,
+                ),
                 carriers: None,
                 metrics: self.metrics,
                 schedule: self.state.schedule,
@@ -2241,14 +2271,14 @@ impl CompiledKernel {
                 )?,
                 None => self.state.source.specialize(&floats, &integers)?,
             };
-            let callback_source = optimize_and_schedule(
+            let prepared_source = optimize_and_schedule(
                 &module,
                 &self.state.passes,
                 &self.state.schedule,
                 self.state.check_program_limits && !keep_refused,
                 &self.call_target.target,
                 self.state.controller_limits.as_ref(),
-                self.state.has_rolled_classical_calls,
+                self.state.has_rolled_classical_calls || self.state.keep_idle_source,
             )
             .map_err(|error| {
                 CompileError::from_schedule(error, |word| {
@@ -2262,7 +2292,16 @@ impl CompiledKernel {
             })?;
             ConcreteSchedule {
                 module: Arc::new(module),
-                callback_source,
+                callback_source: if self.state.has_rolled_classical_calls {
+                    prepared_source.clone()
+                } else {
+                    None
+                },
+                idle_source: if self.state.keep_idle_source {
+                    prepared_source
+                } else {
+                    None
+                },
                 carriers: (!carriers.is_empty()).then(|| Arc::from(carriers)),
                 shot_qudits: self.specialized_shot_qudits(carriers),
             }
@@ -2300,6 +2339,10 @@ impl CompiledKernel {
         Scheduled {
             module: Arc::clone(&concrete.module),
             callback_source: concrete.callback_source.clone(),
+            idle_source: idle::PreparedIdleSource::for_schedule(
+                concrete.idle_source.as_ref(),
+                &concrete.module,
+            ),
             carriers: concrete.carriers.clone(),
             metrics: self.metrics,
             schedule: self.state.schedule,

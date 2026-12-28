@@ -1,0 +1,184 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#![cfg(feature = "macros")]
+
+use cudaq_pulse::{
+    BuildResult, CompileOptions, ErrorCode, ErrorKind, IdleAlign, IdleReplacement,
+    IdleReplacementError, IdleWindow, LoopMode, Schedule, Target, compile_for_idle, kernel,
+    system::QuantumSystem,
+};
+
+const UNCOMPARED: &str = "left alone: with it filled the schedule lists the rounds of the kernel's loops in loops of another shape, and whether an operation moved was not checked: the kernel's operations run more than 65536 times, the most that are compared one by one";
+
+fn ladder() -> Target {
+    let definition = serde_json::from_str(include_str!(
+        "../../../tests/parity/fixtures/retained_idle_ladder.json"
+    ))
+    .unwrap();
+    QuantumSystem::from_dict(&definition)
+        .unwrap()
+        .target()
+        .unwrap()
+}
+
+fn window_shape(window: &IdleWindow) -> (i64, i64, i64, usize, String) {
+    (
+        window.interval.qudit,
+        window.interval.start_cycles,
+        window.interval.end_cycles,
+        window.rounds(),
+        window.result(),
+    )
+}
+
+fn expect_windows(actual: &[IdleWindow], expected: &[(i64, i64, i64, usize, &str)]) {
+    let actual = actual.iter().map(window_shape).collect::<Vec<_>>();
+    let expected = expected
+        .iter()
+        .map(|&(q, start, end, rounds, message)| (q, start, end, rounds, message.to_string()))
+        .collect::<Vec<_>>();
+    assert_eq!(actual, expected);
+}
+
+fn timing_message(error: IdleReplacementError) -> String {
+    let IdleReplacementError::Compile(error) = error else {
+        panic!("expected a compile diagnostic, got {error}");
+    };
+    assert_eq!(error.kind(), ErrorKind::Timing);
+    assert_eq!(error.error_code(), Some(ErrorCode::Timing));
+    error.to_string()
+}
+
+#[kernel]
+fn rounds_the_fill_evens_out(trips: i64) -> BuildResult<()> {
+    let a = qudit(2)?;
+    let b = qudit(0)?;
+    let c = qudit(1)?;
+    let mut da = drive_line(&a)?;
+    let mut db = drive_line(&b)?;
+    let mut dc = drive_line(&c)?;
+    let mut ra = readout_line(&a)?;
+    let mut rb = readout_line(&b)?;
+    let mut rc = readout_line(&c)?;
+    repeat(0..trips, LoopMode::Recorded, {
+        sync(&mut ra, &mut da, &mut db, &mut rc, &mut rb)?;
+        repeat(0..2, LoopMode::Expanded, {
+            sync(&mut rb, &mut db, &mut dc, &mut ra)?;
+        })?;
+        wait(&mut rb, 1000)?;
+        repeat(0..12, LoopMode::Expanded, {
+            wait(&mut dc, 1000)?;
+        })?;
+    })?;
+    Ok(())
+}
+
+#[kernel]
+fn synced_waits(trips: i64) -> BuildResult<()> {
+    let a = qudit(2)?;
+    let b = qudit(0)?;
+    let c = qudit(1)?;
+    let mut da = drive_line(&a)?;
+    let mut db = drive_line(&b)?;
+    let mut dc = drive_line(&c)?;
+    let mut ra = readout_line(&a)?;
+    let mut rb = readout_line(&b)?;
+    let mut rc = readout_line(&c)?;
+    sync(&mut dc, &mut db, &mut ra)?;
+    sync(&mut dc, &mut ra, &mut da, &mut rb, &mut db, &mut rc)?;
+    repeat(0..trips, LoopMode::Recorded, {
+        sync(&mut da, &mut dc)?;
+        sync(&mut ra, &mut dc)?;
+        wait(&mut ra, 1000)?;
+    })?;
+    Ok(())
+}
+
+#[kernel]
+fn one(carrier: i64, _window_cycles: i64) -> BuildResult<()> {
+    let mut line = drive_line(&qudit(carrier)?)?;
+    drive(&mut line, gaussian(40, 0.2, 10)?)
+}
+
+#[test]
+fn a_forward_budget_refusal_keeps_the_other_resource_constrained_fills() {
+    let target = ladder();
+    let kernel = rounds_the_fill_evens_out(&target, 6_000).unwrap();
+    let rule = IdleReplacement {
+        threshold_cycles: 100,
+        fill: Some(&one),
+        align: IdleAlign::Start,
+        leading: true,
+        trailing: true,
+        ..IdleReplacement::default()
+    };
+    let try_policy = |schedule| {
+        let options = CompileOptions {
+            schedule,
+            ..CompileOptions::default()
+        };
+        compile_for_idle(&kernel, &options)
+            .unwrap()
+            .lower(&[])
+            .unwrap()
+            .replace_idle(&target, &rule)
+    };
+    let error = timing_message(try_policy(Schedule::Asap).unwrap_err());
+    assert!(error.contains("whether an operation moved was not checked"));
+    let constrained = try_policy(Schedule::Rcp).unwrap();
+    expect_windows(
+        &constrained.windows,
+        &[
+            (0, 1_000, 12_000, 5_999, "left alone: its rounds differ"),
+            (0, 0, 1_000, 6_000, "filled by one()"),
+            (0, 71_989_000, 72_000_000, 1, "filled by one()"),
+            (2, 0, 1_000, 5_999, UNCOMPARED),
+            (2, 71_977_000, 72_000_000, 1, "filled by one()"),
+        ],
+    );
+}
+
+#[test]
+fn a_backward_timing_difference_is_checked_at_the_cap() {
+    let target = ladder();
+    let rule = IdleReplacement {
+        threshold_cycles: 100,
+        fill: Some(&one),
+        align: IdleAlign::Start,
+        leading: true,
+        trailing: true,
+        ..IdleReplacement::default()
+    };
+    let try_policy = |schedule, rounds| {
+        let options = CompileOptions {
+            schedule,
+            ..CompileOptions::default()
+        };
+        compile_for_idle(&synced_waits(&target, rounds).unwrap(), &options)
+            .unwrap()
+            .lower(&[])
+            .unwrap()
+            .replace_idle(&target, &rule)
+    };
+    let moved = timing_message(try_policy(Schedule::Alap, 65_536).unwrap_err());
+    assert!(moved.contains("starts at cycle 131068000 instead of 65534000"));
+    let uncompared = timing_message(try_policy(Schedule::Alap, 65_537).unwrap_err());
+    assert!(uncompared.contains("whether an operation moved was not checked"));
+    let constrained = try_policy(Schedule::AlapRcp, 65_537).unwrap();
+    expect_windows(
+        &constrained.windows,
+        &[
+            (0, 0, 65_537_000, 1, "filled by one()"),
+            (
+                1,
+                0,
+                1_000,
+                65_536,
+                "left alone: its tone plays or changes at the start of the next round",
+            ),
+            (1, 65_536_000, 65_537_000, 1, "filled by one()"),
+            (2, 0, 65_537_000, 1, UNCOMPARED),
+        ],
+    );
+}

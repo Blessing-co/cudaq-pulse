@@ -6,7 +6,7 @@ use std::{
     fmt,
     ops::Bound::Excluded,
     panic::Location,
-    sync::Arc,
+    sync::{Arc, Weak},
 };
 
 use cudaq_pulse_sys::packed_schema as packed;
@@ -16,17 +16,18 @@ use super::{
     compile, compile_recorded, schedule_summary::drive_lanes_over_limit,
 };
 use crate::{
-    BuildError, BuildResult, Detail, Error, ErrorKind, Kernel, LineRole, Pulse, Site, SiteKind,
-    SiteLineRole, SiteTree, Target, Time,
+    BuildError, BuildResult, Detail, Error, ErrorKind, Kernel, LineRole, Module, Pulse, Site,
+    SiteKind, SiteLineRole, SiteTree, Target, Time,
     exposure::{IdleInterval, fixed_idle_intervals, replacement_idle_intervals},
     formatting::{PythonOption, PythonString, PythonTuple},
     module::{FlatIdleFill, TargetControllerLimits},
     system::{QuantumSystem, SystemError, stagger},
 };
 
-#[cfg(test)]
 mod other_loops;
 mod rolled;
+#[cfg(test)]
+mod source_splice_replay;
 
 const DRIVE_LANES: &str =
     "left alone: its fill would move another operation under this schedule policy's drive lanes";
@@ -73,6 +74,27 @@ pub(super) struct IdleRecording {
     words: Vec<i64>,
     sources: Vec<(usize, &'static Location<'static>)>,
     sites: IdleSources,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct PreparedIdleSource {
+    source: Arc<Module>,
+    placed: Weak<Module>,
+}
+
+impl PreparedIdleSource {
+    pub(super) fn for_schedule(source: Option<&Arc<Module>>, placed: &Arc<Module>) -> Option<Self> {
+        Some(Self {
+            source: source?.clone(),
+            placed: Arc::downgrade(placed),
+        })
+    }
+
+    // Only replace windows from the schedule this source originally built.
+    // Retiming and program windows swap the Arc, including on cloned schedules.
+    fn for_module(&self, placed: &Arc<Module>) -> Option<&Module> {
+        std::ptr::eq(self.placed.as_ptr(), Arc::as_ptr(placed)).then_some(self.source.as_ref())
+    }
 }
 
 #[derive(Debug)]
@@ -528,6 +550,12 @@ pub enum IdleWindowStatus {
     /// A drive fill would exceed the available lanes under a resource-constrained policy.
     #[doc = include_str!("../python_links/compiler/IdleWindowStatus/DriveLaneConflict.md")]
     DriveLaneConflict,
+    /// The retained loop's windows differ between iterations.
+    RoundsDiffer,
+    /// A synchronization starts the next iteration before the fill can be written.
+    ToneChangesNextRound,
+    /// The reshaped candidate exceeded the authored timing comparison limit.
+    AuthoredTimingUncompared,
     /// Another carrier used by the fill is busy during part of the window.
     OtherCarrierBusy(i64),
     /// The window shares a drive line's idle interval with another fill.
@@ -680,6 +708,11 @@ impl IdleWindow {
                 ),
             },
             IdleWindowStatus::DriveLaneConflict => DRIVE_LANES.into(),
+            IdleWindowStatus::RoundsDiffer => "left alone: its rounds differ".into(),
+            IdleWindowStatus::ToneChangesNextRound => {
+                "left alone: its tone plays or changes at the start of the next round".into()
+            }
+            IdleWindowStatus::AuthoredTimingUncompared => rolled::UNCOMPARED_WINDOW.into(),
             IdleWindowStatus::OtherCarrierBusy(carrier) => match self.refusal {
                 Some(WindowRefusal::BusyLine {
                     start,
@@ -887,6 +920,7 @@ struct RecordedFill {
     qudit: i64,
     start_cycles: i64,
     end_cycles: i64,
+    duration_cycles: i64,
     sites: usize,
     pulses: usize,
     readout: bool,
@@ -903,6 +937,10 @@ enum Fill<'a> {
 }
 
 impl Scheduled {
+    fn prepared_idle_source(&self) -> Option<&Module> {
+        self.idle_source.as_ref()?.for_module(&self.module)
+    }
+
     /// Place independently recorded drive fills while preserving authored event times.
     /// Drive-line synchronization points divide its idle time into separate windows.
     #[doc = include_str!("../python_links/compiler/Scheduled/replace_idle.md")]
@@ -1839,6 +1877,7 @@ fn record(
         qudit: carrier,
         start_cycles: interval.start_cycles + extra,
         end_cycles: interval.end_cycles,
+        duration_cycles: fill_duration,
         sites,
         pulses: drives + readouts,
         readout: reads_out,

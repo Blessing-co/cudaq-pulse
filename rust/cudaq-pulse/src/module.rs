@@ -284,6 +284,17 @@ pub struct Context {
     raw: ptr::NonNull<sys::cqp_context_s>,
 }
 
+pub(crate) struct SourceIdleDrive<'a> {
+    pub bytes: &'a [u8],
+    pub qudit: i64,
+    pub site: i64,
+    pub occurrence: usize,
+    pub after: bool,
+    pub marker: u32,
+    pub wait_before: i64,
+    pub wait_after: i64,
+}
+
 // SAFETY: The C API permits moving handles between threads. Rust ownership
 // transfers the responsibility for releasing this lease exactly once.
 unsafe impl Send for Context {}
@@ -521,6 +532,36 @@ impl Module {
             )
         })?;
         Self::from_raw(out, "insert idle fills")
+    }
+
+    pub(crate) fn splice_idle_drives(&self, drives: &[SourceIdleDrive<'_>]) -> Result<Self, Error> {
+        let drives = drives
+            .iter()
+            .map(|drive| sys::cqp_idle_source_drive {
+                size: mem::size_of::<sys::cqp_idle_source_drive>(),
+                bytecode: drive.bytes.as_ptr().cast(),
+                bytecode_size: drive.bytes.len(),
+                qudit: drive.qudit,
+                site: drive.site,
+                occurrence: drive.occurrence,
+                after: u32::from(drive.after),
+                marker: drive.marker,
+                wait_before_cycles: drive.wait_before,
+                wait_after_cycles: drive.wait_after,
+            })
+            .collect::<Vec<_>>();
+        let mut out = ptr::null_mut();
+        // SAFETY: The source module and borrowed donor buffers stay live for
+        // the call. The native function returns a newly owned candidate.
+        check_status(unsafe {
+            sys::cqp_module_splice_idle_drives(
+                self.raw.as_ptr(),
+                drives.as_ptr(),
+                drives.len(),
+                &mut out,
+            )
+        })?;
+        Self::from_raw(out, "splice idle drives into the prepared source")
     }
 
     /// Write the scheduled module as canonical controller /2 bytes.
