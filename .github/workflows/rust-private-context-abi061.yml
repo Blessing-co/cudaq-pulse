@@ -1,0 +1,133 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Rust private compile scaling (ABI 0.61)
+
+on:
+  push:
+    branches: [verify/rust-private-context-abi061-r3]
+
+permissions:
+  contents: read
+
+jobs:
+  private-context:
+    name: Verify private compiler contexts on four physical cores
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    concurrency:
+      group: pulse-rust-staging-native-1
+      queue: max
+    defaults:
+      run:
+        shell: bash
+    env:
+      PRODUCT_SOURCE: a8b2d8fc840aded25b13a3c208ece9b752a010ce
+      ABI_BASE: 3a8aa4d54a649a1c7835fdf78c9ed08c1c471239
+      CARGO_BUILD_JOBS: "2"
+      CUDAQ_PULSE_BUILD_DIR: ${{ github.workspace }}/build/dev
+      LD_LIBRARY_PATH: ${{ github.workspace }}/build/dev/core/capi
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.23"
+          python-version: "3.12.15"
+      - name: Verify sources and all four physical cores
+        run: |
+          set -euo pipefail
+          result="$RUNNER_TEMP/rust-private-context"
+          mkdir -p "$result"
+          test "$(git rev-parse HEAD^)" = "$PRODUCT_SOURCE"
+          git diff --exit-code "$ABI_BASE" "$PRODUCT_SOURCE" -- \
+            benchmarks rust/cudaq-pulse-bench tests/parity/targets/transmon_surface17.json
+          {
+            git rev-parse "$PRODUCT_SOURCE" "$PRODUCT_SOURCE^{tree}" "$ABI_BASE"
+            lscpu
+            taskset -pc "$$"
+            cat /proc/self/cgroup
+            for quota_file in /sys/fs/cgroup/cpu.max \
+              /sys/fs/cgroup/cpu/cpu.cfs_{quota,period}_us \
+              /sys/fs/cgroup/cpu,cpuacct/cpu.cfs_{quota,period}_us; do
+              if [[ -r "$quota_file" ]]; then
+                printf '%s ' "$quota_file"
+                cat "$quota_file"
+              fi
+            done
+          } > "$result/environment.txt"
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          cpus = os.sched_getaffinity(0)
+          topology = Path("/sys/devices/system/cpu")
+          cores = {
+              tuple((topology / f"cpu{cpu}" / "topology" / name).read_text().strip()
+                    for name in ("physical_package_id", "core_id"))
+              for cpu in cpus
+          }
+          if len(cores) < 4:
+              raise SystemExit(f"The process can access only {len(cores)} physical cores")
+          PY
+      - run: uv sync --locked --no-default-groups --group build --group test
+      - uses: ./.github/actions/mlir-toolchain
+      - uses: ./.github/actions/ccache
+        with:
+          step: setup
+          key: linux-aarch64-rust
+          save: "false"
+      - name: Build the C API and verify its additive ABI
+        run: |
+          set -euo pipefail
+          result="$RUNNER_TEMP/rust-private-context"
+          uv run --no-sync cmake --preset dev -DCUDAQ_PULSE_BUILD_CAPI=ON
+          uv run --no-sync cmake --build build/dev --target cudaq_pulse_c cqp-capi-test --parallel 2
+          uv run --no-sync lit -v build/dev/test/CAPI |& tee "$result/capi.log"
+          uv run --no-sync python tools/check-capi-abi.py \
+            build/dev/core/capi/libcudaq_pulse_c.so --base "$ABI_BASE" \
+            |& tee "$result/abi.log"
+      - name: Verify linked Rust parity and context lifetime
+        working-directory: rust
+        run: |
+          set -euo pipefail
+          result="$RUNNER_TEMP/rust-private-context"
+          rustc -Vv >> "$result/environment.txt"
+          cargo test --locked --release -p cudaq-pulse --test private_context \
+            |& tee "$result/rust.log"
+      - name: Gate the median of five batches at 2.5×
+        working-directory: rust
+        run: |
+          set -euo pipefail
+          result="$RUNNER_TEMP/rust-private-context"
+          cargo run --release --locked -p cudaq-pulse --example compile_scaling \
+            -- "$result/scaling.json" |& tee "$result/scaling.md" "$GITHUB_STEP_SUMMARY"
+          python - "$result/scaling.json" <<'PY'
+          import json
+          import math
+          import statistics
+          import sys
+          from pathlib import Path
+
+          report = json.loads(Path(sys.argv[1]).read_text())
+          one = report["one_worker_seconds"]
+          four = report["four_worker_seconds"]
+          if report["compiles_per_sample"] != 400 or len(one) != 5 or len(four) != 5:
+              raise SystemExit("The frozen batch or five-sample shape differs")
+          if any(not math.isfinite(sample) or sample <= 0 for sample in [*one, *four]):
+              raise SystemExit("Every sample must be finite and positive")
+          speedup = statistics.median(one) / statistics.median(four)
+          if report["budget"] != 2.5 or not math.isclose(speedup, report["speedup"]):
+              raise SystemExit("The speedup or budget reported by the probe differs")
+          if speedup < 2.5 or report["within_budget"] is not True:
+              raise SystemExit(f"Private compile speedup {speedup:.3f}× is below 2.5×")
+          PY
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-private-context-abi061-linux-aarch64
+          path: ${{ runner.temp }}/rust-private-context
+          if-no-files-found: error
+          retention-days: 14
