@@ -35,8 +35,12 @@ FIXTURES = Path(__file__).with_name("fixtures")
 EXPECTED = json.loads((FIXTURES / "frontend_diagnostics.json").read_bytes())
 
 
-@pytest.mark.parametrize("case", EXPECTED["controller_timing_entries"], ids=lambda case: case["id"])
-def test_controller_timing_entries(case):
+@pytest.mark.parametrize(
+    "case",
+    EXPECTED["controller_timing_entries"] + EXPECTED["controller_routing_entries"],
+    ids=lambda case: case["id"],
+)
+def test_controller_limit_entries(case):
     error = pulse.controller.ControllerLimitError(case["violations"])
     assert list(error.exceeded) == case["entries"]
 

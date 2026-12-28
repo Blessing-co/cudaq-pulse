@@ -17,9 +17,12 @@ const WIDTH: &[u8] = include_bytes!("../../../tests/parity/fixtures/load_width.m
 const ORACLE: &str = include_str!("../../../tests/parity/fixtures/frontend_diagnostics.json");
 
 #[test]
-fn controller_timing_entries_match_python() {
+fn controller_limit_entries_match_python() {
     let oracle: Value = serde_json::from_str(ORACLE).unwrap();
-    for case in oracle["controller_timing_entries"].as_array().unwrap() {
+    let cases = ["controller_timing_entries", "controller_routing_entries"]
+        .into_iter()
+        .flat_map(|group| oracle[group].as_array().unwrap());
+    for case in cases {
         let error = Error::ControllerLimit {
             violations: serde_json::from_value(case["violations"].clone()).unwrap(),
         };
