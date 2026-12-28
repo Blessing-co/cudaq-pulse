@@ -410,6 +410,12 @@ def test_generic_rust_parity_symbols_use_function_pointer_types(rust_parity_chec
             "rust_kind": "value",
             "rust_arg_types": ["_", "i64", "fn(f64) -> f64"],
         },
+        "fixed": {
+            **entry,
+            "rust": "pulse::HostFunction::fixed",
+            "rust_kind": "value",
+            "rust_arg_types": ["pulse::ClassicalFunction", "fn(i64) -> [bool; 4]"],
+        },
         "update": {
             **entry,
             "rust": "pulse::ParameterStore::update",
@@ -425,6 +431,9 @@ def test_generic_rust_parity_symbols_use_function_pointer_types(rust_parity_chec
     wait = "    let _: fn(_, pulse::Line<'static>, i64) -> _ = pulse::KernelBuilder::wait;"
     assert wait in output
     assert "    let _: fn(_, i64, fn(f64) -> f64) -> _ = pulse::KernelBuilder::custom;" in output
+    assert "    type Callback0 = fn(i64) -> [bool; 4];" in output
+    fixed = "    let _: fn(pulse::ClassicalFunction, Callback0) -> _ = pulse::HostFunction::fixed;"
+    assert fixed in output
     assert "    let _: fn(_, Vec<(String, f64)>, _) -> _ = pulse::ParameterStore::update;" in output
 
 

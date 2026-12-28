@@ -210,7 +210,7 @@ jobs:
         run: |
           cargo fmt --all --check
           cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked --tests --features cudaq-pulse/linked-backends
+          cargo test --locked --tests --no-fail-fast --features cudaq-pulse/linked-backends
           cargo test --locked --doc
           cargo test --locked -p cudaq-pulse-examples --examples
       - name: Check the Rust crate without default features
