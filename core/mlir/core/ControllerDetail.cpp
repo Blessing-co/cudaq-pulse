@@ -390,10 +390,34 @@ ControllerLimitResult checkLimits(mlir::ModuleOp module,
         " events of a loop that does not "
         "repeat; give the loop fewer iterations");
   }
-  auto result = limitsOfControllerWalk(walk, limits, resolve);
-  if (limits.maxAmplitude && !result.needsSummary)
-    checkAmplitudes(walk, lines, limits, resolve, result);
-  return result;
+  auto checked = [&](ControllerWalk &records,
+                     const std::vector<ControllerLine> &recordLines) {
+    auto result = limitsOfControllerWalk(records, limits, resolve);
+    if (limits.maxAmplitude && !result.needsSummary)
+      checkAmplitudes(records, recordLines, limits, resolve, result);
+    return result;
+  };
+  if (!resolve || !walk.declined || limits.memoryOnly ||
+      (limits.detectors.empty() && !limits.feedbackLatency))
+    return checked(walk, lines);
+
+  // A declined sample produced no limit results. Detector and feedback
+  // checks can compare events moving at different periods, so retry with all
+  // records. The same evaluator handles walks that already expand loops.
+  constexpr size_t replayBudget = 1 << 16;
+  ControllerWalk replay(module, ControllerWalk::Walk::Every);
+  replay.holdsProbe = walk.holdsProbe;
+  replay.recordLimit = replayBudget;
+  replay.remainingRounds = replayBudget;
+  std::vector<ControllerLine> replayLines;
+  try {
+    walkControllerRecords(module, replay, replayLines, nullptr);
+  } catch (const ControllerWalk::TooLong &) {
+    return {{}, {}, true};
+  }
+  if (replay.result.size() > replayBudget)
+    return {{}, {}, true};
+  return checked(replay, replayLines);
 }
 
 // The Python check counts every timed pulse, including copies represented
