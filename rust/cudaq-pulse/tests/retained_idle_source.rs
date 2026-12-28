@@ -4,9 +4,9 @@
 #![cfg(feature = "macros")]
 
 use cudaq_pulse::{
-    BuildResult, CompileOptions, ErrorCode, ErrorKind, IdleAlign, IdleReplacement,
-    IdleReplacementError, IdleWindow, LoopMode, Schedule, Target, compile_for_idle, kernel,
-    system::QuantumSystem,
+    Argument, BuildResult, CompileOptions, ErrorCode, ErrorKind, IdleAlign, IdleReplacement,
+    IdleReplacementError, IdleWindow, LoopMode, Schedule, Scheduled, Target, compile_for_idle,
+    kernel, system::QuantumSystem,
 };
 
 const UNCOMPARED: &str = "left alone: with it filled the schedule lists the rounds of the kernel's loops in loops of another shape, and whether an operation moved was not checked: the kernel's operations run more than 65536 times, the most that are compared one by one";
@@ -50,6 +50,19 @@ fn timing_message(error: IdleReplacementError) -> String {
     error.to_string()
 }
 
+fn expect_drive_exposure(schedule: &Scheduled, expected: [(i64, i64); 3]) {
+    let exposure = schedule.exposure(&Default::default()).unwrap();
+    for (qudit, drive_cycles) in expected {
+        let actual = exposure
+            .rows()
+            .iter()
+            .filter(|row| row.qudit == qudit)
+            .map(|row| row.drive_cycles * row.rounds)
+            .sum::<i64>();
+        assert_eq!(actual, drive_cycles, "drive exposure of qudit {qudit}");
+    }
+}
+
 #[kernel]
 fn rounds_the_fill_evens_out(trips: i64) -> BuildResult<()> {
     let a = qudit(2)?;
@@ -75,7 +88,7 @@ fn rounds_the_fill_evens_out(trips: i64) -> BuildResult<()> {
 }
 
 #[kernel]
-fn synced_waits(trips: i64) -> BuildResult<()> {
+fn synced_waits(trips: i64, #[runtime] cycles: i64) -> BuildResult<()> {
     let a = qudit(2)?;
     let b = qudit(0)?;
     let c = qudit(1)?;
@@ -90,7 +103,7 @@ fn synced_waits(trips: i64) -> BuildResult<()> {
     repeat(0..trips, LoopMode::Recorded, {
         sync(&mut da, &mut dc)?;
         sync(&mut ra, &mut dc)?;
-        wait(&mut ra, 1000)?;
+        wait(&mut ra, cycles.clone())?;
     })?;
     Ok(())
 }
@@ -137,10 +150,11 @@ fn a_forward_budget_refusal_keeps_the_other_resource_constrained_fills() {
             (2, 71_977_000, 72_000_000, 1, "filled by one()"),
         ],
     );
+    expect_drive_exposure(&constrained.schedule, [(0, 240_040), (1, 0), (2, 40)]);
 }
 
 #[test]
-fn a_backward_timing_difference_is_checked_at_the_cap() {
+fn a_backward_timing_difference_is_checked_at_the_cap_after_specialization() {
     let target = ladder();
     let rule = IdleReplacement {
         threshold_cycles: 100,
@@ -150,35 +164,45 @@ fn a_backward_timing_difference_is_checked_at_the_cap() {
         trailing: true,
         ..IdleReplacement::default()
     };
-    let try_policy = |schedule, rounds| {
+    let compile_policy = |schedule, rounds| {
         let options = CompileOptions {
             schedule,
             ..CompileOptions::default()
         };
-        compile_for_idle(&synced_waits(&target, rounds).unwrap(), &options)
-            .unwrap()
-            .lower(&[])
+        compile_for_idle(&synced_waits(&target, rounds).unwrap(), &options).unwrap()
+    };
+    let try_alap = |rounds| {
+        compile_policy(Schedule::Alap, rounds)
+            .lower(&[Argument::Integer(1_000)])
             .unwrap()
             .replace_idle(&target, &rule)
     };
-    let moved = timing_message(try_policy(Schedule::Alap, 65_536).unwrap_err());
+    let moved = timing_message(try_alap(65_536).unwrap_err());
     assert!(moved.contains("starts at cycle 131068000 instead of 65534000"));
-    let uncompared = timing_message(try_policy(Schedule::Alap, 65_537).unwrap_err());
+    let uncompared = timing_message(try_alap(65_537).unwrap_err());
     assert!(uncompared.contains("whether an operation moved was not checked"));
-    let constrained = try_policy(Schedule::AlapRcp, 65_537).unwrap();
-    expect_windows(
-        &constrained.windows,
-        &[
-            (0, 0, 65_537_000, 1, "filled by one()"),
-            (
-                1,
-                0,
-                1_000,
-                65_536,
-                "left alone: its tone plays or changes at the start of the next round",
-            ),
-            (1, 65_536_000, 65_537_000, 1, "filled by one()"),
-            (2, 0, 65_537_000, 1, UNCOMPARED),
-        ],
-    );
+
+    let compiled = compile_policy(Schedule::AlapRcp, 65_537);
+    for cycles in [1_000, 2_000, 1_000] {
+        let base = compiled.lower(&[Argument::Integer(cycles)]).unwrap();
+        let constrained = base.replace_idle(&target, &rule).unwrap();
+        expect_windows(
+            &constrained.windows,
+            &[
+                (0, 0, 65_537 * cycles, 1, "filled by one()"),
+                (
+                    1,
+                    0,
+                    cycles,
+                    65_536,
+                    "left alone: its tone plays or changes at the start of the next round",
+                ),
+                (1, 65_536 * cycles, 65_537 * cycles, 1, "filled by one()"),
+                (2, 0, 65_537 * cycles, 1, UNCOMPARED),
+            ],
+        );
+        expect_drive_exposure(&base, [(0, 0), (1, 0), (2, 0)]);
+        expect_drive_exposure(&constrained.schedule, [(0, 40), (1, 40), (2, 0)]);
+    }
+    assert_eq!(compiled.cache_info().hits, 1);
 }
