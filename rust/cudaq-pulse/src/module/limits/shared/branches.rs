@@ -134,7 +134,7 @@ fn components(tones: &[usize], linked: impl Fn(usize, usize) -> bool) -> Vec<Vec
 
 #[cfg(test)]
 mod tests {
-    use super::{Path, compatible_tones};
+    use super::{Path, compatible_tones, nested};
 
     #[test]
     fn non_nested_branches_count_like_python() {
@@ -152,6 +152,12 @@ mod tests {
         .unwrap();
         let cases: Vec<Case> = serde_json::from_value(fixture["paths"].clone()).unwrap();
         for case in cases {
+            let (final_path, prior_paths) = case.paths.split_last().unwrap();
+            assert!(final_path.is_empty());
+            let active: Vec<_> = (0..prior_paths.len()).collect();
+            assert!(active.len() >= case.tones);
+            assert!(nested(&active, &case.paths).is_none());
+
             let mut count = 0;
             let mut playing = Vec::new();
             for incoming in 0..case.paths.len() {
