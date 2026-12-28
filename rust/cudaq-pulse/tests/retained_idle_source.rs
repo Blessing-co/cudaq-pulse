@@ -241,7 +241,6 @@ fn retained_idle_fills_keep_an_authored_drive_and_respect_a_second_loop() {
         align: IdleAlign::Start,
         leading: true,
         trailing: true,
-        ..IdleReplacement::default()
     };
     let options = CompileOptions {
         schedule: Schedule::Asap,
