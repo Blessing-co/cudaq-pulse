@@ -895,13 +895,13 @@ static void check_instruction_detail(void) {
       "      (!pulse.qudit) -> (!pulse.drive_line, !pulse.tone)"
       "    %zero = arith.constant 0 : index"
       "    %one = arith.constant 1 : index"
-      "    %six = arith.constant 6 : index"
+      "    %trips = arith.constant 66 : index"
       "    %duration = arith.constant 8 : i64"
       "    %amp = arith.constant 1.0e-1 : f64"
       "    %imag = arith.constant 0.0 : f64"
       "    %wave = pulse.square %duration, %amp, %imag :"
       "      i64, f64, f64 -> !pulse.waveform"
-      "    %final:2 = scf.for %i = %zero to %six step %one"
+      "    %final:2 = scf.for %i = %zero to %trips step %one"
       "      iter_args(%line = %d, %tone = %t) -> (!pulse.drive_line, "
       "!pulse.tone) {"
       "      %next, %tone2 = pulse.drive %line, %wave, %tone :"
@@ -923,7 +923,7 @@ static void check_instruction_detail(void) {
   cqp_detail_table detail = {.size = sizeof(detail)};
   assert(cqp_module_detail(module, CQP_DETAIL_INSTRUCTIONS, &detail) == CQP_OK);
   assert(detail.count == 2 && detail.loop_count == 1);
-  assert(detail.loops[0].event == 0 && detail.loops[0].trips == 6);
+  assert(detail.loops[0].event == 0 && detail.loops[0].trips == 66);
   assert(detail.loops[0].first_iteration == 0 &&
          detail.loops[0].body_count == 1);
   assert(detail.waveform_count == 0 && detail.acquisition_count == 0);
@@ -941,7 +941,46 @@ static void check_instruction_detail(void) {
          CQP_ERR_ABI);
   assert(detail.storage.data == NULL);
   assert(detail.loops == &canary && detail.loop_count == SIZE_MAX);
+
+  const cqp_detail_timed_repeat repeat_canary = {0};
+  detail.size = offsetof(cqp_detail_table, timed_repeats);
+  detail.timed_repeats = &repeat_canary;
+  detail.timed_repeat_count = SIZE_MAX;
+  assert(cqp_module_detail(module, CQP_DETAIL_INSTRUCTIONS, &detail) == CQP_OK);
+  assert(detail.loop_count == 1);
+  cqp_buffer_free(detail.storage);
+  assert(cqp_module_detail(module, CQP_DETAIL_TIMED_CHECK, &detail) ==
+         CQP_ERR_ABI);
+  assert(detail.storage.data == NULL);
+  assert(detail.timed_repeats == &repeat_canary &&
+         detail.timed_repeat_count == SIZE_MAX);
+
+  detail.size = sizeof(detail);
+  assert(cqp_module_detail(module, CQP_DETAIL_TIMED_REPEATS, &detail) ==
+         CQP_ERR_INVALID_VALUE);
+  assert(cqp_module_detail(
+             module, CQP_DETAIL_TIMED_CHECK | CQP_DETAIL_TIMED_LINE_PERIODS,
+             &detail) == CQP_ERR_INVALID_VALUE);
+  assert(cqp_module_detail(module,
+                           CQP_DETAIL_TIMED_CHECK | CQP_DETAIL_INSTRUCTIONS,
+                           &detail) == CQP_ERR_INVALID_VALUE);
+  assert(cqp_module_detail(module, CQP_DETAIL_TIMED_CHECK, &detail) == CQP_OK);
+  assert(detail.count == 66 && detail.timed_repeat_count == 0);
+  cqp_buffer_free(detail.storage);
+
+  assert(cqp_module_detail(module,
+                           CQP_DETAIL_TIMED_CHECK | CQP_DETAIL_TIMED_REPEATS,
+                           &detail) == CQP_OK);
   cqp_module_free(module);
+  assert(detail.count == 3 && detail.timed_repeat_count == 1);
+  assert(detail.timed_repeats[0].begin == 2 &&
+         detail.timed_repeats[0].end == 3);
+  assert(detail.timed_repeats[0].copies == 64 &&
+         detail.timed_repeats[0].period_cycles == 8);
+  assert(detail.timed_repeats[0].iteration_depth == 0 &&
+         detail.timed_repeats[0].branch_stride == 0);
+  assert(detail.timed_line_period_count == 0 && detail.waveform_count == 0);
+  cqp_buffer_free(detail.storage);
 }
 
 static void check_outcome_forwarding(void) {

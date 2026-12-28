@@ -14,6 +14,8 @@ use crate::{
 
 mod display;
 mod instructions;
+#[cfg(test)]
+mod timed;
 
 pub(crate) use instructions::{InstructionEvent, InstructionKind};
 
