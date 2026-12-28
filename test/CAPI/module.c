@@ -267,6 +267,11 @@ static void check_scheduled_cpu_simulation(void) {
 
 static void check_gpu_runtime_bounds(void) {
   cqp_gpu_runtime runtime = NULL;
+  cqp_buffer result = {.size = SIZE_MAX};
+  size_t dimension = SIZE_MAX;
+  assert(cqp_module_simulate_gpu(runtime, NULL, NULL, &result, &dimension) ==
+         CQP_ERR_INVALID_VALUE);
+  assert(result.data == NULL && result.size == 0 && dimension == 0);
   const char marker[] = "caller data";
   const size_t prefix = offsetof(cqp_gpu_runtime_info, path);
   cqp_gpu_runtime_info info = {
@@ -491,6 +496,39 @@ static void check_modules(void) {
   check_limit_layouts(first);
   check_cpu_program_row_layouts(first);
 
+  const char *verify_passes[] = {"pulse-verify"};
+  assert(cqp_module_run_passes(first, verify_passes, 1) == CQP_OK);
+  cqp_module projected = first;
+  assert(cqp_module_without_coupling_lines(first, &projected) == CQP_OK);
+  assert(projected == NULL);
+
+  int64_t amplitude_index = 0;
+  size_t amplitude_uses = 1;
+  assert(cqp_module_amplitude_argument(first, &amplitude_index,
+                                       &amplitude_uses) == CQP_OK);
+  assert(amplitude_index == -1 && amplitude_uses == 0);
+  projected = first;
+  assert(cqp_module_rebind_amplitude(first, 0.25, 0.5, 1, &projected) ==
+         CQP_OK);
+  assert(projected == NULL);
+  assert(cqp_module_apply_loaded_line_delays(first, 0) == CQP_OK);
+  projected = first;
+  assert(cqp_module_swap_placed(first, first, NULL, 0, &projected) == CQP_OK);
+  assert(projected == NULL);
+
+  assert(cqp_module_set_attributes(second, "{}") == CQP_OK);
+  int kept = -1;
+  assert(cqp_module_lower_selects(second, NULL, 0, &kept) == CQP_OK);
+  assert(kept == 0);
+  cqp_module plain_bound = NULL;
+  assert(cqp_module_bind(second, NULL, 0, &plain_bound) == CQP_OK);
+  assert(plain_bound != NULL && plain_bound != second);
+  cqp_module snapshot = plain_bound;
+  assert(cqp_module_schedule_with_placed(plain_bound, &schedule, &snapshot) ==
+         CQP_OK);
+  assert(snapshot == NULL);
+  cqp_module_free(plain_bound);
+
   cqp_buffer source_ir = {0};
   assert(cqp_module_print(second, CQP_IR_PULSE, &source_ir) == CQP_OK);
 
@@ -498,6 +536,17 @@ static void check_modules(void) {
   const cqp_span_f64 bad_values = {.size = sizeof(bad_values) - 1};
   assert(cqp_module_bind_and_schedule(second, bad_values, &schedule, &bound) ==
          CQP_ERR_ABI);
+  assert(bound == NULL);
+  bound = second;
+  assert(cqp_module_specialize(second, bad_values, (cqp_span_i64){0}, &bound) ==
+         CQP_ERR_ABI);
+  assert(bound == NULL);
+
+  cqp_qudit_placement short_placement = {.size = sizeof(size_t)};
+  bound = second;
+  assert(cqp_module_specialize_placed(second, (cqp_span_f64){0},
+                                      (cqp_span_i64){0}, &short_placement,
+                                      &bound) == CQP_ERR_ABI);
   assert(bound == NULL);
 
   bound = second;
@@ -905,6 +954,10 @@ static void check_simulation_stops(void) {
   cqp_buffer_free(signals.storage);
 
   cqp_classical_call_iq_stop call = {.size = sizeof(call)};
+  cqp_classical_call_stop plain_call = {.size = sizeof(plain_call)};
+  assert(cqp_module_next_classical_call(module, &path, 1, &plain_call) ==
+         CQP_OK);
+  assert(!plain_call.found && plain_call.storage.data == NULL);
   assert(cqp_module_next_classical_call_iq(module, &path, 1, &call) == CQP_OK);
   assert(!call.call.found && !call.call.storage.data && !call.iq_count);
 
@@ -1486,6 +1539,13 @@ static void check_loaded_arguments(void) {
   assert(source == NULL);
 
   assert(cqp_module_read(input, sizeof(input) - 1, NULL, &source) == CQP_OK);
+  const cqp_read_options short_replacement = {.size = sizeof(size_t)};
+  assert(cqp_module_resolve_definitions(source, &short_replacement) ==
+         CQP_ERR_ABI);
+  loaded = source;
+  assert(cqp_module_swap_definitions(source, &short_replacement, 2.0,
+                                     &loaded) == CQP_ERR_ABI);
+  assert(loaded == NULL);
   options.entry.size--;
   assert(cqp_module_load_function(source, &options, &loaded, NULL) ==
          CQP_ERR_ABI);
@@ -1769,6 +1829,11 @@ static void check_classical_segments(void) {
       "}";
   cqp_module module = NULL;
   assert(cqp_module_read(ir, sizeof(ir) - 1, NULL, &module) == CQP_OK);
+  const cqp_span_f64 short_answer = {.size = sizeof(short_answer) - 1};
+  cqp_module bound = module;
+  assert(cqp_module_bind_classical_call(module, 0, short_answer, &bound) ==
+         CQP_ERR_ABI);
+  assert(bound == NULL);
   cqp_segment_table table = {.size = sizeof(table)};
   assert(cqp_module_segments(module, &table) == CQP_OK);
 
