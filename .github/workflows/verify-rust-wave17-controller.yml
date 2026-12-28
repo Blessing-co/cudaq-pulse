@@ -1,0 +1,89 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+name: Verify Rust controller and idle diagnostics
+
+on:
+  push:
+    branches: [verify/rust-wave17-controller-diagnostics]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    concurrency:
+      group: pulse-rust-staging-native-3
+      queue: max
+    env:
+      PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/build/dev/python
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      CARGO_BUILD_JOBS: "4"
+      CANDIDATE: 99c15b5da7710d58b32dab34c43784f2aa9c1678
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select the exact candidate
+        run: |
+          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
+          git checkout --detach "$CANDIDATE"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked
+      - uses: ./.github/actions/mlir-toolchain
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-audit-cpu-build
+          path: ${{ runner.temp }}/archive
+          run-id: 52318663219
+          github-token: ${{ github.token }}
+      - name: Unpack the existing ABI 0.58 CPU build
+        id: unpack
+        run: tar -xf "$RUNNER_TEMP/archive/build.tar"
+      - name: Check Rust 1.88 across the workspace
+        working-directory: rust
+        env:
+          CUDAQ_PULSE_SYS_NO_LINK: "1"
+          CARGO_TARGET_DIR: ${{ runner.temp }}/rust-msrv
+        run: |
+          rustup toolchain install 1.88.0 --profile minimal
+          cargo +1.88.0 check --locked --workspace --all-targets --all-features
+      - name: Check formatting and pinned Clippy
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
+        working-directory: rust
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked -p cudaq-pulse --no-default-features -- -D warnings
+      - name: Run the exact paired Python cases
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
+        run: |
+          uv run --no-sync python -m pytest -q \
+            tests/parity/test_frontend_diagnostics.py::test_caller_supplied_compilation_diagnostic_preserves_suggestions \
+            tests/parity/test_frontend_diagnostics.py::test_caller_supplied_unsupported_diagnostic_prefers_first_located_problem \
+            tests/parity/test_frontend_diagnostics.py::test_controller_timing_entries \
+            tests/parity/test_frontend_diagnostics.py::test_idle_active_reset_diagnostics_match_python \
+            tests/parity/test_shared_line_branches.py \
+            tests/parity/test_waveform_goldens.py \
+            tests/test_full_rust_parity.py
+          uv run --no-sync python - <<'PYTHON'
+          import json
+          from pathlib import Path
+          from tests.parity.make_idle_replacement_golden import drive_lane_cases
+          expected = json.loads(Path('tests/parity/idle_replacement.json').read_bytes())
+          assert json.loads(json.dumps(drive_lane_cases())) == expected['drive_lane_cases']
+          PYTHON
+      - name: Run the linked Rust diagnostics and branch fallback tests
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
+        working-directory: rust
+        run: |
+          cargo test --locked -p cudaq-pulse --features linked-backends --test error_kinds
+          cargo test --locked -p cudaq-pulse --features linked-backends --test register_target_inference caller_supplied_mismatch_problems_follow_python_display
+          cargo test --locked -p cudaq-pulse --features linked-backends --lib non_nested_branches_count_like_python
+          cargo test --locked -p cudaq-pulse --features linked-backends --test exposure idle_fill
