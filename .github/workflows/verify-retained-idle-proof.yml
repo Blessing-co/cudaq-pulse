@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+name: Verify retained idle placement and comparison
+
+on:
+  push:
+    branches: [verify/rust-wave17-retained-idle-proof]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    concurrency:
+      group: pulse-rust-staging-native-4
+      queue: max
+    env:
+      CANDIDATE: 3c5c5eb5d335629e7744bcd2970f1fa5951a90be
+      ABI_BASE: 6416b07665e004f07638d520ff0488e9e1b5bfb2
+      CUDAQ_PULSE_BUILD_DIR: ${{ github.workspace }}/build/dev
+      CMAKE_BUILD_PARALLEL_LEVEL: '4'
+      CARGO_BUILD_JOBS: '4'
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 6
+          persist-credentials: false
+      - name: Select the exact candidate
+        run: |
+          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
+          git checkout --detach "$CANDIDATE"
+          git merge-base --is-ancestor "$ABI_BASE" HEAD
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: '3.12'
+      - run: uv sync --locked --only-group build
+      - uses: ./.github/actions/mlir-toolchain
+      - uses: ./.github/actions/ccache
+        with:
+          step: setup
+          key: linux-x86_64-py3.12
+          save: 'false'
+      - name: Build the retained idle C library
+        run: |
+          uv run --no-sync cmake --preset dev \
+            -DCUDAQ_PULSE_BUILD_CAPI=ON -DCUDAQ_PULSE_BUILD_PYTHON=OFF \
+            -DCUDAQ_PULSE_BUILD_OPT=OFF -DCUDAQ_PULSE_BUILD_TESTS=OFF
+          uv run --no-sync cmake --build build/dev --target cudaq_pulse_c
+      - name: Replay retained idle proof cases and the existing rolled fills
+        working-directory: rust
+        run: |
+          cargo test --locked -p cudaq-pulse --features linked-backends --lib compiler::idle
+          cargo test --locked -p cudaq-pulse --features linked-backends --test exposure retained_idle
+      - name: Confirm the C ABI is unchanged
+        run: |
+          uv run --no-sync python tools/check-capi-abi.py \
+            --base "$ABI_BASE" build/dev/core/capi/libcudaq_pulse_c.so
