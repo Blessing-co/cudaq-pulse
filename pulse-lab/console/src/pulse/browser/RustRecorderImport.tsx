@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { rpc } from "../rpc";
 import { captureRustRecorder } from "./rustRecorder";
@@ -9,9 +9,8 @@ import { captureRustRecorder } from "./rustRecorder";
 const button = "min-h-8 rounded border border-[var(--border)] px-3 text-xs hover:border-[var(--accent)] disabled:opacity-50";
 const field = "min-h-8 min-w-0 rounded border border-[var(--border)] bg-[var(--bg)] px-2";
 
-export default function RustRecorderImport() {
+export default function RustRecorderImport({ onClose }: { onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
   const active = useRef<AbortController>();
   const navigate = useNavigate();
   const [file, setFile] = useState<File>();
@@ -19,18 +18,20 @@ export default function RustRecorderImport() {
   const [phase, setPhase] = useState<"recording" | "importing">();
   const [error, setError] = useState("");
 
-  useEffect(() => () => active.current?.abort(), []);
-
-  function open() {
-    setError("");
-    setFile(undefined);
-    if (fileInput.current) fileInput.current.value = "";
-    dialog.current?.showModal();
-  }
+  useLayoutEffect(() => {
+    const panel = dialog.current;
+    if (!panel) return;
+    panel.showModal();
+    return () => {
+      active.current?.abort();
+      panel.close();
+    };
+  }, []);
 
   function close() {
     active.current?.abort();
     dialog.current?.close();
+    onClose();
   }
 
   async function importRecorder(event: FormEvent<HTMLFormElement>) {
@@ -56,6 +57,7 @@ export default function RustRecorderImport() {
       };
       const imported = await rpc<{ path: string }>("import_browser_experiment", { payload: JSON.stringify(document) });
       dialog.current?.close();
+      onClose();
       navigate(`/run?${new URLSearchParams({ recipe: imported.path })}`);
     } catch (reason) {
       if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason));
@@ -65,8 +67,7 @@ export default function RustRecorderImport() {
     }
   }
 
-  return <>
-    <button type="button" className={button} aria-haspopup="dialog" onClick={open}>Import Rust recorder</button>
+  return (
     <dialog ref={dialog} aria-label="Import precompiled Rust recorder"
       onCancel={event => {
         event.preventDefault();
@@ -79,7 +80,7 @@ export default function RustRecorderImport() {
       </p>
       <form className="space-y-3 text-xs" onSubmit={event => void importRecorder(event)}>
         <label className="grid gap-1">Precompiled Rust Wasm
-          <input ref={fileInput} type="file" className={field} accept=".wasm,application/wasm" required disabled={!!phase}
+          <input type="file" className={field} accept=".wasm,application/wasm" required disabled={!!phase}
             onChange={event => setFile(event.currentTarget.files?.[0])} />
         </label>
         <label className="grid gap-1">Recording duration in cycles
@@ -96,5 +97,5 @@ export default function RustRecorderImport() {
         </div>
       </form>
     </dialog>
-  </>;
+  );
 }

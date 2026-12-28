@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { NAV_TABS } from "../config/navigation";
+import { NAV_TABS, workspaceRecipeSearch } from "../config/navigation";
 import { useExperimentStore } from "../stores/experimentStore";
 
 /** Navigate among the console tabs when focus is outside an editor or form control. */
@@ -16,9 +16,7 @@ export function useKeyboardShortcuts() {
       if (!tab) return;
       event.preventDefault();
       const recipe = useExperimentStore.getState().workspaceRecipe;
-      navigate(recipe && tab.to !== "/qec"
-        ? { pathname: tab.to, search: new URLSearchParams({ recipe }).toString() }
-        : tab.to);
+      navigate({ pathname: tab.to, search: workspaceRecipeSearch(tab.to, recipe) });
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);

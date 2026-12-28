@@ -155,16 +155,18 @@ export default function CalibrationDatabase({ workspace, showExperimentPicker = 
     let current = true;
     async function load() {
       const run = requestedRun ? await rpc<SweepRun>("get_run", { id: requestedRun }) : undefined;
-      const recorded = run && (!workingPath || run.recipe_path === workingPath);
-      if (recorded && (!run.recipe || run.execution?.mode === "recorded")) {
+      if (run && workingPath !== undefined && run.recipe_path !== workingPath) {
+        throw new Error("The recorded run belongs to a different experiment. Choose an experiment to continue.");
+      }
+      if (run && (!run.recipe || run.execution?.mode === "recorded")) {
         throw new Error("This recording has no captured calibration profile.");
       }
-      const recipe = recorded
+      const recipe = run
         ? { path: run.recipe_path, revision: run.recipe_revision, recipe: run.recipe }
         : await rpc<RecipeFile>("read_recipe", { path: workingPath });
       if (!current) return;
       const routine = recipe.recipe.routine;
-      const runId = recorded ? run.id : undefined;
+      const runId = run?.id;
       const resolved = { key: contextKey, recipe, runId };
       setContext(previous => {
         const sameGraph = previous?.key === contextKey && previous.recipe &&

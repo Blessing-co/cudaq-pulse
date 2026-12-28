@@ -1,6 +1,6 @@
 # Rebuild the Rust recorder
 
-`pulse-recorder.wasm` is ready for **Import Rust recorder** in the browser Lab. `recorder-source.json` records the original workspace revisions, compiler versions, pinned SDK commit, and hashes. The SHA-256 shown in the browser's imported Pulse MLIR matches `wasm_sha256`.
+`pulse-recorder.wasm` is ready for **Import Rust recorder** in the browser Lab's command palette. `recorder-source.json` records the original workspace revisions, compiler versions, pinned SDK commit, and hashes. The SHA-256 shown in the browser's imported Pulse MLIR matches `wasm_sha256`.
 
 To rebuild, place an SDK checkout named `cudaq-pulse` beside the `recorder` directory. Check out the Rust SDK commit recorded in the `core_revision` field of `recorder-source.json` and apply `sdk-portability.patch` to that checkout. Use the recorded Rust toolchain with the `wasm32-unknown-unknown` target and a local Cargo cache containing the packages in `recorder/Cargo.lock`.
 

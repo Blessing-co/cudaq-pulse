@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { NavLink } from "react-router-dom";
-import { NAV_TABS } from "../../config/navigation";
+import { NAV_TABS, workspaceRecipeSearch } from "../../config/navigation";
 import { Icon } from "../../design/icons";
 import { useExperimentStore } from "../../stores/experimentStore";
 
@@ -16,7 +16,7 @@ const TabNav = ({ utilities }: { utilities?: ReactNode }) => {
     <ul className="pl-rail__tabs">
       {NAV_TABS.map((tab, index) => <li key={tab.to}>
         <NavLink
-          to={recipe && tab.to !== "/qec" ? { pathname: tab.to, search: new URLSearchParams({ recipe }).toString() } : tab.to}
+          to={{ pathname: tab.to, search: workspaceRecipeSearch(tab.to, recipe) }}
           className={({ isActive }) => `pl-rail__tab${isActive ? " is-active" : ""}`}
           title={`${tab.hint} · ${index + 1}`}
           end={tab.to === "/"}>

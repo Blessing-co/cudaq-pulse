@@ -161,7 +161,7 @@ Use `--flavor cu12` in an environment with `cudaq-qec-cu12==0.9.1`. The check us
 
 ## Connect an agent
 
-Open **Assistant** from the top bar to review scoped sweep changes and MCP proposals. On wide screens it docks next to the current tab. On smaller screens it opens as a drawer. MCP proposal tools return a `review_url` that opens the exact proposal in its workspace. Applying a proposal saves the reviewed change. A simulator recipe can then run at that saved revision, and hardware recipes use the normal Run review. For a model-driven agent, add an MCP stdio server to your client and point it at the running workspace:
+In the local Lab, open **Assistant** from the top bar to review scoped sweep changes and MCP proposals. On wide screens it docks next to the current tab. On smaller screens it opens as a drawer. MCP proposal tools return a `review_url` that opens the exact proposal in its workspace. Applying a proposal saves the reviewed change. A simulator recipe can then run at that saved revision, and hardware recipes use the normal Run review. For a model-driven agent, add an MCP stdio server to your client and point it at the running workspace:
 
 ```json
 {
@@ -185,7 +185,7 @@ In the local GUI, open **Assistant → Codex chat**, select an experiment, and c
 
 Chat sends messages and tool results from the selected experiment and linked run to OpenAI as needed. Its tools can inspect that scope and ask to prepare a reviewed draft. Approving a draft creates a proposal. Applying it and starting a simulation are separate Lab actions. Hardware execution uses the operator review in Run. Keep the Lab server on the operator's loopback interface, since chat uses the account signed into Codex on that machine.
 
-The standalone browser Assistant prepares sweep and square or Gaussian pulse edits locally. Review the diff, apply the proposal, then simulate the saved revision. The review is stored with the workspace in the browser.
+The standalone browser release displays an Under construction notice when you open Assistant.
 
 ## Connect a lab adapter
 
@@ -251,7 +251,7 @@ For a local compile with neutral-atom motion, select its recorded point and choo
 
 The Neutral Atoms workspace includes **Atom transport · Schedule inspection** in both Labs. Compile the editable Pulse Builder graph to inspect A0's route to and from the vacant parking site. The pinned CUDA-Q Pulse SDK schedules transport and uses stationary sites for simulation, so this experiment is marked compile-only. A local Python project with a motion-aware SDK can use its own transport model through the Python experiment path and record routes when the SDK exposes the scheduled site tree.
 
-In the local Lab, **Compiler Explorer → Rust recorder** opens the editable example and builds the saved source with a registered offline Rust toolchain. Download its Wasm or a reproducible archive, then use **Import Rust recorder** in the browser to capture an editable Pulse MLIR experiment. [Precompiled Rust recorders](tools/pages/rust-recorder.md)
+In the local Lab, **Compiler Explorer → Rust recorder** opens the editable example and builds the saved source with a registered offline Rust toolchain. Download its Wasm or a reproducible archive, then use **Import Rust recorder** from the browser command palette to capture an editable Pulse MLIR experiment. [Precompiled Rust recorders](tools/pages/rust-recorder.md)
 
 In **Edit experiment → Simulator interactions** for a Pulse MLIR experiment, configure exchange, static ZZ, two-photon exchange, and sampled flux response. The fields are stored as routine options and captured with the run.
 

@@ -78,6 +78,7 @@ it("skips the prompt for a clean draft and guards opening and importing over a d
   fireEvent.click(screen.getByRole("button", { name: "Load one-carrier feedback example" }));
   expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   expect(partIds()).toContain("sequencer");
+  fireEvent.click(screen.getByRole("button", { name: "Add Cable part" }));
 
   const file = screen.getByLabelText("Saved composition");
   await within(file).findByRole("option", { name: saved });
@@ -97,6 +98,52 @@ it("skips the prompt for a clean draft and guards opening and importing over a d
   fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Keep editing" }));
   expect(screen.queryByText("Imported as a draft.")).not.toBeInTheDocument();
   expect(partIds()).toContain("cable-2");
+});
+
+it("switches untouched wiring presets immediately, including after returning to Device", async () => {
+  function view(open: boolean) {
+    return <ControlDraftProvider>{open && <ControlComposer workspace={workspace} experiment={null} />}</ControlDraftProvider>;
+  }
+  const { rerender } = render(view(true));
+  await screen.findByRole("option", { name: saved });
+  fireEvent.click(screen.getByRole("button", { name: "Load one-carrier feedback example" }));
+  fireEvent.click(screen.getByRole("button", { name: "Load shared readout example" }));
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  expect(partIds()).toContain("return-cable");
+  expect(screen.getByRole("button", { name: "Save composition" })).toBeEnabled();
+
+  rerender(view(false));
+  rerender(view(true));
+  await screen.findByRole("option", { name: saved });
+  fireEvent.click(screen.getByRole("button", { name: "Load one-carrier feedback example" }));
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  expect(partIds()).not.toContain("return-cable");
+});
+
+it("guards edits to a preset's wiring and path before switching, even when a wiring edit was undone", async () => {
+  render(<ControlComposer workspace={workspace} experiment={null} />);
+  await screen.findByRole("option", { name: saved });
+  fireEvent.click(screen.getByRole("button", { name: "Load one-carrier feedback example" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add Cable part" }));
+  const shared = screen.getByRole("button", { name: "Load shared readout example" });
+  fireEvent.click(shared);
+  fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Keep editing" }));
+  expect(partIds()).toContain("cable-2");
+
+  act(() => { expect(history.undo()).toBe(true); });
+  const path = screen.getByLabelText("Composition path");
+  const presetPath = "devices/one-carrier-feedback.electronics.json";
+  const customPath = "devices/my-feedback.electronics.json";
+  fireEvent.change(path, { target: { value: customPath } });
+  fireEvent.click(shared);
+  fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Keep editing" }));
+  expect(path).toHaveValue(customPath);
+  expect(partIds()).not.toContain("cable-2");
+
+  fireEvent.change(path, { target: { value: presetPath } });
+  fireEvent.click(shared);
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  expect(partIds()).toContain("return-cable");
 });
 
 it("summarizes the derived system above the timing derivation", async () => {

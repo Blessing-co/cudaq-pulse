@@ -7,6 +7,20 @@
   min-height: 420px;
 }
 
+.pulse-compiler-timeline .pl-tl {
+  min-height: 0;
+  height: 100%;
+}
+
+.pulse-compiler-timeline .pl-tl__body {
+  min-height: 0;
+  max-height: none;
+}
+
+.pulse-compiler-timeline :is(.pl-tl__bar, .pl-tl__foot) {
+  flex-shrink: 0;
+}
+
 .compiler-files {
   width: var(--compiler-files-width, 232px);
   flex-shrink: 0;
@@ -70,6 +84,10 @@
 .pulse-compiler.is-stacked .pulse-compiler-output {
   flex: none;
   height: clamp(260px, 46dvh, 460px);
+}
+
+.pulse-compiler.is-stacked .pulse-compiler-source.is-builder-only {
+  height: auto;
 }
 
 .pulse-compiler.is-stacked .pulse-compiler-output {

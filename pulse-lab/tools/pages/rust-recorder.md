@@ -1,6 +1,6 @@
 # Precompiled Rust recorders
 
-The browser can execute a locally built Rust recorder and import its captured Pulse MLIR as an experiment. Compile the recorder with the pinned Rust SDK and use **Import Rust recorder** in the browser workspace. Set a recording duration, import the experiment, then use the normal Run and Compiler views to bind parameters and inspect or reproduce results.
+The browser can execute a locally built Rust recorder and import its captured Pulse MLIR as an experiment. Compile the recorder with the pinned Rust SDK and use **Import Rust recorder** from the browser workspace's command palette. Set a recording duration, import the experiment, then use the normal Run and Compiler views to bind parameters and inspect or reproduce results.
 
 ## Build in the local Lab
 

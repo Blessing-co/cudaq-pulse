@@ -186,8 +186,12 @@ describe("Decoder health workspace", () => {
       .toHaveAttribute("href", "/run?run=recorded-decoder-run&point=1&view=measurements#measurements");
     expect(screen.queryByRole("region", { name: "Simulated detector examples" })).not.toBeInTheDocument();
     expect(rpc).toHaveBeenCalledWith("read_artifact", { id: run.id, name: "decoder_diagnostics", index: 1 });
+    fireEvent.click(screen.getByRole("link", { name: "Show QEC simulation" }));
+    expect(screen.getByRole("region", { name: "Simulated detector examples" })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Point" })).toHaveValue("1");
     fireEvent.change(screen.getByRole("combobox", { name: "Point" }), { target: { value: "0" } });
     expect(await screen.findByText("This point contains no named decoder feedback or decoder metrics.")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Simulated detector examples" })).toBeVisible();
     expect(screen.queryByText("1 on time · 1 late")).not.toBeInTheDocument();
     expect(screen.queryByText("decoder_rounds")).not.toBeInTheDocument();
   });
@@ -206,10 +210,21 @@ describe("Decoder health workspace", () => {
   it.each([
     ["transmons", "Rotated surface code", "Z1"], ["neutral-atoms", "Steane [[7,1,3]] code", "X1"],
     ["cat-qubits", "X-basis repetition checks", "X1"],
-  ])("loads simulated %s detectors and links the round, check diagram, and table", async (starter, name, check) => {
-    vi.mocked(rpc).mockResolvedValue([] as never);
+  ])("keeps simulated %s detectors available when inspecting an unrelated run", async (starter, name, check) => {
+    const run = {
+      id: "ordinary-run", action: "run", status: "succeeded", decoder_point: null,
+      recipe: { name: "Ordinary pulse run" }, results: [{ index: 0 }, { index: 1 }],
+    };
+    vi.mocked(rpc).mockImplementation(async (method, params) => {
+      if (method === "read_file") throw { code: "not_found" };
+      if (method === "list_runs") return [run] as never;
+      if (method === "get_run") return run as never;
+      if (method === "get_point") return { index: params?.index, artifacts: {} } as never;
+      throw new Error(method);
+    });
     open("/qec", starter);
-    const panel = within(screen.getByRole("region", { name: "Simulated detector examples" }));
+    const examples = screen.getByRole("region", { name: "Simulated detector examples" });
+    const panel = within(examples);
     expect(panel.getByText(name)).toBeInTheDocument();
     expect(panel.getByRole("status")).toHaveTextContent("2 detector events");
     fireEvent.click(panel.getByRole("button", { name: `Select check ${check} on diagram` }));
@@ -217,7 +232,18 @@ describe("Decoder health workspace", () => {
     expect(panel.getByText("0 ⊕ 1 = 1")).toBeInTheDocument();
     fireEvent.click(panel.getByRole("button", { name: "Round 3" }));
     expect(panel.getByRole("status")).toHaveTextContent("1 detector event");
-    expect(await screen.findByText("No experiment runs are recorded in this project.")).toBeInTheDocument();
+    const picker = screen.getByRole("combobox", { name: "Run" });
+    await waitFor(() => expect(picker).toBeEnabled());
+    expect(picker).toHaveValue("");
+    expect(rpc).not.toHaveBeenCalledWith("get_run", expect.anything());
+    fireEvent.change(picker, { target: { value: run.id } });
+    const point = screen.getByRole("combobox", { name: "Point" });
+    await waitFor(() => expect(point).toHaveValue("0"));
+    fireEvent.change(point, { target: { value: "1" } });
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith("get_point", { id: run.id, index: 1 }));
+    expect(examples).toBeVisible();
+    expect(panel.getByRole("status")).toHaveTextContent("1 detector event");
+    expect(screen.getByRole("region", { name: "QEC memory simulation" })).toBeVisible();
   });
 
   it("prefers recorded command evidence and selects its first diagnostic point", async () => {
@@ -273,8 +299,8 @@ describe("Decoder health workspace", () => {
   });
 });
 
-it("restores the memory simulation settings when returning from recorded decoder evidence", async () => {
-  const run = { id: "memory-recorded", action: "run", status: "succeeded", results: [{ index: 0 }, { index: 1 }] };
+it("keeps the memory simulation settings while inspecting recorded decoder evidence", async () => {
+  const run = { id: "memory-recorded", action: "run", status: "succeeded", decoder_point: 0, results: [{ index: 0 }, { index: 1 }] };
   vi.mocked(rpc).mockImplementation(async (method, params) => {
     if (method === "read_file") throw { code: "not_found" };
     if (method === "list_runs") return [run] as never;
@@ -288,7 +314,9 @@ it("restores the memory simulation settings when returning from recorded decoder
   const point = await screen.findByRole("combobox", { name: "Point" });
   await waitFor(() => expect(point).toBeEnabled());
   fireEvent.change(point, { target: { value: "1" } });
-  await waitFor(() => expect(shots).not.toBeVisible());
+  await waitFor(() => expect(point).toHaveValue("1"));
+  expect(shots).toBeVisible();
+  expect(shots).toHaveValue(333);
   fireEvent.click(screen.getByRole("link", { name: "Open default QEC view" }));
   expect(await screen.findByRole("spinbutton", { name: "Shots" })).toHaveValue(333);
 });

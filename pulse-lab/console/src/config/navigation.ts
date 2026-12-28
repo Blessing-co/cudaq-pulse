@@ -8,6 +8,10 @@ export const NAV_TABS: Array<{ label: string; to: string; icon: IconName; hint: 
   { label: "QEC", to: "/qec", icon: "qec", hint: "Detector rounds and decoder health" },
 ];
 
+export function workspaceRecipeSearch(to: string, recipe: string) {
+  return recipe && to !== "/" && to !== "/qec" ? new URLSearchParams({ recipe }).toString() : "";
+}
+
 export const SECTION_NAV: Record<string, Array<{ id: string; label: string }>> = {
   "/device": [
     { id: "target", label: "Target" },

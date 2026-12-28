@@ -32,6 +32,7 @@ type DiscardPrompt = { message: string; run: () => void };
 const sheets: [Sheet, string][] = [
   ["parts", "Parts"], ["lines", "Analog lines"], ["wires", "Feedback wires"], ["measurements", "Measured delays"],
 ];
+const blankContents = JSON.stringify(blankComposition());
 
 let historySerial = 0;
 
@@ -211,7 +212,7 @@ function DerivedSystem({ preview, document, experiment }: {
 export default function ControlComposer({ workspace, experiment, onAttached, deviceCarriers }: {
   workspace: Workspace; experiment: RecipeFile | null; onAttached?: () => void; deviceCarriers?: number[];
 }) {
-  const [{ document, path, saved }, setDraft] = useControlDraft();
+  const [{ document, path, preset, saved }, setDraft] = useControlDraft();
   const historyPrefix = `electronics:${JSON.stringify(workspace.root)}:`;
   const [sheet, setSheet] = useState<Sheet>("parts");
   const [selection, setSelection] = useState<WiringSelection>();
@@ -243,7 +244,8 @@ export default function ControlComposer({ workspace, experiment, onAttached, dev
   const contents = JSON.stringify(document);
   const destination = path.trim();
   const isSaved = saved?.path === destination && saved.contents === contents;
-  const dirty = saved ? !isSaved : path !== defaultCompositionPath || contents !== JSON.stringify(blankComposition());
+  const dirty = saved ? !isSaved :
+    path !== (preset?.path ?? defaultCompositionPath) || contents !== (preset?.contents ?? blankContents);
   const scope = recipeScope(eligible ? experiment : null);
   const previewForDevice = preview?.scope === scope || preview?.attachedScope === scope ? preview : undefined;
   const result = previewForDevice?.contents === contents ? previewForDevice.value : undefined;
@@ -378,8 +380,8 @@ export default function ControlComposer({ workspace, experiment, onAttached, dev
     const second = carriers[1] ?? (first === 0 ? 1 : 0);
     const sample = shared ? sharedReadoutExample(first, second) : exampleComposition();
     if (!shared && first !== 0) sample.lines = sample.lines.map(line => ({ ...line, carrier: first }));
-    replaceDraft({ document: sample, path: shared
-      ? "devices/shared-readout.electronics.json" : "devices/one-carrier-feedback.electronics.json" });
+    const samplePath = shared ? "devices/shared-readout.electronics.json" : "devices/one-carrier-feedback.electronics.json";
+    replaceDraft({ document: sample, path: samplePath, preset: { path: samplePath, contents: JSON.stringify(sample) } });
     setChosen("");
     setPreview(undefined);
     setSheet("parts");
@@ -409,7 +411,7 @@ export default function ControlComposer({ workspace, experiment, onAttached, dev
         path: destination, text, ...(existing ? { revision: existing } : {}),
       });
       setDraft(current => current.path === path && current.saved === saved ? {
-        ...current, path: written.path, saved: { path: written.path, revision: written.revision, contents },
+        ...current, path: written.path, preset: undefined, saved: { path: written.path, revision: written.revision, contents },
       } : current);
       setChosen(written.path);
       setFiles(current => [...new Set([...current, written.path])].sort());

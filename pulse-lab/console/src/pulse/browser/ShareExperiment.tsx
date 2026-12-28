@@ -6,7 +6,6 @@ import { useNavigate } from "react-router-dom";
 import { rpc } from "../rpc";
 import { labRoot } from "../runtimeMode";
 import { encodeShare, shareLinkLimit, type PortableExperiment } from "./portable";
-import RustRecorderImport from "./RustRecorderImport";
 
 const button = "min-h-8 rounded border border-[var(--border)] px-3 text-xs hover:border-[var(--accent)]";
 
@@ -72,7 +71,6 @@ export default function ShareExperiment({ path }: { path?: string }) {
 
   return <>
     <button type="button" className={button} aria-haspopup="dialog" onClick={() => void open()}>Share</button>
-    <RustRecorderImport />
     <dialog ref={dialog} aria-label="Share experiment"
       className="m-auto w-[calc(100%-2rem)] max-w-lg space-y-4 rounded-lg border border-[var(--border)] bg-[var(--panel)] p-4 text-[var(--text)] backdrop:bg-black/60">
       <div className="flex flex-wrap items-center justify-between gap-2">

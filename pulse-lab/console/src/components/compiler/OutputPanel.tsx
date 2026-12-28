@@ -44,7 +44,7 @@ type OutputPanelProps = {
   sourceText: string;
   fontSize: number;
   snapshot: string;
-  onJump: (path: string, line: number, runId: string, openSnapshot: boolean) => void;
+  onJump: (path: string, line: number, runId: string, openSnapshot: boolean, point?: number) => void;
   onMappedLines: (lines: number[]) => void;
   onController: (run: Run, point?: number) => void;
   onSaveMlir: (text: string, run: Run, point?: number) => void;
@@ -231,7 +231,7 @@ const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, se
 
   const onOpen = (line: number) => {
     const loc = visible[line - 1]?.source;
-    if (loc && run) onJump(loc.path, loc.line, run.id, !currentSource || loc.path !== source);
+    if (loc && run) onJump(loc.path, loc.line, run.id, !currentSource || loc.path !== source, result?.pointIndex);
   };
   const jump = useRef(onOpen);
   jump.current = onOpen;

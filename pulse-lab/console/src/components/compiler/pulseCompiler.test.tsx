@@ -13,6 +13,9 @@ vi.mock("../../pulse/rpc", () => ({ rpc: vi.fn() }));
 const source = "routines/pulse.py";
 const other = "routines/other.rs";
 const recipePath = "experiments/pulse.lab.json";
+const graph = "programs/pulse.pulse.json";
+const graphRecipe = { path: "experiments/visual.lab.json", revision: "recipe2",
+  recipe: { name: "Visual sweep", axes: [], routine: { source: graph, kind: "visual" } } };
 const original = "original pulse";
 const changed = "changed pulse";
 const recipe = {
@@ -21,9 +24,9 @@ const recipe = {
   recipe: { name: "Pulse", axes: [], routine: { source, kind: "python" } },
 };
 
-function start() {
+function start(search = `?recipe=${recipePath}`) {
   const wrapper = ({ children }: { children: ReactNode }) =>
-    <MemoryRouter initialEntries={[`/?recipe=${recipePath}`]}>{children}</MemoryRouter>;
+    <MemoryRouter initialEntries={[`/${search}`]}>{children}</MemoryRouter>;
   return renderHook(usePulseCompiler, { wrapper });
 }
 
@@ -31,24 +34,148 @@ let savedFile: ProjectFile;
 let finishSave: (file: ProjectFile) => void;
 let rejectSave: (error: Error) => void;
 let externalRecipe: typeof recipe | undefined;
+let workspaceDefault: string;
+let workspaceFiles: string[];
+let workspaceRecipes: typeof recipe[];
 
 beforeEach(() => {
   savedFile = { path: source, text: original, revision: "source1" };
   externalRecipe = undefined;
+  workspaceDefault = recipePath;
+  workspaceFiles = [source, other];
+  workspaceRecipes = [recipe];
   vi.mocked(rpc).mockImplementation(async (method, params) => {
     switch (method) {
-      case "workspace": return { default_recipe: recipePath };
-      case "list_recipes": return [recipe, ...(externalRecipe ? [externalRecipe] : [])].map(current => ({
+      case "workspace": return { root: "project", default_recipe: workspaceDefault };
+      case "list_recipes": return [...workspaceRecipes, ...(externalRecipe ? [externalRecipe] : [])].map(current => ({
         path: current.path, name: current.recipe.name, ...current.recipe.routine,
       }));
-      case "list_files": return [{ path: source }, { path: other }];
-      case "read_recipe": return externalRecipe && params?.path === externalRecipe.path ? externalRecipe : recipe;
-      case "read_file": return params?.path === source ? savedFile : { path: other, text: "fn pulse() {}", revision: "other1" };
+      case "list_files": return workspaceFiles.map(path => ({ path }));
+      case "read_recipe": return [...workspaceRecipes, externalRecipe].find(entry => entry?.path === params?.path);
+      case "read_file": return params?.path === source ? savedFile : { path: params?.path, text: "file contents", revision: "other1" };
       case "list_runs": return [];
       case "write_file": return new Promise((resolve, reject) => { finishSave = resolve; rejectSave = reject; });
       default: throw new Error(`Unexpected RPC ${method}`);
     }
   });
+});
+
+it("opens the configured Python source in a fresh native workspace", async () => {
+  const { result } = start("");
+  await waitFor(() => expect(result.current.path).toBe(source));
+  expect(result.current.recipe?.path).toBe(recipePath);
+  expect(result.current.explicitRecipe).toBeUndefined();
+  expect(result.current.canCompile).toBe(true);
+});
+
+it("opens a registered source for an archived workspace with a visual default", async () => {
+  workspaceDefault = graphRecipe.path;
+  workspaceRecipes = [graphRecipe, recipe];
+  workspaceFiles = [graph, "pulse-lab.json", source, other];
+  const { result } = start("");
+  await waitFor(() => expect(result.current.path).toBe(source));
+  expect(result.current.recipe?.path).toBe(recipePath);
+});
+
+it.each(["routines/chevron.mlir", "routines/pulse.mlir"])("opens a runnable MLIR starter %s in browser workspaces", async (path) => {
+  const mlir = { ...recipe, recipe: { ...recipe.recipe, routine: { source: path, kind: "mlir" } } };
+  workspaceDefault = graphRecipe.path;
+  workspaceRecipes = [graphRecipe, mlir];
+  workspaceFiles = ["devices/profile.json", graph, source, other, path];
+  const { result } = start("");
+  await waitFor(() => expect(result.current.path).toBe(path));
+  expect(result.current.canCompile).toBe(true);
+});
+
+it("opens editable code when a captured workspace has no code experiment", async () => {
+  workspaceDefault = graphRecipe.path;
+  workspaceRecipes = [graphRecipe];
+  workspaceFiles = [graph, "devices/profile.json", other];
+  const { result } = start("");
+  await waitFor(() => expect(result.current.path).toBe(other));
+  expect(result.current.recipe).toBeNull();
+});
+
+it.each([`?recipe=${graphRecipe.path}`, "?share=example"])("retains explicitly opened visual experiments for %s", async (search) => {
+  workspaceDefault = graphRecipe.path;
+  workspaceRecipes = [graphRecipe, recipe];
+  workspaceFiles = [graph, source, other];
+  const { result } = start(search);
+  await waitFor(() => expect(result.current.path).toBe(graph));
+  expect(result.current.recipe?.path).toBe(graphRecipe.path);
+  expect(result.current.explicitRecipe).toBe(graphRecipe.path);
+});
+
+it("keeps deliberately opened JSON on a return to Compiler", async () => {
+  const config = "pulse-lab.json";
+  workspaceFiles = [source, other, config];
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    <MemoryRouter initialEntries={[`/?source=${config}`]}>{children}</MemoryRouter>;
+  const { result } = renderHook(() => ({ compiler: usePulseCompiler(), navigate: useNavigate() }), { wrapper });
+  await waitFor(() => expect(result.current.compiler.path).toBe(config));
+  act(() => result.current.navigate("/run"));
+  act(() => result.current.navigate("/"));
+  await waitFor(() => expect(result.current.compiler.loading).toBe(false));
+  expect(result.current.compiler.path).toBe(config);
+  expect(result.current.compiler.recipe).toBeNull();
+});
+
+it("opens recorded sources at their snapshot instead of starting from working source", async () => {
+  const reply = vi.mocked(rpc).getMockImplementation()!;
+  vi.mocked(rpc).mockImplementation(async (method, params) => {
+    if (method === "get_run") return { id: "recorded", status: "running", recipe: graphRecipe.recipe };
+    if (method === "read_snapshot_file") return { path: graph, text: "captured graph", revision: "recorded1" };
+    return reply(method, params);
+  });
+  const { result } = start("?run=recorded&source_input=1");
+  await waitFor(() => expect(result.current.path).toBe(graph));
+  expect(result.current.snapshot).toBe("recorded");
+  expect(result.current.canCompile).toBe(false);
+  expect(result.current.explicitRecipe).toBeUndefined();
+  expect(rpc).toHaveBeenCalledWith("read_snapshot_file", { id: "recorded", path: graph, source_input: true });
+});
+
+it("keeps the recorded sweep point when Output opens a source location", async () => {
+  const reply = vi.mocked(rpc).getMockImplementation()!;
+  vi.mocked(rpc).mockImplementation(async (method, params) => {
+    if (method === "get_run") return { id: "recorded", status: "succeeded", recipe: graphRecipe.recipe };
+    if (method === "read_snapshot_file") return { path: graph, text: "captured graph", revision: "recorded1" };
+    if (method === "get_point") return { schedule: { events: [] } };
+    return reply(method, params);
+  });
+  const { result } = start("");
+  await waitFor(() => expect(result.current.path).toBe(source));
+  act(() => result.current.showSource(graph, 7, "recorded", 3));
+  await waitFor(() => expect(result.current.result?.pointIndex).toBe(3));
+  expect(result.current.externalLine).toBe(7);
+  expect(rpc).toHaveBeenCalledWith("get_point", { id: "recorded", index: 3 });
+});
+
+it("reloads the catalog when a different shared experiment is opened in the same tab", async () => {
+  workspaceDefault = graphRecipe.path;
+  workspaceRecipes = [graphRecipe, recipe];
+  workspaceFiles = [graph, source];
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    <MemoryRouter initialEntries={["/?share=first"]}>{children}</MemoryRouter>;
+  const { result } = renderHook(() => ({ compiler: usePulseCompiler(), navigate: useNavigate() }), { wrapper });
+  await waitFor(() => expect(result.current.compiler.explicitRecipe).toBe(graphRecipe.path));
+  workspaceDefault = recipePath;
+  act(() => result.current.navigate("/?share=second"));
+  await waitFor(() => expect(result.current.compiler.explicitRecipe).toBe(recipePath));
+  expect(result.current.compiler.path).toBe(source);
+});
+
+it("keeps the editor empty after closing the last file and returning to Compiler", async () => {
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    <MemoryRouter initialEntries={[`/?source=${source}`]}>{children}</MemoryRouter>;
+  const { result } = renderHook(() => ({ compiler: usePulseCompiler(), navigate: useNavigate() }), { wrapper });
+  await waitFor(() => expect(result.current.compiler.path).toBe(source));
+  act(() => result.current.compiler.selectPath(""));
+  await waitFor(() => expect(result.current.compiler.loading).toBe(false));
+  act(() => result.current.navigate("/run"));
+  act(() => result.current.navigate("/"));
+  await waitFor(() => expect(result.current.compiler.loading).toBe(false));
+  expect(result.current.compiler.path).toBe("");
 });
 
 it("reloads workspace recipes when Compiler reopens a routine added by another client", async () => {

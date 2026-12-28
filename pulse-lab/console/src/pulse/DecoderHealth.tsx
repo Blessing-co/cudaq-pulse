@@ -8,6 +8,7 @@ import QecReadoutMappingEditor from "./QecReadoutMappingEditor";
 import QecMemoryPanel from "./QecMemoryPanel";
 import RecordedDetectorRounds from "./RecordedDetectorRounds";
 import StarterDetectorPanel from "./StarterDetectorPanel";
+import { showQecOverview } from "./qec/navigation";
 import { starterDetectorFixture } from "./starterDetectors";
 import {
   artifactLabel, formatValue, getArtifacts, isActive, record, sourceQuery, statusLabel,
@@ -114,10 +115,8 @@ export default function DecoderHealth({ starter, workspaceRevision, onInterprete
   const [search, setSearch] = useSearchParams();
   const requestedRun = search.get("run");
   const discoverDefault = requestedRun === null;
-  const showMemory = discoverDefault && !search.has("point");
-  const [openedMemory, setOpenedMemory] = useState(showMemory);
-  if (showMemory && !openedMemory) setOpenedMemory(true);
-  const fixture = discoverDefault ? starterDetectorFixture(starter) : undefined;
+  const showOverview = showQecOverview(search);
+  const fixture = showOverview ? starterDetectorFixture(starter) : undefined;
   const [revision, refresh] = useState(0);
   const [listing, setListing] = useState<{ runs?: RecordedRun[]; error?: string }>();
   const [runLoad, setRunLoad] = useState<{ id: string; value?: RecordedRun; error?: string }>();
@@ -137,7 +136,7 @@ export default function DecoderHealth({ starter, workspaceRevision, onInterprete
   const runs = listing?.runs ?? [];
   const firstEvidence = runs.find(run => run.status === "succeeded" && hasDecoderEvidence(run));
   const firstDecoder = runs.find(run => run.status === "succeeded" && hasConfiguredDecoder(run.recipe?.routine?.options));
-  const runId = requestedRun ?? firstEvidence?.id ?? firstDecoder?.id ?? runs.find(run => run.status === "succeeded")?.id ?? runs[0]?.id;
+  const runId = requestedRun ?? firstEvidence?.id ?? firstDecoder?.id;
   const runState = runLoad?.id === runId ? runLoad : undefined;
   const run = runState?.value;
   useEffect(() => {
@@ -223,15 +222,20 @@ export default function DecoderHealth({ starter, workspaceRevision, onInterprete
   const mode = run?.execution?.mode === "hardware" ? "Hardware" : run?.execution?.mode === "simulator" ? "Simulation" : undefined;
   const readoutMapping = run?.recipe?.routine?.options?.qec_readouts;
   const hasShots = artifacts.includes("shot_records");
+  const overviewSearch = new URLSearchParams(search);
+  overviewSearch.set("overview", "1");
+  function inspectionSearch() {
+    return new URLSearchParams(showOverview ? overviewSearch : search);
+  }
   function chooseRun(id: string) {
-    const next = new URLSearchParams(search);
+    const next = inspectionSearch();
     next.set("run", id);
     next.delete("point");
     setSearch(next);
   }
   function choosePoint(value: string) {
     if (!runId) return;
-    const next = new URLSearchParams(search);
+    const next = inspectionSearch();
     next.set("run", runId);
     next.set("point", value);
     setSearch(next);
@@ -244,18 +248,19 @@ export default function DecoderHealth({ starter, workspaceRevision, onInterprete
           <h1 className="pl-page-head__title">Decoder health</h1>
           <p className="pl-page-head__lede">Detector events and recorded decoder telemetry, one run and point at a time.</p>
         </div>
+        {!showOverview && <Link className={button} to={{ search: overviewSearch.toString(), hash: "detector-simulation" }}>
+          Show QEC simulation
+        </Link>}
       </header>
-      {openedMemory && <div hidden={!showMemory}>
-        <QecMemoryPanel key={starter ?? "workspace"} starter={starter}
-          workspaceRevision={workspaceRevision} onInterpreterSettings={onInterpreterSettings} />
-      </div>}
+      {showOverview && <QecMemoryPanel key={starter ?? "workspace"} starter={starter}
+        workspaceRevision={workspaceRevision} onInterpreterSettings={onInterpreterSettings} />}
       {fixture && <StarterDetectorPanel key={fixture.name} fixture={fixture} />}
-      {discoverDefault && <h2 className="pl-section-title pt-2">Recorded runs</h2>}
+      {showOverview && <h2 className="pl-section-title pt-2">Recorded runs</h2>}
       <div className="flex flex-wrap items-end gap-2 rounded-md border border-[var(--pl-line)] bg-[var(--pl-surface-1)] p-2.5">
         <label className={`min-w-0 grow basis-64 space-y-1 text-xs ${muted}`}>Run
           <select aria-label="Run" className={`${input} block text-[var(--pl-fg)]`} value={runId ?? ""}
             disabled={!runs.length} onChange={event => chooseRun(event.target.value)}>
-            {!runId && <option value="">{listing ? "No recorded runs" : "Loading runs…"}</option>}
+            <option value="">{!listing ? "Loading runs…" : runs.length ? "Choose a recorded run" : "No recorded runs"}</option>
             {runId && !runs.some(item => item.id === runId) && <option value={runId}>{run ? runLabel(run) : runId}</option>}
             {runs.map(item => <option key={item.id} value={item.id}>{runLabel(item)}</option>)}
           </select>

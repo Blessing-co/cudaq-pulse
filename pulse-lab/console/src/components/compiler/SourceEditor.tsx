@@ -21,6 +21,7 @@ type SourceProps = {
   mappedLines: number[];
   jump?: SourceJump;
   builderActive: boolean;
+  projectJson?: boolean;
   capturedInput?: boolean;
   toggleBuilder?: () => void;
   onPath: (path: string) => void;
@@ -38,7 +39,7 @@ const picker = "min-w-0 rounded border border-[var(--border)] bg-[var(--bg)] px-
 
 const SourceEditor = ({
   path, value, snapshot, loading, notice, dirty, fontSize, mappedLines, jump,
-  builderActive, capturedInput, toggleBuilder, onPath, showWorkingFile = true, onUseCapturedDraft, onNewSource, onEdit, onSave, onReload,
+  builderActive, projectJson, capturedInput, toggleBuilder, onPath, showWorkingFile = true, onUseCapturedDraft, onNewSource, onEdit, onSave, onReload,
 }: SourceProps) => {
   const theme = useExperimentStore((state) => state.theme);
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
@@ -126,10 +127,11 @@ const SourceEditor = ({
       </div>
       {notice && <p role="status" className="border-b border-[var(--border)] px-3 py-1 text-xs text-[var(--muted)]">{notice}</p>}
       <div className="min-h-0 flex-1">
-        {path && !/\.(?:packed|mlirbc)$/i.test(path)
+        {path && !projectJson && !/\.(?:packed|mlirbc)$/i.test(path)
           ? <Editor
               height="100%"
               path={modelPath}
+              keepCurrentModel
               language={language}
               value={value}
               onChange={(next) => { if (!isReadOnly && !synchronizing.current) onEdit(next ?? ""); }}
@@ -154,7 +156,7 @@ const SourceEditor = ({
               }}
             />
           : <p className="p-3 text-xs text-[var(--muted)]">
-              {loading ? "Loading project files…" : path ? "Packed Pulse input can be compiled as a recorded artifact." : "Create a source file or choose an existing project script."}
+              {loading ? "Loading project files…" : projectJson ? "This file is available in the output pane." : path ? "Packed Pulse input can be compiled as a recorded artifact." : "Create a source file or choose an existing project script."}
             </p>}
       </div>
     </div>

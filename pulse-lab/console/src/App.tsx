@@ -11,9 +11,10 @@ import WorkspacePicker, { WorkspaceDialog } from "./pulse/WorkspacePicker";
 import { rpc, scopedUrl } from "./pulse/rpc";
 import { usePulseWorkspace, workspaceUrl } from "./pulse/Workspace";
 import { browserRuntime } from "./pulse/runtimeMode";
+import { showQecOverview } from "./pulse/qec/navigation";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { useExperimentStore, type FontScale } from "./stores/experimentStore";
-import { NAV_TABS, SECTION_NAV } from "./config/navigation";
+import { NAV_TABS, SECTION_NAV, workspaceRecipeSearch } from "./config/navigation";
 import CommandPalette, { ShortcutSheet, type PaletteItem } from "./design/CommandPalette";
 import Toaster from "./design/Toaster";
 import { Icon } from "./design/icons";
@@ -29,6 +30,7 @@ const PulseAssistant = lazy(() => import("./pulse/PulseAssistant"));
 const LearnPanel = lazy(() => import("./components/common/LearnPanel"));
 const BrowserArtifact = lazy(() => import("./pulse/browser/Artifact"));
 const BrowserShare = lazy(() => import("./pulse/browser/ShareExperiment"));
+const RustRecorderImport = lazy(() => import("./pulse/browser/RustRecorderImport"));
 const deviceAnchors = new Set(["#device", "#target", "#topology", "#resources", "#control-composition", "#adapters"]);
 const THEMES = [
   { id: "nvidia", label: "Dark" }, { id: "nvidia-light", label: "Light" }, { id: "nvidia-retro", label: "Retro" },
@@ -123,6 +125,7 @@ const AppShell = () => {
   const [recipeRevision, setRecipeRevision] = useState(0);
   const [workspaceDialogOpen, setWorkspaceDialogOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [rustRecorderImportOpen, setRustRecorderImportOpen] = useState(false);
   const [paletteFiles, setPaletteFiles] = useState<string[]>([]);
   const [learnTerms, setLearnTerms] = useState<Array<[string, string]>>([]);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -130,11 +133,13 @@ const AppShell = () => {
   const [motion, setMotion] = useMotionPreference();
   const undoState = useHistory();
   const starter = entries.find(entry => entry.root === workspace?.root)?.starter;
+  const detectorOverview = showQecOverview(routeParams);
   const proposalId = new URLSearchParams(search).get("proposal") ?? undefined;
   const workspaceReady = Boolean(workspace);
   const connectionLabel = error ? "Workspace unavailable" : workspace ? (browserRuntime ? "Browser CPU" : "Connected") : loading ? "Connecting" : "No workspace open";
   const statusTone = error ? "danger" : workspace ? "success" : "warning";
-  const recipeName = recipes.find(recipe => recipe.path === workspaceRecipe)?.name ?? workspaceRecipe.split("/").pop()?.replace(/\.lab\.json$/, "");
+  const currentRecipe = workspaceRecipe || workspace?.default_recipe || "";
+  const recipeName = recipes.find(recipe => recipe.path === currentRecipe)?.name ?? currentRecipe.split("/").pop()?.replace(/\.lab\.json$/, "");
 
   useKeyboardShortcuts();
   useEffect(restoreSweepDrafts, []);
@@ -224,9 +229,6 @@ const AppShell = () => {
     openSettings: (field = "") => openSettings(field),
   };
 
-  const withRecipe = useCallback((to: string) =>
-    workspaceRecipe && to !== "/qec" ? new URLSearchParams({ recipe: workspaceRecipe }).toString() : "", [workspaceRecipe]);
-
   // Files and Learn topics are fetched when the palette opens, so neither the file list nor the glossary loads up front.
   useEffect(() => {
     if (!paletteOpen) return;
@@ -241,15 +243,19 @@ const AppShell = () => {
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = [];
     if (workspace) {
+      if (browserRuntime) items.push({
+        id: "import-rust-recorder", group: "Files", label: "Import Rust recorder", hint: "Capture a precompiled Wasm recorder", icon: "compiler",
+        run: () => setRustRecorderImportOpen(true),
+      });
       NAV_TABS.forEach((tab, index) => items.push({
         id: `nav:${tab.to}`, group: "Go to", label: tab.label, hint: tab.hint, icon: tab.icon, shortcut: [String(index + 1)],
-        run: () => navigate({ pathname: tab.to, search: withRecipe(tab.to) }),
+        run: () => navigate({ pathname: tab.to, search: workspaceRecipeSearch(tab.to, workspaceRecipe) }),
       }));
       for (const [route, sections] of Object.entries(SECTION_NAV)) {
         const tab = NAV_TABS.find(item => item.to === route);
         for (const section of sections) items.push({
           id: `section:${route}#${section.id}`, group: "Sections", label: `${tab?.label} › ${section.label}`, icon: tab?.icon,
-          run: () => navigate({ pathname: route, search: withRecipe(route), hash: section.id }),
+          run: () => navigate({ pathname: route, search: workspaceRecipeSearch(route, workspaceRecipe), hash: section.id }),
         });
       }
       for (const recipe of recipes) items.push({
@@ -289,7 +295,7 @@ const AppShell = () => {
     items.push({ id: "settings", group: "Help", label: "Open settings", icon: "settings", run: () => openSettings() });
     items.push({ id: "shortcuts", group: "Help", label: "Keyboard shortcuts", icon: "keyboard", shortcut: ["?"], run: () => setShortcutsOpen(true) });
     return items;
-  }, [workspace, recipes, entries, pathname, navigate, withRecipe, openAssistant, openSettings, undoState, theme, setTheme, fontScale, setFontScale, motion, setMotion,
+  }, [workspace, recipes, entries, pathname, navigate, workspaceRecipe, openAssistant, openSettings, undoState, theme, setTheme, fontScale, setFontScale, motion, setMotion,
     paletteFiles, learnTerms, setLearnTopic]);
 
   const assistantControl = <button ref={assistantToggle} type="button" className="pl-topbar__button"
@@ -308,10 +314,14 @@ const AppShell = () => {
           aria-label="Close experiment assistant"><Icon name="close" size={16} /></button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
-        <Suspense fallback={<p role="status" className="text-xs text-[var(--muted)]">Loading experiment assistant…</p>}>
-          <PulseAssistant defaultRecipe={workspaceRecipe || workspace?.default_recipe} requestedProposal={proposalId}
+        {browserRuntime ? <section aria-labelledby="pulse-assistant-construction"
+          className="space-y-1 rounded-md border border-[var(--pl-line)] bg-[var(--pl-surface-1)] px-3 py-2">
+          <h3 id="pulse-assistant-construction" className="text-sm font-semibold">Under construction</h3>
+          <p className="text-xs text-[var(--muted)]">The experiment assistant is available in the local Pulse Lab.</p>
+        </section> : <Suspense fallback={<p role="status" className="text-xs text-[var(--muted)]">Loading experiment assistant…</p>}>
+          <PulseAssistant defaultRecipe={currentRecipe || undefined} requestedProposal={proposalId}
             onApplied={() => setRecipeRevision(revision => revision + 1)} onNavigate={() => setCopilotOpen(false)} />
-        </Suspense>
+        </Suspense>}
       </div>
     </dialog>
   );
@@ -362,7 +372,7 @@ const AppShell = () => {
     </button>}
     <div className="pl-topbar__spacer" />
     {searchButton}
-    {browserRuntime && workspace && <Suspense><BrowserShare path={workspaceRecipe || workspace.default_recipe} /></Suspense>}
+    {browserRuntime && workspace && <Suspense><BrowserShare path={currentRecipe || undefined} /></Suspense>}
     {workspace && assistantControl}
     {themeToggle}
     {settingsButton}
@@ -392,8 +402,7 @@ const AppShell = () => {
         document.getElementById("main-content")?.focus();
       }}>Skip to main content</a>
       {workspace ? <LayoutFrame topbar={topbar} railUtilities={railUtilities} inspector={assistantPanel}
-        detectorSimulation={!routeParams.has("run") && !routeParams.has("point")}
-        detectorExamples={Boolean(starter && !routeParams.has("run") && !routeParams.has("point"))}>
+        detectorSimulation={detectorOverview} detectorExamples={Boolean(starter && detectorOverview)}>
         {routeParams.has("share") && workspace.share_error && <p role="alert"
           className="mx-3 my-2 break-words rounded border border-[var(--border)] p-2 text-xs text-[var(--danger)]">
           Could not open the shared experiment. {workspace.share_error}
@@ -466,6 +475,9 @@ const AppShell = () => {
       <Toaster />
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={paletteItems} />
       <ShortcutSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      {rustRecorderImportOpen && <Suspense fallback={null}>
+        <RustRecorderImport onClose={() => setRustRecorderImportOpen(false)} />
+      </Suspense>}
 
       {/* Learn Panel Slide-over: its glossary and KaTeX chunks load on first use. */}
       {learnTopic && <Suspense fallback={null}>

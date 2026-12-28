@@ -61,8 +61,10 @@ const SweepsTab = ({ mode = "sweeps", embedded = false, onCalibrationChange, ren
   const dirty = !experimentMode && Boolean(draft);
   const conflicted = dirty && draft?.revision !== record?.revision;
   useEffect(() => {
-    setWorkspaceRecipe(record?.path ?? "");
-  }, [record?.path, setWorkspaceRecipe]);
+    if (record && matchesRequestedRecipe && (chosenRun === null || chosenRecipe !== null)) {
+      setWorkspaceRecipe(record.path);
+    }
+  }, [chosenRecipe, chosenRun, matchesRequestedRecipe, record, setWorkspaceRecipe]);
 
   useEffect(() => {
     let current = true;
@@ -91,7 +93,7 @@ const SweepsTab = ({ mode = "sweeps", embedded = false, onCalibrationChange, ren
         const path = selectionError ? undefined : selectedRecipe?.path;
         const matching = history.filter(item => item.recipe_path === path);
         const latest = matching.find(item => item.action === "run") ?? (mergedRun ? matching[0] : undefined);
-        const runId = selected?.id ?? (chosenRun === null ? latest?.id : undefined);
+        const runId = !selectionError || mergedRun ? selected?.id ?? (chosenRun === null ? latest?.id : undefined) : undefined;
         const [recipeFile, savedRun] = await Promise.all([
           path ? rpc<RecipeFile>("read_recipe", { path }) : null,
           runId ? rpc<SweepRun>("get_run", { id: runId }) : null,

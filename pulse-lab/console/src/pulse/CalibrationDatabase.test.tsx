@@ -124,6 +124,18 @@ describe("calibration database workspace view", () => {
     expect(rpc).not.toHaveBeenCalledWith("read_file", expect.anything());
   });
 
+  it("rejects a recorded calibration link that names a different working experiment", async () => {
+    mockRecordedInputs();
+    render(<MemoryRouter initialEntries={[`/calibration?recipe=${lab.default_recipe}&run=${recorded.id}`]}
+      future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <CalibrationDatabase workspace={lab} />
+    </MemoryRouter>);
+    expect(await screen.findByRole("alert")).toHaveTextContent("The recorded run belongs to a different experiment.");
+    expect(rpc).not.toHaveBeenCalledWith("read_recipe", expect.anything());
+    expect(rpc).not.toHaveBeenCalledWith("read_file", expect.anything());
+    expect(rpc).not.toHaveBeenCalledWith("read_snapshot_file", expect.anything());
+  });
+
   it("shows captured topology and keeps the run when opening qubit calibrations from Device", async () => {
     mockRecordedInputs();
     render(<MemoryRouter initialEntries={["/device?run=recorded"]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>

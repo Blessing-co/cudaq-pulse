@@ -3,7 +3,7 @@
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { rpc } from "../../../pulse/rpc";
-import { history, recordChange } from "../../../design/history";
+import { recordChange } from "../../../design/history";
 import { Icon } from "../../../design/icons";
 import {
   earliestStart, formatProgram, layoutProgram, moveBlock, parseProgram, resizeBlock, round, setAmplitude, snap,
@@ -83,7 +83,6 @@ async function loadGrids(): Promise<SnapGrid[]> {
 export default function VisualTimeline({ text, path, readOnly, onEdit }: {
   text: string; path: string; readOnly: boolean; onEdit: (text: string) => void;
 }) {
-  const [open, setOpen] = useState(true);
   const [grids, setGrids] = useState<SnapGrid[]>(BASE_GRIDS);
   const [gridLabel, setGridLabel] = useState("");
   const [pxPerNs, setPxPerNs] = useState<number>();
@@ -97,6 +96,7 @@ export default function VisualTimeline({ text, path, readOnly, onEdit }: {
     try { return { program: parseProgram(text) }; } catch (error) { return { error: error instanceof Error ? error.message : String(error) }; }
   }, [text]);
   const program = parsed.program;
+  const hasProgram = Boolean(program);
   const layout = useMemo(() => program ? layoutProgram(program) : undefined, [program]);
   const grid = grids.find(item => item.label === gridLabel) ?? grids[0];
   const end = Math.max(layout?.end ?? 0, 8);
@@ -108,7 +108,6 @@ export default function VisualTimeline({ text, path, readOnly, onEdit }: {
   const ampScale = (LANE - 16) / (largest * 1.25);
 
   useEffect(() => {
-    history.clear("timeline:");
     setSelected(undefined);
     setPxPerNs(undefined);
   }, [path]);
@@ -126,10 +125,12 @@ export default function VisualTimeline({ text, path, readOnly, onEdit }: {
   useEffect(() => {
     const element = scroller.current;
     if (!element) return;
-    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width > 0) setWidth(entry.contentRect.width);
+    });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [open, program !== undefined]);
+  }, [hasProgram]);
 
   if (!program || !layout) {
     return <section className="pl-tl" aria-label="Pulse timeline editor">
@@ -161,6 +162,9 @@ export default function VisualTimeline({ text, path, readOnly, onEdit }: {
     }
     const label = values.amplitude !== undefined ? `set ${block.id} amplitude` : values.duration !== undefined ? `resize ${block.id}` : `move ${block.id}`;
     commit(label, next, `timeline:${block.id}:${values.amplitude !== undefined ? "amplitude" : values.duration !== undefined ? "duration" : "start"}`);
+    if (values.start !== undefined && next !== program) {
+      setSelected(layoutProgram(next).blocks.find(item => item.id === block.id)?.key);
+    }
   }
 
   function startDrag(event: ReactPointerEvent<HTMLDivElement>, block: Block) {
@@ -217,6 +221,32 @@ export default function VisualTimeline({ text, path, readOnly, onEdit }: {
     }
   }
 
+  function timingInput(block: Block, field: "start" | "duration", minimum: number) {
+    const value = block[field];
+    const label = field === "start" ? "Start (ns)" : "Duration (ns)";
+    return <label className="flex items-center gap-1" key={field}>
+      {label}
+      <input key={`${block.key}:${value}`} type="number" min={minimum} step="any" defaultValue={value}
+        disabled={field === "start" ? !block.movable : !block.resizable}
+        className="w-20 rounded border border-[var(--pl-line)] bg-[var(--pl-surface-0)] px-1.5 py-0.5 font-mono text-[var(--pl-fg)]"
+        onBlur={event => {
+          const input = event.currentTarget;
+          const next = input.valueAsNumber;
+          input.value = String(value);
+          if (Number.isFinite(next) && next !== value) {
+            applyPreview(block, { key: block.key, [field]: Math.max(minimum, snapped(next)) });
+          }
+        }}
+        onKeyDown={event => {
+          if (event.key === "Enter" || event.key === "Escape") {
+            event.preventDefault();
+            if (event.key === "Escape") event.currentTarget.value = String(value);
+            event.currentTarget.blur();
+          }
+        }} />
+    </label>;
+  }
+
   const ticks: number[] = [];
   for (let value = 0; value <= end * 1.08; value += tick) ticks.push(round(value));
   const gridPx = grid.step * scale;
@@ -229,25 +259,20 @@ export default function VisualTimeline({ text, path, readOnly, onEdit }: {
         <span>Timeline</span>
         <span className="pl-tl__meta">{program.label ?? program.name ?? path} · {round(layout.end, 3)} ns · {lanes.length} {lanes.length === 1 ? "channel" : "channels"}</span>
       </div>
-      {open && <>
-        <label className="pl-tl__snap">
-          <Icon name="magnet" size={14} />
-          <span className="sr-only">Snap grid</span>
-          <select aria-label="Snap grid" value={grid.label} onChange={event => setGridLabel(event.target.value)}>
-            {grids.map(item => <option key={item.label} value={item.label}>{item.label}</option>)}
-          </select>
-        </label>
-        <div className="pl-segmented" role="group" aria-label="Timeline zoom">
-          <button type="button" aria-label="Zoom out timeline" onClick={() => setPxPerNs(Math.max(MIN_PX_PER_NS, scale / 1.5))}><Icon name="minus" size={14} /></button>
-          <button type="button" aria-label="Fit timeline" aria-pressed={pxPerNs === undefined} onClick={() => setPxPerNs(undefined)}>Fit</button>
-          <button type="button" aria-label="Zoom in timeline" onClick={() => setPxPerNs(Math.min(MAX_PX_PER_NS, scale * 1.5))}><Icon name="plus" size={14} /></button>
-        </div>
-      </>}
-      <button type="button" className="pl-button pl-button--sm pl-button--quiet" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? "Hide timeline" : "Show timeline"}
-      </button>
+      <label className="pl-tl__snap">
+        <Icon name="magnet" size={14} />
+        <span className="sr-only">Snap grid</span>
+        <select aria-label="Snap grid" value={grid.label} onChange={event => setGridLabel(event.target.value)}>
+          {grids.map(item => <option key={item.label} value={item.label}>{item.label}</option>)}
+        </select>
+      </label>
+      <div className="pl-segmented" role="group" aria-label="Timeline zoom">
+        <button type="button" aria-label="Zoom out timeline" onClick={() => setPxPerNs(Math.max(MIN_PX_PER_NS, scale / 1.5))}><Icon name="minus" size={14} /></button>
+        <button type="button" aria-label="Fit timeline" aria-pressed={pxPerNs === undefined} onClick={() => setPxPerNs(undefined)}>Fit</button>
+        <button type="button" aria-label="Zoom in timeline" onClick={() => setPxPerNs(Math.min(MAX_PX_PER_NS, scale * 1.5))}><Icon name="plus" size={14} /></button>
+      </div>
     </header>
-    {open && <div className="pl-tl__body">
+    <div className="pl-tl__body">
       <div className="pl-tl__lanes" aria-hidden="true">
         <div className="pl-tl__ruler-gap">ns</div>
         {lanes.map(channel => <div key={channel.id} className={`pl-tl__lane-label pl-tone-${laneTone(channel.kind)}`}>
@@ -307,14 +332,18 @@ export default function VisualTimeline({ text, path, readOnly, onEdit }: {
           })}
         </div>
       </div>
-    </div>}
-    {open && <footer className="pl-tl__foot">
+    </div>
+    <footer className="pl-tl__foot">
       {readOnly ? <span>Recorded program · read only</span> : active
         ? <span role="status">{active.id} · {active.kind} · {round(active.start, 3)}–{round(active.start + active.duration, 3)} ns
           {active.amplitude && ` · amplitude ${active.amplitude.value}${active.amplitude.parameter ? ` (default of ${active.amplitude.parameter})` : ""}`}
           {!active.resizable && !active.marker && active.kind !== "wait" && " · duration is bound to a parameter"}</span>
         : <span>Drag a pulse to retime it · drag its right edge to resize · drag the dot to set amplitude · snapped to {grid.label} · <kbd>⌘</kbd><kbd>Z</kbd> undoes</span>}
-      <span className="pl-tl__foot-note">Edits update the source draft. Save to keep them.</span>
-    </footer>}
+      {active && !readOnly && <div className="flex flex-wrap gap-x-3 gap-y-1" role="group" aria-label="Selected pulse timing">
+        {timingInput(active, "start", earliestStart(program, active))}
+        {timingInput(active, "duration", grid.minimum || 0.25)}
+      </div>}
+      {!readOnly && <span className="pl-tl__foot-note">Edits update the source draft. Save to keep them.</span>}
+    </footer>
   </section>;
 }

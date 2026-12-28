@@ -6,7 +6,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { rpc } from "../../pulse/rpc";
 import type { RecipeDocument } from "./authoring";
 
-type Workspace = { default_recipe?: string; hardware_backends?: Record<string, unknown> };
+type Workspace = { root: string; default_recipe?: string; share_error?: string; hardware_backends?: Record<string, unknown> };
 export type ProjectFile = { path: string; revision: string; text: string };
 export type RecipeItem = { path: string; name: string; source?: string; kind?: string };
 export type Recipe = ProjectFile & { recipe: RecipeDocument };
@@ -48,17 +48,17 @@ export type Run = {
   artifacts?: Record<string, Artifact>;
 };
 export type Result = { run: Run; draftText?: string; pointIndex?: number };
-type Intent = { run?: string; source?: string; recipe?: string; line?: number; point?: number; sourceInput?: boolean };
+type Intent = { run?: string; source?: string; recipe?: string; line?: number; point?: number; sourceInput?: boolean; share?: string };
 type Draft = { file: ProjectFile; text: string };
-type Catalog = { workspace: Workspace; recipes: RecipeItem[]; paths: string[] };
+type Catalog = { workspace: Workspace; recipes: RecipeItem[]; paths: string[]; share?: string };
 
 const drafts = new Map<string, Draft>();
-let lastSource = "";
 const activePhases = new Set(["queued", "running", "pending", "cancelling", "cancel_requested"]);
 const draftKinds = new Set(["visual", "python", "rust", "mlir", "native"]);
 const pause = () => new Promise<void>((resolve) => window.setTimeout(resolve, 300));
 const filesMatch = (path: string) => !/\.(?:lab\.json|pulsemap\.json)$/i.test(path);
-const sourceMatch = (path: string) => /\.(?:py|rs|mlir|mlirbc|packed|pulse\.json|sh|js|ts|jl|rb|lua|cpp|c)$/i.test(path);
+const codeMatch = (path: string) => /\.(?:py|rs|mlir|sh|js|ts|jl|rb|lua|cpp|c)$/i.test(path);
+const visualOrBinaryMatch = (path: string) => /\.(?:mlirbc|packed|pulse\.json)$/i.test(path);
 const binaryInput = (path: string) => /\.(?:packed|mlirbc)$/i.test(path);
 const changedWorkingFile = "The working file changed while this draft was open. Reload before saving or compiling it.";
 
@@ -117,11 +117,13 @@ export function usePulseCompiler(savedRevision = 0) {
   const [requestedPath, setRequestedPath] = useState(searchIntent(location.search).source ?? "");
   const active = useRef<{ id?: string; context: string } | null>(null);
   const compilerRoute = location.pathname === "/";
+  const share = searchIntent(location.search).share;
   const contextRef = useRef("");
   const mounted = useRef(false);
   const lastAttempt = useRef("");
   const latestText = useRef("");
   const pendingWrites = useRef(new Set<string>());
+  const lastSelection = useRef<{ root: string; path: string; recipe?: string }>();
   const openedRoute = useRef<{ catalog: Catalog; search: string; refreshVersion: number; savedRevision: number } | null>(null);
 
   useEffect(() => {
@@ -153,7 +155,7 @@ export function usePulseCompiler(savedRevision = 0) {
       if (!use) return;
       const registered = new Set(recipes.flatMap((item) => item.source ? [item.source] : []));
       const paths = files.filter((item) => registered.has(item.path) || filesMatch(item.path)).map((item) => item.path);
-      const next = { workspace, recipes, paths };
+      const next = { workspace, recipes, paths, share };
       setCatalog((old) => JSON.stringify(old) === JSON.stringify(next) ? old : next);
     }).catch((reason) => {
       if (use) {
@@ -162,10 +164,10 @@ export function usePulseCompiler(savedRevision = 0) {
       }
     });
     return () => { use = false; };
-  }, [compilerRoute, refreshVersion, savedRevision]);
+  }, [compilerRoute, refreshVersion, savedRevision, share]);
 
   useEffect(() => {
-    if (!catalog || location.pathname !== "/") return;
+    if (!catalog || catalog.share !== share || location.pathname !== "/") return;
     const opened = openedRoute.current;
     if (opened?.catalog === catalog && opened.search === location.search &&
         opened.refreshVersion === refreshVersion && opened.savedRevision === savedRevision) return;
@@ -181,14 +183,25 @@ export function usePulseCompiler(savedRevision = 0) {
       const { recipes, workspace, paths } = loadedCatalog;
       const defaultRecipe = recipes.find((item) => item.path === workspace.default_recipe) ?? recipes[0];
       const pinned = intent.run !== undefined ? await rpc<Run>("get_run", { id: intent.run }) : null;
-      const recipeItem = recipes.find((item) => item.path === intent.recipe);
+      const sharedRecipe = intent.share && !workspace.share_error && !pinned && intent.source === undefined
+        ? workspace.default_recipe : undefined;
+      const recipeItem = recipes.find((item) => item.path === (intent.recipe ?? sharedRecipe));
       if (intent.recipe !== undefined && !recipeItem) throw new Error(`Experiment not found: ${intent.recipe || "(empty path)"}`);
       if (intent.source !== undefined && recipeItem && recipeItem.source !== intent.source) {
         throw new Error("The requested source does not belong to this experiment.");
       }
-      const requested = intent.source ?? pinned?.recipe?.routine.source ?? recipeItem?.source ??
-        (paths.includes(lastSource) ? lastSource : defaultRecipe?.source ?? paths.find(sourceMatch));
-      const candidate = [recipeItem, defaultRecipe, ...recipes].find((item) => item?.source === requested);
+      const previous = lastSelection.current;
+      const remembered = previous && previous.root === workspace.root && (
+        previous.path === "" || paths.includes(previous.path)
+      ) ? previous : undefined;
+      const registeredCode = [defaultRecipe, ...recipes].find((item) =>
+        item?.source && paths.includes(item.source) && codeMatch(item.source));
+      const defaultSource = registeredCode?.source ?? paths.find(codeMatch) ??
+        (defaultRecipe?.source && paths.includes(defaultRecipe.source) ? defaultRecipe.source : paths.find(visualOrBinaryMatch));
+      const requested = intent.source ?? (pinned ? pinned.recipe?.routine.source : recipeItem?.source ?? remembered?.path ?? defaultSource);
+      const rememberedRecipe = recipes.find((item) => item.path === remembered?.recipe);
+      const candidate = requested ? [recipeItem, rememberedRecipe, defaultRecipe, ...recipes]
+        .find((item) => item?.source === requested) : undefined;
       const selected = candidate && !pinned ? await rpc<Recipe>("read_recipe", { path: candidate.path }) : null;
       const gate = selected?.recipe.routine.kind ?? pinned?.recipe?.routine.kind;
       const sourceInput = Boolean(pinned && intent.sourceInput);
@@ -219,7 +232,9 @@ export function usePulseCompiler(savedRevision = 0) {
       if (draft && saved && draft.file.revision !== saved.revision) {
         setNotice(changedWorkingFile);
       }
-      if (!pinned && requested) lastSource = requested;
+      if (!pinned && (intent.source !== undefined || recipeItem)) {
+        lastSelection.current = { root: workspace.root, path: activePath, recipe: candidate?.path };
+      }
       sourceLoaded = true;
       setSettledSearch(search);
       setLoading(false);
@@ -260,7 +275,7 @@ export function usePulseCompiler(savedRevision = 0) {
       }
     });
     return () => { use = false; };
-  }, [catalog, location.pathname, location.search, refreshVersion, savedRevision]);
+  }, [catalog, location.pathname, location.search, refreshVersion, savedRevision, share]);
 
   const edit = useCallback((value: string) => {
     if (!file || snapshot) return;
@@ -359,7 +374,11 @@ export function usePulseCompiler(savedRevision = 0) {
 
   const dirty = Boolean(file && !snapshot && file.text !== text);
   const supportsDraft = Boolean(recipe && draftKinds.has(recipe.recipe.routine.kind));
-  const routeLoading = Boolean(catalog) && location.pathname === "/" && settledSearch !== location.search;
+  const intent = searchIntent(location.search);
+  const routeLoading = Boolean(catalog) && compilerRoute && (catalog?.share !== share || settledSearch !== location.search);
+  const explicitRecipe = !snapshot && recipe && (intent.recipe === recipe.path ||
+    (intent.share && !catalog?.workspace.share_error && catalog?.workspace.default_recipe === recipe.path))
+    ? recipe.path : undefined;
   const canCompile = Boolean(recipe && location.pathname === "/" && !routeLoading && !loading && !snapshot && (!dirty || supportsDraft));
   const compileKey = recipe ? JSON.stringify([recipe.path, recipe.revision, point, file?.revision, text]) : "";
 
@@ -417,7 +436,7 @@ export function usePulseCompiler(savedRevision = 0) {
   const shownRecipes = (catalog?.recipes ?? []).filter((item) => item.source === path);
   const selection = {
     paths: catalog?.paths ?? [], draftPaths: [...drafts.keys()], selectedPath: requestedPath, path, snapshot, text,
-    sourceInput: Boolean(snapshot && searchIntent(location.search).sourceInput),
+    sourceInput: Boolean(snapshot && intent.sourceInput), explicitRecipe,
     dirty, loading: loading || routeLoading, externalLine, error, notice, canCompile, compileKey, busy, pendingRun, revision: file?.revision,
     result, recipe, recipes: shownRecipes, allRecipes: catalog?.recipes ?? [],
     hardware: Object.keys(catalog?.workspace.hardware_backends ?? {}),
@@ -429,7 +448,7 @@ export function usePulseCompiler(savedRevision = 0) {
     ...selection, edit, save, selectPath, openCreatedSource, openSavedRecipe,
     selectRecipe: (recipe: string) => navigate(route({ recipe })),
     selectPoint: (value: number) => setPoint(value),
-    showSource: (source: string, line: number, run?: string) => navigate(route({ source, line, run })),
+    showSource: (source: string, line: number, run?: string, point?: number) => navigate(route({ source, line, run, point })),
     showController: (run: Run, pointIndex?: number) => navigate({
       pathname: "/run",
       search: `?run=${encodeURIComponent(run.id)}${pointIndex === undefined ? "" : `&point=${pointIndex}`}`,
@@ -448,5 +467,6 @@ function searchIntent(search: string): Intent {
     line: Number(params.get("line")) || undefined,
     point: params.has("point") ? Number(params.get("point")) : undefined,
     sourceInput: params.get("source_input") === "1",
+    share: params.get("share") || undefined,
   };
 }

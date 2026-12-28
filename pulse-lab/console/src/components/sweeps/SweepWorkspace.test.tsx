@@ -105,6 +105,22 @@ it("keeps a pinned inspection and the working recipe independent in Run", async 
   expect(screen.getByRole("combobox", { name: "Experiment" })).toHaveValue(recipe.path);
 });
 
+it("suppresses fit controls when a recorded sweep belongs to a different experiment", async () => {
+  const otherPath = "experiments/other.lab.json";
+  vi.mocked(rpc).mockImplementation(async method => {
+    if (method === "workspace") return { default_recipe: otherPath } as never;
+    if (method === "list_recipes") return [{ path: otherPath, name: "Another experiment" }] as never;
+    if (method === "list_runs") return [slicedRun] as never;
+    throw new Error(method);
+  });
+  open(`/calibration?recipe=${otherPath}&run=${slicedRun.id}`, <SweepsTab embedded />);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("The recorded run belongs to a different experiment.");
+  expect(screen.queryByRole("button", { name: "Find peak" })).not.toBeInTheDocument();
+  expect(rpc).not.toHaveBeenCalledWith("get_run", expect.anything());
+  expect(rpc).not.toHaveBeenCalledWith("read_recipe", expect.anything());
+});
+
 it("offers Compile for a motion capture and disables Run", async () => {
   const motion = { ...recipe, recipe: { ...recipe.recipe, routine: {
     kind: "mlir", source: "routines/motion.mlir", entry: "main", options: { compile_only: true },

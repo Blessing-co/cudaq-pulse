@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import Panel from "../../components/common/Panel";
 import { rpc } from "../rpc";
 import { labRoot } from "../runtimeMode";
@@ -9,7 +9,7 @@ import { type WorkspaceEntry, workspaceUrl } from "../Workspace";
 import WorkspaceDownload from "../WorkspaceDownload";
 import { workspaceBundleFromFile, type WorkspaceBundle } from "../workspaceTransfer";
 
-type Mode = "blank" | "folder" | "bundle" | "workspace";
+type Mode = "folder" | "bundle" | "workspace";
 type ProjectFile = { path: string; text: string };
 type Source = { kind: "folder"; files: ProjectFile[]; skipped: number } | { kind: "bundle"; payload: string; name: string } |
   { kind: "workspace"; bundle: WorkspaceBundle };
@@ -38,11 +38,13 @@ async function projectFiles(picked: File[]) {
 export default function BrowserWorkspaceManager({ entries, currentRoot, onChanged, disabled }: {
   entries: WorkspaceEntry[]; currentRoot?: string; onChanged?: () => void; disabled: boolean;
 }) {
-  const [mode, setMode] = useState<Mode>("blank");
+  const constructionId = useId();
+  const [showConstruction, setShowConstruction] = useState(false);
+  const [mode, setMode] = useState<Mode>("workspace");
   const [name, setName] = useState("");
   const [source, setSource] = useState<Source>();
   const [busy, setBusy] = useState(false);
-  const [creationError, setCreationError] = useState("");
+  const [importError, setImportError] = useState("");
   const [managementError, setManagementError] = useState("");
   const [management, setManagement] = useState<Management>();
   const projects = entries.filter(entry => !entry.starter);
@@ -51,12 +53,12 @@ export default function BrowserWorkspaceManager({ entries, currentRoot, onChange
   function selectMode(next: Mode) {
     setMode(next);
     setSource(undefined);
-    setCreationError("");
+    setImportError("");
   }
 
   async function choose(files: File[]) {
     setSource(undefined);
-    setCreationError("");
+    setImportError("");
     if (!files.length) return;
     setBusy(true);
     try {
@@ -76,15 +78,15 @@ export default function BrowserWorkspaceManager({ entries, currentRoot, onChange
         setName(current => current || file.name.replace(/\.json$/i, ""));
         setSource({ kind: "bundle", payload, name: file.name });
       }
-    } catch (cause) { setCreationError(messageOf(cause)); }
+    } catch (cause) { setImportError(messageOf(cause)); }
     finally { setBusy(false); }
   }
 
-  async function create(event: FormEvent<HTMLFormElement>) {
+  async function importProject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (blocked || !name.trim() || (mode !== "blank" && source?.kind !== mode)) return;
+    if (blocked || !name.trim() || source?.kind !== mode) return;
     setBusy(true);
-    setCreationError("");
+    setImportError("");
     try {
       const entry = await rpc<WorkspaceEntry & { default_recipe?: string }>("create_browser_workspace", {
         mode, name, files: source?.kind === "folder" ? source.files : undefined,
@@ -92,7 +94,7 @@ export default function BrowserWorkspaceManager({ entries, currentRoot, onChange
         bundle: source?.kind === "workspace" ? source.bundle : undefined,
       });
       window.location.assign(workspaceUrl(entry.id, entry.default_recipe ? "/run" : "/"));
-    } catch (cause) { setCreationError(messageOf(cause)); }
+    } catch (cause) { setImportError(messageOf(cause)); }
     finally { setBusy(false); }
   }
 
@@ -118,39 +120,48 @@ export default function BrowserWorkspaceManager({ entries, currentRoot, onChange
 
   return <div className="grid min-w-0 items-start gap-4 lg:grid-cols-2">
     <Panel title="New browser project">
-      <form aria-label="Create browser project" className="space-y-3 text-xs" onSubmit={create}>
-        <label className="grid gap-1">Project name
-          <input className={field} value={name} onChange={event => setName(event.target.value)} required disabled={blocked} />
-        </label>
-        <label className="grid gap-1">Create from
-          <select className={field} value={mode} onChange={event => selectMode(event.target.value as Mode)} disabled={blocked}>
-            <option value="blank">Blank project</option>
-            <option value="folder">Local project folder</option>
-            <option value="workspace">Pulse Lab workspace bundle</option>
-            <option value="bundle">Pulse Lab experiment bundle</option>
-          </select>
-        </label>
-        {mode !== "blank" && <label className="grid min-w-0 gap-1">
-          {mode === "folder" ? "Project folder" : mode === "workspace" ? "Workspace bundle" : "Experiment bundle"}
-          <input key={mode} className={field} type="file" disabled={blocked}
-            {...(mode === "folder" ? { webkitdirectory: "", multiple: true } : { accept: ".json,application/json" })}
-            onChange={event => { void choose(Array.from(event.currentTarget.files ?? [])); }} />
-        </label>}
-        {source?.kind === "folder" && <p role="status" className="text-[var(--muted)]">
-          {source.files.length.toLocaleString()} project files ready.
-          {source.skipped > 0 && ` ${source.skipped.toLocaleString()} hidden, generated, binary, or oversized files skipped.`}
-        </p>}
-        {source?.kind === "bundle" && <p role="status" className="break-all text-[var(--muted)]">{source.name} selected.</p>}
-        {source?.kind === "workspace" && <p role="status" className="break-words text-[var(--muted)]">
-          {source.bundle.name} · {source.bundle.files.length.toLocaleString()} saved files
-          {!!source.bundle.history?.length && " · browser history included"}
-        </p>}
-        {creationError && <p role="alert" className="break-words text-[var(--danger)]">{creationError}</p>}
-        <button type="submit" className={primary} disabled={blocked || !name.trim() || (mode !== "blank" && source?.kind !== mode)}>
-          {mode === "blank" ? "Create project" : "Import project"}
-        </button>
-        <p className="text-[var(--muted)]">Files and runs are stored in this browser. Imported Pulse MLIR recipes can run on the browser CPU simulator.</p>
-      </form>
+      <div className="space-y-3 text-xs">
+        <button type="button" className={action} disabled={blocked} aria-expanded={showConstruction}
+          aria-controls={constructionId} onClick={() => setShowConstruction(open => !open)}>Create project</button>
+        <section id={constructionId} aria-labelledby={`${constructionId}-title`} hidden={!showConstruction}
+          className="space-y-1 rounded-md border border-[var(--pl-line)] bg-[var(--pl-surface-1)] px-3 py-2">
+          <h3 id={`${constructionId}-title`} className="text-sm font-semibold">Under construction</h3>
+          <p className="text-[var(--muted)]">You can start a new workspace from a project folder in the local Pulse Lab.</p>
+        </section>
+        <details>
+          <summary className="cursor-pointer py-1 font-semibold">Import an existing project</summary>
+          <form aria-label="Import browser project" className="space-y-3 pt-2" onSubmit={importProject}>
+            <label className="grid gap-1">Project name
+              <input className={field} value={name} onChange={event => setName(event.target.value)} required disabled={blocked} />
+            </label>
+            <label className="grid gap-1">Import from
+              <select className={field} value={mode} onChange={event => selectMode(event.target.value as Mode)} disabled={blocked}>
+                <option value="workspace">Pulse Lab workspace bundle</option>
+                <option value="bundle">Pulse Lab experiment bundle</option>
+                <option value="folder">Local project folder</option>
+              </select>
+            </label>
+            <label className="grid min-w-0 gap-1">
+              {mode === "folder" ? "Project folder" : mode === "workspace" ? "Workspace bundle" : "Experiment bundle"}
+              <input key={mode} className={field} type="file" disabled={blocked}
+                {...(mode === "folder" ? { webkitdirectory: "", multiple: true } : { accept: ".json,application/json" })}
+                onChange={event => { void choose(Array.from(event.currentTarget.files ?? [])); }} />
+            </label>
+            {source?.kind === "folder" && <p role="status" className="text-[var(--muted)]">
+              {source.files.length.toLocaleString()} project files ready.
+              {source.skipped > 0 && ` ${source.skipped.toLocaleString()} hidden, generated, binary, or oversized files skipped.`}
+            </p>}
+            {source?.kind === "bundle" && <p role="status" className="break-all text-[var(--muted)]">{source.name} selected.</p>}
+            {source?.kind === "workspace" && <p role="status" className="break-words text-[var(--muted)]">
+              {source.bundle.name} · {source.bundle.files.length.toLocaleString()} saved files
+              {!!source.bundle.history?.length && " · browser history included"}
+            </p>}
+            {importError && <p role="alert" className="break-words text-[var(--danger)]">{importError}</p>}
+            <button type="submit" className={primary} disabled={blocked || !name.trim() || source?.kind !== mode}>Import project</button>
+            <p className="text-[var(--muted)]">Files and runs are stored in this browser. Imported Pulse MLIR recipes can run on the browser CPU simulator.</p>
+          </form>
+        </details>
+      </div>
     </Panel>
 
     <Panel title="Your browser projects">

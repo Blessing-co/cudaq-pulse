@@ -1236,8 +1236,8 @@ export function installVisualEditor(root, hooks) {
 
     const quickBar = node("div", "visual-quickbar");
     quickBar.setAttribute("aria-label", "Quick operations");
-    const editingTime = !state.snapshot && state.boardView === "timing";
-    if (!state.snapshot) {
+    const editingTime = !embedded && !state.snapshot && state.boardView === "timing";
+    if (!embedded && !state.snapshot) {
       const modes = node("div", "visual-board-modes");
       modes.setAttribute("role", "group");
       modes.setAttribute("aria-label", "Program view");
@@ -2673,7 +2673,7 @@ export function installVisualEditor(root, hooks) {
   }
 
   function renderOutput() {
-    const schedule = state.run?.schedule ?? state.run?.results?.[0]?.schedule;
+    const schedule = !embedded ? state.run?.schedule ?? state.run?.results?.[0]?.schedule : undefined;
     outputLabel.textContent = schedule ? "Generated source & schedule" : "Generated source";
     const tabs = node("nav", "tabs visual-output-tabs");
     tabs.setAttribute("aria-label", "Compiler output");

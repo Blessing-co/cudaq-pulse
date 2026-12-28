@@ -3,8 +3,131 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 
 const digest = text => createHash("sha256").update(text).digest("hex");
+
+export async function smokeCompilerLayout({ url, openWorkspace, navigate, rpc, evaluate, until, clickButton }) {
+  const starters = [
+    ["transmon-rabi", "experiments/surface17-rabi.lab.json"],
+    ["neutral-atoms", "experiments/rydberg-chain-rabi.lab.json"],
+    ["cat-qubits", "experiments/cat-register-displacement.lab.json"],
+  ];
+  const selectedSource = "document.querySelector('.pulse-compiler-source button[aria-pressed=true][title]')?.title";
+  const clickTab = name => until(() => evaluate(`(() => {
+    const link = [...document.querySelectorAll('nav[aria-label="Main navigation"] a')]
+      .find(item => item.textContent.trim() === ${JSON.stringify(name)});
+    if (!link) return false;
+    link.click();
+    return true;
+  })()`), `the main ${name} link`);
+  for (const [id, recipe] of starters) {
+    const route = new URL(url);
+    route.searchParams.set("workspace", id);
+    route.hash = "/run?" + new URLSearchParams({ recipe });
+    await openWorkspace(route.href);
+    await until(() => evaluate(`[...document.querySelectorAll('#run select')]
+      .some(select => !select.disabled && select.value === ${JSON.stringify(recipe)})`), `the selected Run experiment in ${id}`);
+    await clickTab("Compiler");
+    await until(() => evaluate(`[".py", ".rs", ".mlir"].some(ext => (${selectedSource})?.endsWith(ext))`),
+      `editable program source selected by default in ${id}`);
+    assert(await evaluate('location.hash === "#/"'), "Compiler navigation should open without implicit recipe context");
+
+    for (const [label, pathname] of [["Device", "/device"], ["Calibration", "/calibration"], ["Run", "/run"]]) {
+      await clickTab(label);
+      await until(() => evaluate(`location.hash.startsWith(${JSON.stringify("#" + pathname + "?")})`),
+        `${label} in ${id}`);
+      assert.equal(await evaluate('new URLSearchParams(location.hash.split("?")[1]).get("recipe")'), recipe,
+        `Compiler must preserve the selected experiment in ${label}`);
+    }
+    await clickTab("QEC");
+    assert(await evaluate('location.hash === "#/qec"'), "QEC navigation must stay independent of the selected experiment");
+    await clickTab("Compiler");
+    await until(() => evaluate(`[".py", ".rs", ".mlir"].some(ext => (${selectedSource})?.endsWith(ext))`),
+      `Compiler source remains selected after a tab round trip in ${id}`);
+    if (id !== starters[0][0]) continue;
+
+    await clickButton("Assistant");
+    await until(() => evaluate(`document.querySelector("#pulse-assistant[open] h3")?.textContent === "Under construction"`),
+      "the browser Assistant placeholder");
+    await until(() => evaluate(`(() => {
+      const close = document.querySelector('button[aria-label="Close experiment assistant"]');
+      if (!close) return false;
+      close.click();
+      return true;
+    })()`), "close the browser Assistant");
+
+    assert(!await evaluate('[...document.querySelectorAll(".pl-topbar button")].some(button => button.textContent.trim() === "Import Rust recorder")'));
+    await until(() => evaluate(`(() => {
+      const search = document.querySelector('button[aria-label="Search or run a command"]');
+      if (!search) return false;
+      search.click();
+      return true;
+    })()`), "the command palette trigger");
+    await until(() => evaluate(`(() => {
+      const command = [...document.querySelectorAll('dialog[aria-label="Command palette"][open] [role="option"]')]
+        .find(item => item.querySelector(".pl-palette__label")?.firstChild?.textContent === "Import Rust recorder");
+      if (!command) return false;
+      command.click();
+      return true;
+    })()`), "the Rust recorder palette command");
+    await until(() => evaluate(`Boolean(document.querySelector('dialog[aria-label="Import precompiled Rust recorder"][open]'))`),
+      "the precompiled Rust recorder import dialog");
+    await clickButton("Close");
+    await until(() => evaluate(`!document.querySelector('dialog[aria-label="Import precompiled Rust recorder"][open]')`),
+      "the recorder dialog closed");
+
+    const { recipe: visual } = await rpc("read_recipe", { path: recipe });
+    route.hash = "/?" + new URLSearchParams({ recipe });
+    await navigate(route.href);
+    const rightTimeline = `Boolean(document.querySelector('#compiler-right-pane #compiler-timeline [aria-label="Pulse timeline editor"]')?.getClientRects().length)`;
+    const jsonOutput = `document.querySelector('#compiler-right-pane #compiler-json [aria-label="JSON content"]')`;
+    const leftPane = `document.querySelector(".pulse-compiler-left")`;
+    await until(() => evaluate(`Boolean(${leftPane}?.querySelector("iframe")?.contentDocument?.querySelector(".visual-wire-grid"))`),
+      "the visual Builder in the left pane");
+    await until(() => evaluate('Boolean(document.querySelector("#compiler-output")?.getClientRects().length)'),
+      "compiler Output as the default right pane");
+    assert.equal(await evaluate(rightTimeline), false);
+    assert.equal(await evaluate(`Boolean(${leftPane}.querySelector('[aria-label="Pulse source editor"]'))`), false);
+    assert.equal(await evaluate(`Boolean(${leftPane}.querySelector("iframe").contentDocument.querySelector('.visual-board-modes, .visual-native-schedule'))`), false);
+    await clickButton("Timeline");
+    await until(() => evaluate(rightTimeline), "the optional timeline in the right pane");
+    assert.equal(await evaluate(`Boolean(${leftPane}.querySelector('[aria-label="Pulse timeline editor"]'))`), false);
+    assert.equal(await evaluate('Boolean(document.querySelector("#compiler-output")?.getClientRects().length)'), false);
+    const graph = await rpc("read_file", { path: visual.routine.source });
+    const durationInput = `document.querySelector('#compiler-timeline [aria-label="Selected pulse timing"] label:nth-child(2) input')`;
+    await until(() => evaluate(`(() => {
+      const handle = document.querySelector("#compiler-timeline .pl-tl__resize");
+      if (!handle) return false;
+      handle.closest('[role="button"]').focus();
+      return true;
+    })()`), "a resizable pulse in the Timeline");
+    await until(() => evaluate(`Boolean(${durationInput})`), "the exact duration input");
+    await evaluate(`(() => {
+      const duration = ${durationInput};
+      duration.focus();
+      duration.value = String(duration.valueAsNumber + 5);
+      duration.blur();
+    })()`);
+    await clickButton("JSON");
+    await until(() => evaluate(`Boolean(${jsonOutput}?.textContent && ${jsonOutput}.textContent !== ${JSON.stringify(graph.text)})`),
+      "the Timeline edit in the read-only JSON output");
+    await evaluate('window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true }))');
+    await until(() => evaluate(`${jsonOutput}?.textContent === ${JSON.stringify(graph.text)}`), "global undo restored the exact graph JSON");
+    assert.equal(await evaluate(`Boolean(${leftPane}.querySelector('[aria-label="Pulse source editor"], [aria-label="JSON content"]'))`), false);
+    await clickButton("Output");
+    await until(() => evaluate('Boolean(document.querySelector("#compiler-output")?.getClientRects().length)'),
+      "return to compiler Output");
+    assert.equal(await evaluate(rightTimeline), false);
+
+    route.hash = "/?" + new URLSearchParams({ source: recipe });
+    await navigate(route.href);
+    await until(() => evaluate(`Boolean(${jsonOutput}?.getClientRects().length)`), "recipe JSON routed straight to Output");
+    assert.equal(await evaluate(`Boolean(${leftPane}.querySelector('[aria-label="Pulse source editor"], [aria-label="JSON content"]'))`), false);
+  }
+  console.log("Chrome opened all three Compiler workspaces on editable program source and verified Builder on the left with Timeline and JSON in Output on the right.");
+}
 
 export async function smokeSourceInputs({ url, navigate, rpc, evaluate, until, page, clickButton }) {
   const workspace = new URL(url);
@@ -105,4 +228,64 @@ export async function smokeSourceInputs({ url, navigate, rpc, evaluate, until, p
     await evaluate('!document.querySelector(".pulse-compiler-source")?.textContent.includes("Draft")'),
   "the restored draft saved to the working source");
   console.log("Chrome reopened and restored recorded source inputs as drafts, replayed the capture, and kept source text out of portable downloads.");
+}
+
+export async function smokeBrowserWorkspaceEntry({ url, openWorkspace, rpc, evaluate, until, clickButton, downloadDirectory }) {
+  const name = "Workspace roundtrip";
+  const file = { path: "routines/example.mlir", text: "module {}\n" };
+  const project = await rpc("create_browser_workspace", { mode: "folder", name, files: [file] });
+  const picker = new URL(url);
+  picker.searchParams.set("workspace", "");
+  picker.hash = "/";
+  await openWorkspace(picker.href);
+  await until(() => evaluate('Boolean(document.querySelector(\'button[aria-label="Open Transmons"]\'))'),
+    "starter workspaces in the browser picker");
+  const before = await rpc("list_workspaces");
+  await clickButton("Create project");
+  await until(() => evaluate(`[...document.querySelectorAll("h3")]
+    .some(heading => heading.textContent === "Under construction" && heading.getClientRects().length)`),
+  "the browser project construction notice");
+  assert.deepEqual(await rpc("list_workspaces"), before, "The construction notice must leave saved projects alone");
+
+  const savedLink = `[...document.querySelectorAll("a")].find(link => link.textContent === ${JSON.stringify(name)})`;
+  const href = await evaluate(`${savedLink}?.href`);
+  assert.equal(new URL(href).searchParams.get("workspace"), project.id);
+  await openWorkspace(href);
+  await until(async () => (await rpc("workspace")).name === name, "the saved browser project");
+  assert.equal((await rpc("read_file", { path: file.path })).text, file.text);
+
+  await openWorkspace(picker.href);
+  await clickButton("Download workspace");
+  const filename = "workspace-roundtrip.pulse-workspace.json";
+  const download = await until(async () => {
+    try { return await readFile(join(downloadDirectory, filename), "utf8"); }
+    catch (error) {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    }
+  }, "the downloaded workspace bundle");
+  const bundle = JSON.parse(download);
+  assert.equal(bundle.name, name);
+  assert.deepEqual(bundle.files, [{ ...file, revision: digest(file.text) }]);
+
+  await until(() => evaluate(`(() => {
+    const disclosure = [...document.querySelectorAll("summary")]
+      .find(summary => summary.textContent === "Import an existing project");
+    if (!disclosure) return false;
+    disclosure.click();
+    const input = disclosure.parentElement.querySelector("input[type=file]");
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([${JSON.stringify(download)}], ${JSON.stringify(filename)}, { type: "application/json" }));
+    input.files = transfer.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  })()`), "the workspace import disclosure");
+  await clickButton("Import project");
+  const imported = await until(() => evaluate(`(() => {
+    const id = new URLSearchParams(location.search).get("workspace");
+    return id?.startsWith("project-") && id;
+  })()`), "the imported browser project");
+  assert.notEqual(imported, project.id);
+  assert.equal((await rpc("read_file", { path: file.path })).text, file.text);
+  console.log("Chrome verified the browser project construction notice, starter access, and saved project open, download, and import.");
 }

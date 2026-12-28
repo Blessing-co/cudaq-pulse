@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { smokeRustSource, smokeRustStarters, validateRustSourceCompiler } from "./smoke-browser-rust-source.mjs";
-import { smokeSourceInputs } from "./smoke-browser-source-inputs.mjs";
+import { smokeBrowserWorkspaceEntry, smokeCompilerLayout, smokeSourceInputs } from "./smoke-browser-source-inputs.mjs";
 import { smokePythonScript } from "./smoke-browser-python-script.mjs";
 import { smokePythonFlux } from "./smoke-browser-python-flux.mjs";
 import { smokePythonEnvelopes } from "./smoke-browser-python-envelopes.mjs";
@@ -1827,6 +1827,9 @@ def independent_register(
   } else if (!rustSource) {
     assert(!await evaluate('[...document.querySelectorAll(".pulse-compiler button")].some(button => button.textContent.trim() === "Rust source")'));
   }
+  await smokeCompilerLayout({ url, openWorkspace, navigate, rpc, evaluate, until, clickButton });
+  await cdp("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: profile });
+  await smokeBrowserWorkspaceEntry({ url, openWorkspace, rpc, evaluate, until, clickButton, downloadDirectory: profile });
   assert(!requests.some(({ method, path }) => method !== "GET" || /(?:^|\/)api(?:\/|$)/.test(path)), "The static runtime attempted a host API request");
   assert.deepEqual([...exceptions.values()], []);
   console.log(`Chrome ran ${job.points} WebAssembly sweep points at ${base}, verified calibrated graph preview, device setup, checkpoints, seeded feedback, adaptive waits, compile-only transport inspection, and starter and custom QEC memory simulations.`);
