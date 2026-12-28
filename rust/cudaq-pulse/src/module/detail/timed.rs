@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::{collections::BTreeSet, mem, ops::Range};
+use std::{cmp::Reverse, collections::BTreeSet, mem, ops::Range};
 
 use super::{
     DetailCondition, DetailLine, copy_condition, independent_timelines, invalid, optional_index,
