@@ -1,0 +1,234 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Retained scheduler jump diagnostics
+
+on:
+  push:
+    branches: [verify/rust-wave17-kept-request-jump-reasons-v2]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  probe:
+    name: Diagnose retained jumps (linux-x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    concurrency:
+      group: pulse-rust-staging-native-4
+      queue: max
+    container:
+      image: ghcr.io/nvidia/cudaq-pulse/perf-gate@sha256:ced99b381105a44c1f08fc82f8e7cba598e9e484c2f2f65668328443dcd81dfa
+    defaults:
+      run:
+        shell: bash
+    env:
+      BASE_SOURCE: 565165824c07a56cfcff8256d4934c382e67e591
+      PROBE_SOURCE: 5858dade3a833c29e7cb35b83fc92526a67fc8e1
+      REPORT_DIR: ${{ github.workspace }}/build/rust-kept-request-jump-probe
+      CUDAQ_PULSE_BUILD_DIR: ${{ github.workspace }}/build/dev
+      LD_LIBRARY_PATH: ${{ github.workspace }}/build/dev/core/capi
+      CARGO_BUILD_JOBS: "2"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify and record the exact probe source
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          workflow="$(git rev-parse HEAD)"
+          source="$(git rev-parse HEAD^)"
+          test "$source" = "$PROBE_SOURCE"
+          parent="$(git rev-parse "$source^")"
+          test "$parent" = "$BASE_SOURCE"
+          test "$(git diff --name-only "$source" "$workflow")" = \
+            .github/workflows/rust-kept-request-jump-reasons.yml
+          diff -u <(printf '%s\n' \
+            core/mlir/transforms/ScheduleAlap.cpp \
+            rust/cudaq-pulse-bench/src/compilation.rs) \
+            <(git diff --name-only "$parent" "$source")
+          mkdir -p "$REPORT_DIR"
+          {
+            printf 'workflow=%s\nsource=%s\nparent=%s\n' "$workflow" "$source" "$parent"
+            printf 'source_tree=%s\n' "$(git rev-parse "$source^{tree}")"
+            printf 'runner=%s/%s\n' "$RUNNER_OS" "$RUNNER_ARCH"
+          } | tee "$REPORT_DIR/provenance.txt"
+          git diff --binary "$parent" "$source" > "$REPORT_DIR/probe-source.patch"
+          git switch --detach "$source"
+          test "$(git rev-parse HEAD)" = "$source"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.23"
+          python-version: "3.12.15"
+      - run: uv sync --locked --only-group build
+      - uses: ./.github/actions/mlir-toolchain
+      - name: Install the pinned Rust toolchain
+        working-directory: rust
+        run: | # zizmor: ignore[github-env]
+          set -euo pipefail
+          installer="$RUNNER_TEMP/rustup-init"
+          python3 - "$installer" <<'PY'
+          import hashlib
+          import sys
+          from pathlib import Path
+          from urllib.request import urlopen
+
+          url = "https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init"
+          expected = "dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13"
+          with urlopen(url, timeout=60) as source:
+              installer = source.read()
+          if hashlib.sha256(installer).hexdigest() != expected:
+              raise SystemExit("The pinned rustup installer checksum differs")
+          Path(sys.argv[1]).write_bytes(installer)
+          PY
+          chmod +x "$installer"
+          "$installer" -y --default-toolchain none --no-modify-path
+          cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+          version="$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' rust-toolchain.toml)"
+          test -n "$version"
+          "$cargo_bin/rustup" toolchain install "$version" --profile minimal \
+            --no-self-update --component rustfmt,clippy
+          echo "$cargo_bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/ccache
+        with:
+          step: setup
+          key: rust-callgrind
+          save: "false"
+      - name: Build the instrumented C API
+        run: |
+          set -euo pipefail
+          uv run --no-sync cmake --preset dev \
+            -DCUDAQ_PULSE_BUILD_CAPI=ON -DCUDAQ_PULSE_BUILD_PYTHON=OFF \
+            -DCUDAQ_PULSE_BUILD_OPT=OFF -DCUDAQ_PULSE_BUILD_TESTS=OFF
+          uv run --no-sync cmake --build build/dev --target cudaq_pulse_c --parallel 2
+          {
+            rustc -Vv
+            cargo --version
+            uv run --no-sync cmake --version
+            uname -srmo
+            lscpu
+            grep -E '^CMAKE_(BUILD_TYPE|CXX_COMPILER):' build/dev/CMakeCache.txt
+            sha256sum tools/mlir-toolchain.lock.json rust/Cargo.lock \
+              build/dev/core/capi/libcudaq_pulse_c.so
+          } > "$REPORT_DIR/environment.txt"
+      - uses: ./.github/actions/ccache
+        with:
+          step: save
+          key: rust-callgrind
+          save: "false"
+      - name: Run unchanged benchmark oracles and collect jump traces
+        working-directory: rust
+        env:
+          RUST_TEST_THREADS: "1"
+        run: |
+          set -euo pipefail
+          unset CUDAQ_PULSE_TEST_JUMP_REASONS CUDAQ_PULSE_TEST_JUMP_CHECKS
+          unset CUDAQ_PULSE_TEST_COUNT_SKIPS CUDAQ_PULSE_TEST_WALK_LOOPS
+
+          cargo test --locked --release -p cudaq-pulse-bench --lib \
+            compile_matches_python_packed_and_program_sizes \
+            2>&1 | tee "$REPORT_DIR/frozen-oracles.log"
+
+          run_cases() {
+            cargo test --locked --release -p cudaq-pulse-bench --lib \
+              retained_round_diagnostics -- --nocapture
+          }
+          run_cases 2>&1 | tee "$REPORT_DIR/diagnostics-off.log"
+          export CUDAQ_PULSE_TEST_COUNT_SKIPS=1
+          export CUDAQ_PULSE_TEST_JUMP_CHECKS=1
+          export CUDAQ_PULSE_TEST_JUMP_REASONS=1
+          run_cases 2>&1 | tee "$REPORT_DIR/diagnostics-on.log"
+      - name: Summarize counters and rejection samples
+        run: |
+          set -euo pipefail
+          python3 - "$REPORT_DIR" <<'PY' | tee "$REPORT_DIR/summary.md" "$GITHUB_STEP_SUMMARY"
+          from collections import Counter
+          import json
+          from pathlib import Path
+          import re
+          import sys
+
+          reports = Path(sys.argv[1])
+          cases = ("DriftingNest", "KeptRequests", "KeptRetunes")
+
+          def read_report(filename):
+              result = {}
+              for line in (reports / filename).read_text().splitlines():
+                  if match := re.search(r"\bCASE (" + "|".join(cases) + r")$", line):
+                      name = match[1]
+                      if name in result:
+                          raise ValueError(f"duplicate case {name} in {filename}")
+                      result[name] = dict(counters=Counter(), rounds={}, rejections=[])
+                  elif match := re.fullmatch(r"DURATION (\d+)", line):
+                      result[name]["duration"] = int(match[1])
+                  elif match := re.fullmatch(
+                      r"SCHEDULE (\S+) skips=(\d+) failed_jumps=(\d+) repeated_passes=(\d+)",
+                      line,
+                  ):
+                      result[name]["counters"].update(
+                          skips=int(match[2]), rejected=int(match[3]), repeated=int(match[4])
+                      )
+                  elif match := re.fullmatch(
+                      r"ROUND trips=(\d+) forward=(\d+)/(\d+) backward=(\d+)/(\d+)", line
+                  ):
+                      row = result[name]["rounds"].setdefault(match[1], [0, 0, 0, 0])
+                      for index, value in enumerate(match.groups()[1:]):
+                          row[index] += int(value)
+                  elif line.startswith("JUMP_REJECT "):
+                      result[name]["rejections"].append(dict(
+                          item.split("=", 1) for item in line.split()[1:]
+                      ))
+              if set(result) != set(cases):
+                  raise ValueError(f"missing benchmark samples in {filename}: {result.keys()}")
+              return result
+
+          quiet = read_report("diagnostics-off.log")
+          traced = read_report("diagnostics-on.log")
+          print("### Retained scheduler jump diagnostics")
+          print()
+          print("These instrumented counts describe scheduler work and are separate from Callgrind budgets.")
+          print()
+          print("| Case | Duration | Skips | Rejected | Repeated passes | Rejection reasons |")
+          print("| --- | ---: | ---: | ---: | ---: | --- |")
+          for name in cases:
+              row = traced[name]
+              counts = row["counters"]
+              if quiet[name]["duration"] != row["duration"] or any(
+                  quiet[name][field] for field in ("counters", "rounds", "rejections")
+              ):
+                  raise ValueError(f"enabling probe flags changed {name} or off mode emitted counters")
+              if not row["rounds"] or counts["rejected"] != len(row["rejections"]):
+                  raise ValueError(f"incomplete reason or round coverage for {name}: {row}")
+              reasons = Counter(row["reason"] for row in row["rejections"])
+              summary = ", ".join(f"{key}: {count}" for key, count in sorted(reasons.items()))
+              print(f"| {name} | {row['duration']} | {counts['skips']} | {counts['rejected']} | "
+                    f"{counts['repeated']} | {summary or 'None'} |")
+          print()
+          print("| Case | Loop trips | Forward walked/available | Backward walked/available |")
+          print("| --- | ---: | ---: | ---: |")
+          for name in cases:
+              for trips, metrics in sorted(traced[name]["rounds"].items(), key=lambda row: int(row[0])):
+                  forward, available, backward, back_available = metrics
+                  print(f"| {name} | {trips} | {forward}/{available} | {backward}/{back_available} |")
+          print()
+          print("#### Source rejection samples")
+          print()
+          for name in cases:
+              for rejection in traced[name]["rejections"][:6]:
+                  detail = " ".join(f"{key}={value}" for key, value in rejection.items())
+                  print(f"- {name} `{detail}`")
+          (reports / "counters.json").write_text(json.dumps(traced, indent=2) + "\n")
+          PY
+      - name: Upload the diagnostic evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-kept-request-jump-reasons
+          path: ${{ env.REPORT_DIR }}
+          if-no-files-found: error
+          retention-days: 7
