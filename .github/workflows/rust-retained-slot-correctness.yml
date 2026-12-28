@@ -1,0 +1,141 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Retained classical slot correctness
+
+on:
+  push:
+    branches: [verify/rust-retained-slot-correctness]
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    name: Replay retained slots through the Python native extension
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    concurrency:
+      group: pulse-rust-staging-native-4
+      queue: max
+    defaults:
+      run:
+        shell: bash
+    env:
+      BASE_SOURCE: 2ce588668c5bfa9045a684ec1810c612533039bf
+      DIAGNOSTIC_SOURCE: 878ef7dd12f2554f76d66bab5f42bf25947cb251
+      PYTHONPATH: ${{ github.workspace }}/build/dev/python
+      CMAKE_BUILD_PARALLEL_LEVEL: "2"
+      REPLAY_REPORTS: ${{ github.workspace }}/build/retained-slot-replay
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact revisions and save the input
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$DIAGNOSTIC_SOURCE"
+          test "$(git rev-parse HEAD^^)" = "$BASE_SOURCE"
+          test "$(git diff --name-only "$BASE_SOURCE" "$DIAGNOSTIC_SOURCE")" = \
+            core/mlir/transforms/ScheduleAlap.cpp
+          mkdir -p "$REPLAY_REPORTS"
+          cp test/Dialect/Classical/retained_slots_replay.mlir "$REPLAY_REPORTS/input.mlir"
+          cp tools/replay-retained-slots.py "$REPLAY_REPORTS/replay.py"
+          {
+            git rev-parse HEAD HEAD^ HEAD^^
+            git rev-parse "$BASE_SOURCE^{tree}" "$DIAGNOSTIC_SOURCE^{tree}"
+          } > "$REPLAY_REPORTS/provenance.txt"
+          git switch --detach "$BASE_SOURCE"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.23"
+          python-version: "3.12.15"
+      - run: uv sync --locked
+      - uses: ./.github/actions/mlir-toolchain
+      - uses: ./.github/actions/ccache
+        with:
+          step: setup
+          key: linux-x86_64-py3.12
+          save: "false"
+      - name: Build the published staging candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE_SOURCE"
+          uv run --no-sync cmake --preset dev \
+            -DCUDAQ_PULSE_BUILD_PYTHON=ON -DCUDAQ_PULSE_BUILD_CAPI=OFF \
+            -DCUDAQ_PULSE_BUILD_OPT=OFF -DCUDAQ_PULSE_BUILD_TESTS=OFF
+          uv run --no-sync cmake --build --preset dev
+      - name: Compare kept, walked and written-out schedules on exact staging sources
+        run: |
+          set -euo pipefail
+          replay() {
+            local mode="$1" policy="$2" form="$3"
+            shift 3
+            env "$@" uv run --no-sync python "$REPLAY_REPORTS/replay.py" \
+              "$REPLAY_REPORTS/input.mlir" "$REPLAY_REPORTS/$mode" "$mode" "$policy" "$form"
+          }
+          replay exact-kept alap kept
+          replay exact-walked alap kept CUDAQ_PULSE_TEST_WALK_LOOPS=1
+          replay exact-written alap written
+          replay exact-asap asap kept
+          replay exact-alap-rcp alap_rcp kept
+      - name: Rebuild the native scheduler with directional controls
+        run: |
+          set -euo pipefail
+          git switch --detach "$DIAGNOSTIC_SOURCE"
+          test "$(git rev-parse HEAD)" = "$DIAGNOSTIC_SOURCE"
+          uv run --no-sync cmake --build --preset dev
+      - name: Isolate the optimization involved
+        run: |
+          set -euo pipefail
+          replay() {
+            local mode="$1"
+            shift
+            env CUDAQ_PULSE_TEST_COUNT_SKIPS=1 CUDAQ_PULSE_TEST_JUMP_CHECKS=1 "$@" \
+              uv run --no-sync python "$REPLAY_REPORTS/replay.py" "$REPLAY_REPORTS/input.mlir" \
+              "$REPLAY_REPORTS/$mode" "$mode" alap kept
+          }
+          replay diagnostic-default
+          replay without-forward-request-jumps CUDAQ_PULSE_TEST_NO_FORWARD_REQUEST_JUMPS=1
+          replay walk-forward CUDAQ_PULSE_TEST_WALK_FORWARD_REQUESTS=1
+          replay walk-backward CUDAQ_PULSE_TEST_WALK_BACKWARD_REQUESTS=1
+          replay walk-both CUDAQ_PULSE_TEST_WALK_LOOPS=1
+      - name: Summarize comparison and report exact slot counts
+        run: |
+          set -euo pipefail
+          uv run --no-sync python - "$REPLAY_REPORTS" <<'PY' | tee "$GITHUB_STEP_SUMMARY"
+          import json
+          import sys
+          from pathlib import Path
+
+          directory = Path(sys.argv[1])
+          reports = {path.stem: json.loads(path.read_text()) for path in directory.glob("*.json")}
+          walked = reports["exact-walked"]
+          reported = reports["exact-written"]
+          assert walked["events_sha256"] == reported["events_sha256"], (walked, reported)
+          assert walked["duration"] == reported["duration"] == 12048, (walked, reported)
+          assert reports["walk-both"]["events_sha256"] == walked["events_sha256"]
+          default = reports["diagnostic-default"]
+          exact = reports["exact-kept"]
+          assert default.get("events_sha256") == exact.get("events_sha256"), (default, exact)
+          assert bool(default.get("error")) == bool(exact.get("error")), (default, exact)
+          print("### Retained classical slot scheduling")
+          print()
+          print("| Case | Readouts | Submits | Answers | Drives | Duration | Result |")
+          print("| --- | ---: | ---: | ---: | ---: | ---: | --- |")
+          for name, report in sorted(reports.items()):
+              counts = report.get("counts", {})
+              counts = [str(counts.get(kind, "-")) for kind in ("readout", "submit", "answer", "drive")]
+              outcome = "Scheduled" if "error" not in report else report["error"][1].strip()
+              columns = [name, *counts, str(report.get("duration", "-")), outcome]
+              print("| " + " | ".join(columns) + " |")
+          PY
+      - name: Upload exact and directional schedules
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retained-classical-slot-replay
+          path: ${{ env.REPLAY_REPORTS }}
+          if-no-files-found: error
+          retention-days: 7
