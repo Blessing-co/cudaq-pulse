@@ -1,0 +1,157 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#![cfg(feature = "macros")]
+
+use std::collections::BTreeSet;
+
+use cudaq_pulse::{
+    BuildResult, CompileOptions, ControllerLimits, ErrorKind, LoopMode, Schedule, compile,
+    controller::check, kernel, system::QuantumSystem,
+};
+use serde_json::{Value, json};
+
+#[kernel]
+fn rolled_readouts(share_arm: bool, trips: i64) -> BuildResult<()> {
+    let mut feed = readout_line(&qudit(0)?)?;
+    let mut trigger = readout_line(&qudit(1)?)?;
+    let mut other = readout_line(&qudit(2)?)?;
+    let outcome = readout(&mut trigger, square(100, 0.05)?)?;
+    sync(&mut feed, &mut other)?;
+    if outcome {
+        readout(&mut other, square(4000, 0.05)?)?;
+    } else {
+        if share_arm {
+            readout(&mut other, square(4000, 0.05)?)?;
+        }
+        repeat(0..trips, LoopMode::Recorded, {
+            readout(&mut feed, square(100, 0.05)?)?;
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_rolled_readout_shares_tones_only_with_its_branch_arm() {
+    let systems: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/controller_instruction_placement.json"
+    ))
+    .unwrap();
+    let dedicated = &systems["shared_output_active_tones"]["system"];
+    let target = QuantumSystem::from_dict(dedicated)
+        .unwrap()
+        .target()
+        .unwrap();
+    let mut shared = dedicated.clone();
+    shared["control_system"]["controllers"][0]["readout_lines"] =
+        json!([{"qudits": [0, 2], "max_concurrent_tones": 1}, 1, 3]);
+    let shared = QuantumSystem::from_dict(&shared).unwrap();
+    let configuration = shared
+        .control_configuration()
+        .unwrap()
+        .controllers()
+        .next()
+        .unwrap();
+    let limits = ControllerLimits {
+        shared_output_lines: Some(configuration),
+        ..ControllerLimits::default()
+    };
+    let options = CompileOptions {
+        schedule: Schedule::Asap,
+        passes: &[],
+        ..CompileOptions::default()
+    };
+
+    for share_arm in [false, true] {
+        let placed = compile(
+            &rolled_readouts(&target, share_arm, 1000).unwrap(),
+            &options,
+        )
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+        let report = placed.check_limits(&limits).unwrap();
+        assert!(report.unresolved.is_empty(), "{report:?}");
+        assert!(!report.needs_summary);
+        assert_eq!(report.violations.is_empty(), !share_arm, "{report:?}");
+        assert_eq!(
+            check(&placed, Some(&limits)).unwrap().violations,
+            report.violations
+        );
+
+        let configured = shared.target().unwrap();
+        let kernel = rolled_readouts(&configured, share_arm, 1000).unwrap();
+        let placed = compile(&kernel, &options).and_then(|compiled| compiled.lower(&[]));
+        if share_arm {
+            assert_eq!(placed.unwrap_err().kind(), ErrorKind::ControllerLimit);
+        } else {
+            let placed = placed.unwrap();
+            let detail = placed.detail().unwrap();
+            let pulses: Vec<_> = detail
+                .pulses
+                .iter()
+                .filter(|pulse| pulse.qudit == Some(0))
+                .collect();
+            assert_eq!(pulses.len(), 1000);
+            let opposite = detail
+                .pulses
+                .iter()
+                .find(|pulse| pulse.qudit == Some(2))
+                .unwrap();
+            let outer = opposite.conditions.first().unwrap();
+            assert!(pulses.iter().all(|pulse| {
+                pulse.conditions.first().is_some_and(|condition| {
+                    condition.branch == outer.branch && condition.arm != outer.arm
+                })
+            }));
+        }
+    }
+}
+
+#[kernel]
+fn a_new_branch_per_round() -> BuildResult<()> {
+    let mut drive_output = drive_line(&qudit(0)?)?;
+    let mut trigger = readout_line(&qudit(1)?)?;
+    repeat(0..3, LoopMode::Recorded, {
+        let outcome = readout(&mut trigger, square(100, 0.05)?)?;
+        sync(&mut trigger, &mut drive_output)?;
+        if outcome {
+            drive(&mut drive_output, square(40, 0.1)?)?;
+        } else {
+            drive(&mut drive_output, square(40, 0.2)?)?;
+        }
+        sync(&mut trigger, &mut drive_output)?;
+    })?;
+    Ok(())
+}
+
+#[test]
+fn the_full_walk_gives_each_iteration_its_own_branch_identity() {
+    let target = cudaq_pulse::Target::from_json(include_str!(
+        "../../../tests/parity/targets/transmon_surface17.json"
+    ))
+    .unwrap();
+    let options = CompileOptions {
+        schedule: Schedule::Asap,
+        passes: &[],
+        ..CompileOptions::default()
+    };
+    let scheduled = compile(&a_new_branch_per_round(&target).unwrap(), &options)
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+    let detail = scheduled.detail().unwrap();
+    let mut identities = BTreeSet::new();
+    for round in 0..3 {
+        let arms: Vec<_> = detail
+            .pulses
+            .iter()
+            .filter(|pulse| pulse.qudit == Some(0) && pulse.iteration == [round])
+            .map(|pulse| pulse.conditions.first().unwrap())
+            .collect();
+        assert_eq!(arms.len(), 2);
+        assert_eq!(arms[0].branch, arms[1].branch);
+        assert_ne!(arms[0].arm, arms[1].arm);
+        assert!(identities.insert(arms[0].branch));
+    }
+}
