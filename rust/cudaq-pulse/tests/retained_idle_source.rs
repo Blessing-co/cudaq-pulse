@@ -87,14 +87,15 @@ fn rounds_the_fill_evens_out(trips: i64) -> BuildResult<()> {
     Ok(())
 }
 
-enum Tail {
+enum Extra {
     None,
-    Drive,
-    Loop,
+    LeadingDrive,
+    TrailingDrive,
+    TrailingLoop,
 }
 
 #[kernel]
-fn synced_waits(trips: i64, tail: Tail, #[runtime] cycles: i64) -> BuildResult<()> {
+fn synced_waits(trips: i64, extra: Extra, #[runtime] cycles: i64) -> BuildResult<()> {
     let a = qudit(2)?;
     let b = qudit(0)?;
     let c = qudit(1)?;
@@ -104,6 +105,9 @@ fn synced_waits(trips: i64, tail: Tail, #[runtime] cycles: i64) -> BuildResult<(
     let mut ra = readout_line(&a)?;
     let mut rb = readout_line(&b)?;
     let mut rc = readout_line(&c)?;
+    if matches!(extra, Extra::LeadingDrive) {
+        drive(&mut da, gaussian(40, 0.3, 10)?)?;
+    }
     sync(&mut dc, &mut db, &mut ra)?;
     sync(&mut dc, &mut ra, &mut da, &mut rb, &mut db, &mut rc)?;
     repeat(0..trips, LoopMode::Recorded, {
@@ -111,13 +115,13 @@ fn synced_waits(trips: i64, tail: Tail, #[runtime] cycles: i64) -> BuildResult<(
         sync(&mut ra, &mut dc)?;
         wait(&mut ra, cycles.clone())?;
     })?;
-    match tail {
-        Tail::None => {}
-        Tail::Drive => {
+    match extra {
+        Extra::None | Extra::LeadingDrive => {}
+        Extra::TrailingDrive => {
             sync(&mut ra, &mut da)?;
             drive(&mut da, gaussian(40, 0.3, 10)?)?;
         }
-        Tail::Loop => {
+        Extra::TrailingLoop => {
             sync(&mut dc, &mut ra, &mut da, &mut rb, &mut db, &mut rc)?;
             repeat(0..80, LoopMode::Recorded, {
                 wait(&mut ra, cycles.clone())?;
@@ -189,7 +193,7 @@ fn a_backward_timing_difference_is_checked_at_the_cap_after_specialization() {
             ..CompileOptions::default()
         };
         compile_for_idle(
-            &synced_waits(&target, rounds, Tail::None).unwrap(),
+            &synced_waits(&target, rounds, Extra::None).unwrap(),
             &options,
         )
         .unwrap()
@@ -246,8 +250,8 @@ fn retained_idle_fills_keep_an_authored_drive_and_respect_a_second_loop() {
         schedule: Schedule::Asap,
         ..CompileOptions::default()
     };
-    let replace = |tail| {
-        let kernel = synced_waits(&target, 8, tail).unwrap();
+    let replace = |extra| {
+        let kernel = synced_waits(&target, 8, extra).unwrap();
         compile_for_idle(&kernel, &options)
             .unwrap()
             .lower(&[Argument::Integer(1_000)])
@@ -256,7 +260,7 @@ fn retained_idle_fills_keep_an_authored_drive_and_respect_a_second_loop() {
             .unwrap()
     };
 
-    let drive = replace(Tail::Drive);
+    let drive = replace(Extra::TrailingDrive);
     expect_windows(
         &drive.windows,
         &[
@@ -267,7 +271,18 @@ fn retained_idle_fills_keep_an_authored_drive_and_respect_a_second_loop() {
     );
     expect_drive_exposure(&drive.schedule, [(0, 40), (1, 40), (2, 40)]);
 
-    let loops = replace(Tail::Loop);
+    let leading = replace(Extra::LeadingDrive);
+    expect_windows(
+        &leading.windows,
+        &[
+            (0, 40, 8_040, 1, "filled by one()"),
+            (1, 40, 1_040, 7, "left alone: its rounds differ"),
+            (1, 7_040, 8_040, 1, "filled by one()"),
+        ],
+    );
+    expect_drive_exposure(&leading.schedule, [(0, 40), (1, 40), (2, 40)]);
+
+    let loops = replace(Extra::TrailingLoop);
     expect_windows(
         &loops.windows,
         &[

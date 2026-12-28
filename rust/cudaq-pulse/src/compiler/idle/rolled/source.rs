@@ -39,22 +39,57 @@ struct SourceBoundaries {
     other_syncs: BTreeMap<i64, Vec<(i64, Origin)>>,
 }
 
-impl SourceBoundaries {
-    fn new(sample: &Sample) -> IdleResult<Self> {
-        let mut first = BTreeMap::new();
-        let mut periodic = BTreeSet::new();
-        for (site, origin) in sample.tree.sites.iter().zip(&sample.origins) {
-            if !matches!(site.kind, SiteKind::Sync(_)) || origin.loop_site.is_none() {
-                continue;
+#[derive(Clone, Copy)]
+struct LineEnd {
+    cycles: i64,
+    loop_site: Option<usize>,
+    shift_known: bool,
+}
+
+fn anchored_syncs(sample: &Sample) -> IdleResult<BTreeSet<usize>> {
+    let mut ends = vec![None::<LineEnd>; sample.tree.lines.len()];
+    let mut anchored = BTreeSet::new();
+    for (site, origin) in sample.tree.sites.iter().zip(&sample.origins) {
+        if let SiteKind::Sync(lines) = &site.kind {
+            let lines = lines.iter().flatten().copied();
+            // The first line reaching the latest cycle determines the sync.
+            // A sync can follow a known zero shift, including a round that
+            // begins after an authored drive and initially ends at once.
+            let latest = lines
+                .clone()
+                .filter_map(|line| ends[line])
+                .reduce(|a, b| if a.cycles >= b.cycles { a } else { b });
+            let shift_known = latest.is_some_and(|end| {
+                end.shift_known && (origin.iteration == 0 || end.loop_site == origin.loop_site)
+            });
+            if shift_known && origin.loop_site.is_some() && origin.iteration == 1 {
+                anchored.insert(origin.site);
             }
-            let start = site.start_cycles.ok_or_else(unsupported)?;
-            if origin.iteration == 0 {
-                first.insert(origin.site, start);
-            } else if origin.iteration == 1 && start > first[&origin.site] {
-                periodic.insert(origin.site);
+            let end = LineEnd {
+                cycles: end_of(site)?,
+                loop_site: origin.loop_site,
+                shift_known,
+            };
+            for line in lines {
+                ends[line] = Some(end);
+            }
+        } else if let Some(line) = site.line {
+            let cycles = end_of(site)?;
+            if ends[line].is_none_or(|previous| previous.cycles <= cycles) {
+                ends[line] = Some(LineEnd {
+                    cycles,
+                    loop_site: origin.loop_site,
+                    shift_known: true,
+                });
             }
         }
+    }
+    Ok(anchored)
+}
 
+impl SourceBoundaries {
+    fn new(sample: &Sample) -> IdleResult<Self> {
+        let anchored = anchored_syncs(sample)?;
         let starts = crate::compiler::idle::idle_operation_starts(&sample.tree);
         let mut result = Self {
             starts,
@@ -79,10 +114,9 @@ impl SourceBoundaries {
                 let Some(qudit) = line.carrier.filter(|_| line.role == SiteLineRole::Drive) else {
                     continue;
                 };
-                // A top-level sync cuts a window between two loops just as it
-                // does inside a steady round. Keep the initial syncs as source
-                // anchors for fills that start at zero.
-                if periodic.contains(&origin.site) || (origin.loop_site.is_none() && start > 0) {
+                // A top-level sync also cuts a window between two loops. Keep
+                // the initial syncs as source anchors for fills that start at zero.
+                if anchored.contains(&origin.site) || (origin.loop_site.is_none() && start > 0) {
                     sync_starts.entry((qudit, start)).or_insert(index);
                     result.ends.insert((qudit, start), index);
                     result.cuts.entry(qudit).or_default().insert(start);
@@ -168,7 +202,8 @@ impl SourceBoundaries {
                     plan.rounds -= 1;
                     plan.status = IdleWindowStatus::RoundsDiffer;
                 }
-                if plan.across_rounds
+                if plan.status == IdleWindowStatus::NoFill
+                    && plan.across_rounds
                     && self.other_syncs.get(&gap.qudit).is_some_and(|syncs| {
                         syncs.iter().any(|&(cycle, origin)| {
                             origin.loop_site == Some(loop_site)
