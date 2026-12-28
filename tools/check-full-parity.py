@@ -5,11 +5,13 @@
 
 import argparse
 import json
+import math
 import runpy
 import sys
 import tomllib
 from collections import Counter
 from pathlib import Path
+from statistics import median
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -20,7 +22,7 @@ def read(path: Path) -> dict:
 
 
 def performance_evidence(
-    root: Path, artifact: Path | None, commit: str | None
+    root: Path, artifact: Path | None, commit: str | None, scaling: Path | None = None
 ) -> tuple[str, list[str]]:
     ledger = read(root / "benchmarks/rust/twins.toml")["twins"]
     measured = {row["rust_case"] for row in ledger.values() if row["status"] == "measured"}
@@ -136,6 +138,19 @@ def performance_evidence(
         checks = timings["checks"]
         passing = sum(row["seconds"] <= row["limit_seconds"] for row in checks.values())
         report_limit(passing, len(checks), "hosted Rust build-time budgets pass")
+    if scaling is not None:
+        if (scaling / "commit.txt").read_text().strip() != commit:
+            raise ValueError("Private-context scaling identifies a different commit")
+        measurement = json.loads((scaling / "scaling.json").read_text())
+        one, four = measurement["one_worker_seconds"], measurement["four_worker_seconds"]
+        if measurement["compiles_per_sample"] != 400 or len(one) != 5 or len(four) != 5:
+            raise ValueError("Private-context scaling requires five samples of 400 compiles")
+        if any(not math.isfinite(elapsed) or elapsed <= 0 for elapsed in [*one, *four]):
+            raise ValueError("Private-context samples must be finite, positive durations")
+        speedup = median(one) / median(four)
+        facts.append(f"Four private compiler contexts give {speedup:.3f}× speedup.")
+        if speedup < 2.5:
+            problems.append(f"Private-context speedup {speedup:.3f}× is below 2.5×")
     return " ".join(facts), problems
 
 
@@ -145,6 +160,7 @@ def summarize(
     macro_log: Path | None,
     rust_perf_artifact: Path | None = None,
     rust_perf_commit: str | None = None,
+    rust_scaling_artifact: Path | None = None,
     *,
     strict: bool = False,
 ) -> tuple[list[tuple[str, str]], list[str]]:
@@ -229,7 +245,7 @@ def summarize(
     )
     missing_display = sum("display" not in symbols.get(name, {}) for name in inventory["repr"])
     performance, performance_problems = performance_evidence(
-        root, rust_perf_artifact, rust_perf_commit
+        root, rust_perf_artifact, rust_perf_commit, rust_scaling_artifact
     )
     report = [
         (
@@ -323,6 +339,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--macro-log", type=Path)
     parser.add_argument("--rust-perf-artifact", type=Path)
     parser.add_argument("--rust-perf-commit", help="full head SHA recorded in the Rust artifact")
+    parser.add_argument("--rust-scaling-artifact", type=Path)
     parser.add_argument(
         "--strict",
         action="store_true",
@@ -331,6 +348,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if bool(args.rust_perf_artifact) != bool(args.rust_perf_commit):
         parser.error("--rust-perf-artifact and --rust-perf-commit must be used together")
+    if args.rust_scaling_artifact and not args.rust_perf_artifact:
+        parser.error("--rust-scaling-artifact requires --rust-perf-artifact and --rust-perf-commit")
     try:
         report, problems = summarize(
             args.root.resolve(),
@@ -338,9 +357,10 @@ def main(argv: list[str] | None = None) -> int:
             args.macro_log,
             args.rust_perf_artifact,
             args.rust_perf_commit,
+            args.rust_scaling_artifact,
             strict=args.strict,
         )
-    except (KeyError, OSError, SyntaxError, ValueError) as error:
+    except (KeyError, OSError, SyntaxError, TypeError, ValueError) as error:
         print(f"full-parity: {error}", file=sys.stderr)
         return 1
     print("## Rust feature-parity audit\n")

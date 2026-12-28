@@ -218,6 +218,41 @@ jobs:
         run: |
           cargo clippy --locked -p cudaq-pulse --no-default-features -- -D warnings
           cargo test --locked -p cudaq-pulse --no-default-features --lib
+      - name: Measure compile scaling with private Rust contexts
+        if: matrix.platform == 'linux-aarch64'
+        working-directory: rust
+        shell: bash
+        env:
+          CUDAQ_PULSE_BUILD_DIR: ${{ github.workspace }}/build/dev
+        run: |
+          result="$RUNNER_TEMP/rust-private-scaling"
+          mkdir -p "$result"
+          git rev-parse HEAD > "$result/commit.txt"
+          lscpu > "$result/cpu.txt"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          cpus = os.sched_getaffinity(0)
+          topology = Path("/sys/devices/system/cpu")
+          cores = {
+              tuple((topology / f"cpu{cpu}/topology/{field}").read_text().strip()
+                    for field in ("physical_package_id", "core_id"))
+              for cpu in cpus
+          }
+          if len(cores) < 4:
+              raise SystemExit("Private-context scaling requires four physical cores")
+          PY
+          cargo run --release --locked -p cudaq-pulse --example compile_scaling \
+            -- "$result/scaling.json" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload private-context scaling measurements
+        if: matrix.platform == 'linux-aarch64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-private-scaling-linux-aarch64
+          path: ${{ runner.temp }}/rust-private-scaling
+          if-no-files-found: error
+          retention-days: 30
       - name: Test Rust UDP loopback
         if: matrix.platform == 'linux-x86_64'
         working-directory: rust
@@ -1348,6 +1383,10 @@ jobs:
         with:
           name: rust-callgrind-linux-x86_64
           path: ${{ runner.temp }}/rust-callgrind
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-private-scaling-linux-aarch64
+          path: ${{ runner.temp }}/rust-private-scaling
       - name: Verify the complete parity inventory and report exact-run evidence
         shell: bash
         run: |
@@ -1355,6 +1394,7 @@ jobs:
             --builder-log "$RUNNER_TEMP/rust-opcodes/rust-builder-opcodes.log" \
             --macro-log "$RUNNER_TEMP/rust-opcodes/rust-macro-opcodes.log" \
             --rust-perf-artifact "$RUNNER_TEMP/rust-callgrind" --rust-perf-commit "$GITHUB_SHA" \
+            --rust-scaling-artifact "$RUNNER_TEMP/rust-private-scaling" \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The check of this workflow to require on main. It always runs, and holds
