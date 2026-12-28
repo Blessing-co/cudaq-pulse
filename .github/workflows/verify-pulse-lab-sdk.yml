@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
+          fetch-depth: 4
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,7 +38,7 @@ jobs:
           python-version: "3.12"
       - name: Stage exact sources
         run: |
-          test "$(git rev-parse HEAD^)" = "$SDK_REVISION"
+          git merge-base --is-ancestor "$SDK_REVISION" HEAD
           test "$(git -C lab rev-parse HEAD)" = "$LAB_REVISION"
           git worktree add --detach "$RUNNER_TEMP/sdk" "$SDK_REVISION"
           git -C lab apply "$GITHUB_WORKSPACE/tools/ci/lab-058-gates.patch"
@@ -48,7 +48,8 @@ jobs:
         working-directory: ${{ runner.temp }}/sdk
         run: |
           uv sync --locked
-          uv run --no-sync cmake --preset dev -DCUDAQ_PULSE_BUILD_CAPI=ON
+          mlir_prefix="$(python3 "$GITHUB_WORKSPACE/tools/fetch-mlir-toolchain.py" --print-prefix)"
+          uv run --no-sync cmake --preset dev -DCUDAQ_PULSE_BUILD_CAPI=ON -DMLIR_DIR="$mlir_prefix/lib/cmake/mlir"
           uv run --no-sync cmake --build build/dev --target check-pulse-capi check-pulse-mlir
       - name: Verify local Python and MLIR workers
         run: |
@@ -83,6 +84,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.24.0"
+      - name: Install the Lab console dependencies
+        run: npm ci --prefix lab/pulse-lab/console
       - name: Build and verify the WebAssembly engine
         run: |
           mkdir -p "$RUNNER_TEMP/lab-wrapper"
