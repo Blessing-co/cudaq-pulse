@@ -150,7 +150,7 @@ fn unsupported() -> IdleReplacementError {
 }
 
 impl Sample {
-    fn new(tree: &SiteTree) -> IdleResult<Self> {
+    fn new(tree: &SiteTree, selected: impl Fn(i64) -> bool) -> IdleResult<Self> {
         let mut sample = Self {
             tree: SiteTree {
                 lines: tree.lines.clone(),
@@ -177,7 +177,20 @@ impl Sample {
             if sample.loops.iter().any(|(&index, bounds)| {
                 origin.loop_site != Some(index) && start < bounds.end && end > bounds.start
             }) {
-                return Err(unsupported());
+                // An operation entirely on excluded carriers cannot split a
+                // selected carrier's gap. Keep its time in the sample for
+                // any later synchronization that uses the line.
+                let relevant_line = |index: usize| {
+                    let line = sample.tree.lines[index];
+                    !matches!(line.role, SiteLineRole::Drive | SiteLineRole::Readout)
+                        || line.carrier.is_none_or(&selected)
+                };
+                if !matches!(site.kind, SiteKind::Timed)
+                    || site.line.is_none_or(relevant_line)
+                    || site.tone.is_some_and(relevant_line)
+                {
+                    return Err(unsupported());
+                }
             }
         }
         Ok(sample)
@@ -434,7 +447,7 @@ pub(super) fn replace<'a>(
     threshold: i64,
     rule_for: impl Fn(i64) -> Option<&'a IdleReplacement<'a>>,
 ) -> IdleResult<IdleOutcome> {
-    let sample = Sample::new(original)?;
+    let sample = Sample::new(original, |qudit| rule_for(qudit).is_some())?;
     // A fill for a transient prefix or a steady suffix needs a placement
     // scope smaller than the whole retained loop.
     if sample
@@ -636,14 +649,14 @@ mod tests {
             wait(4, 0, 1_000, 12_000),
         ];
         body.extend((0..12).map(|round| wait(2, round * 1_000, 1_000, 12_000)));
-        let short = Sample::new(&retained(3, 6, body.clone())).unwrap();
+        let short = Sample::new(&retained(3, 6, body.clone()), |_| true).unwrap();
         assert_eq!(short.tree.sites.len(), 48);
         assert_eq!(
             short.line_ends,
             [13_000, 24_000, 36_000, 24_000, 25_000, 13_000]
         );
 
-        let sample = Sample::new(&retained(6_000, 6, body)).unwrap();
+        let sample = Sample::new(&retained(6_000, 6, body), |_| true).unwrap();
         let bounds = &sample.loops[&0];
         assert_eq!(bounds.first_steady_round, 1);
         assert_eq!(
@@ -770,7 +783,7 @@ mod tests {
                 wait(0, 0, 1_000, 1_000),
             ],
         );
-        assert!(Sample::new(&tree).is_err());
+        assert!(Sample::new(&tree, |_| true).is_err());
     }
 
     #[test]

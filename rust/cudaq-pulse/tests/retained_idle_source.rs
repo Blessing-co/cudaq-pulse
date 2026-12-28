@@ -91,6 +91,7 @@ enum Extra {
     None,
     LeadingDrive,
     TrailingDrive,
+    OverlappingDrive,
     TrailingLoop,
 }
 
@@ -119,6 +120,9 @@ fn synced_waits(trips: i64, extra: Extra, #[runtime] cycles: i64) -> BuildResult
         Extra::None | Extra::LeadingDrive => {}
         Extra::TrailingDrive => {
             sync(&mut ra, &mut da)?;
+            drive(&mut da, gaussian(40, 0.3, 10)?)?;
+        }
+        Extra::OverlappingDrive => {
             drive(&mut da, gaussian(40, 0.3, 10)?)?;
         }
         Extra::TrailingLoop => {
@@ -281,6 +285,17 @@ fn retained_idle_fills_keep_an_authored_drive_and_respect_a_second_loop() {
         ],
     );
     expect_drive_exposure(&leading.schedule, [(0, 40), (1, 40), (2, 40)]);
+
+    let overlapping = replace(Extra::OverlappingDrive);
+    expect_windows(
+        &overlapping.windows,
+        &[
+            (0, 0, 8_000, 1, "filled by one()"),
+            (1, 0, 1_000, 7, NEXT_TONE),
+            (1, 7_000, 8_000, 1, "filled by one()"),
+        ],
+    );
+    expect_drive_exposure(&overlapping.schedule, [(0, 40), (1, 40), (2, 40)]);
 
     let loops = replace(Extra::TrailingLoop);
     expect_windows(
