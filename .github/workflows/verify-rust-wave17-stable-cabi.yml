@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+name: Rehearse stable ABI 1.0 and all direct C exports
+
+on:
+  push:
+    branches: [verify/rust-wave17-stable-cabi]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    concurrency:
+      group: pulse-rust-staging-native-3
+      queue: max
+    env:
+      CANDIDATE: b992717a827a0c3614633caa18de74d69a3b7afb
+      ABI_BASE: 8e390e8f3616ae5112e4e59d4f7ba29468f1ec23
+      CUDAQ_PULSE_BUILD_DIR: ${{ github.workspace }}/build/dev
+      CMAKE_BUILD_PARALLEL_LEVEL: '4'
+      CARGO_BUILD_JOBS: '4'
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Select the exact candidate
+        run: |
+          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
+          git checkout --detach "$CANDIDATE"
+          test "$(git rev-parse HEAD^)" = "$ABI_BASE"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: '3.12'
+      - run: uv sync --locked --only-group build
+      - uses: ./.github/actions/mlir-toolchain
+      - uses: ./.github/actions/ccache
+        with:
+          step: setup
+          key: linux-x86_64-py3.12
+          save: 'false'
+      - name: Build the stable C library
+        run: |
+          uv run --no-sync cmake --preset dev \
+            -DCUDAQ_PULSE_BUILD_CAPI=ON -DCUDAQ_PULSE_BUILD_PYTHON=OFF \
+            -DCUDAQ_PULSE_BUILD_OPT=OFF -DCUDAQ_PULSE_BUILD_TESTS=OFF
+          uv run --no-sync cmake --build build/dev --target cudaq_pulse_c
+      - name: Run direct C ABI tests and compare exports
+        run: |
+          cc -std=gnu11 -I core/capi/include test/CAPI/module.c \
+            -pthread -L build/dev/core/capi -lcudaq_pulse_c -lm \
+            -Wl,-rpath,"$GITHUB_WORKSPACE/build/dev/core/capi" -o "$RUNNER_TEMP/cqp-module-test"
+          "$RUNNER_TEMP/cqp-module-test"
+          uv run --no-sync python tools/check-capi-abi.py \
+            --base "$ABI_BASE" --require-c-tests build/dev/core/capi/libcudaq_pulse_c.so
+          cc -std=c11 -I core/capi/include test/CAPI/version.c \
+            -L build/dev/core/capi -lcudaq_pulse_c \
+            -Wl,-rpath,"$GITHUB_WORKSPACE/build/dev/core/capi" -o "$RUNNER_TEMP/cqp-version-test"
+          "$RUNNER_TEMP/cqp-version-test"
+      - name: Verify stable C and Rust record layouts
+        run: uv run --no-sync python tools/gen-rust-bindings.py --check-layouts --baseline "$ABI_BASE"
