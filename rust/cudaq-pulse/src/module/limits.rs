@@ -8,6 +8,7 @@ use cudaq_pulse_sys as sys;
 use super::{Buffer, Module, c_string, check_status, string_pointers};
 use crate::{
     Error, Target,
+    compiler::SlidingLaneLimits,
     controller::{
         IndexedPulseLengths, PULSE_LENGTH_SAMPLE_LIMIT, PulseLengthBound, PulseLengthLimits,
         WaveformMemoryScope, acquisition::AcquisitionTiming, check_pulse_lengths,
@@ -185,6 +186,7 @@ pub(crate) struct TargetControllerLimits {
     drive_frequencies_hz: Vec<f64>,
     coupling_voltage: Option<CouplingVoltage>,
     shared_outputs: Option<SharedOutputs>,
+    sliding_lanes: Option<SlidingLaneLimits>,
     acquisition_timing: AcquisitionTiming,
     clock_ghz: f64,
 }
@@ -204,6 +206,7 @@ impl TargetControllerLimits {
         let controllers = control["controllers"].as_array()?;
         let coupling_voltage = CouplingVoltage::for_target(target, controllers);
         let shared_outputs = SharedOutputs::for_target(controllers);
+        let sliding_lanes = SlidingLaneLimits::for_target(target);
         let has_slew = controllers.iter().any(ControllerSlew::is_configured);
         let has_frequency_offset = controllers
             .iter()
@@ -305,6 +308,7 @@ impl TargetControllerLimits {
             .collect::<Vec<_>>();
         if coupling_voltage.is_none()
             && shared_outputs.is_none()
+            && sliding_lanes.is_none()
             && controllers.iter().all(|row| {
                 row.waveform_and_tones.is_none()
                     && row.pulse_memory.is_none()
@@ -338,6 +342,7 @@ impl TargetControllerLimits {
             owners,
             coupling_voltage,
             shared_outputs,
+            sliding_lanes,
             acquisition_timing: target.acquisition_timing.clone(),
             clock_ghz: target.clock_ghz(),
             drive_frequencies_hz: if has_frequency_offset {
@@ -362,7 +367,11 @@ impl TargetControllerLimits {
             || Ok(Vec::new()),
             |outputs| outputs.configured_violations(module),
         )?;
-        let shared_overflow = !violations.is_empty();
+        let lane_violations = self
+            .sliding_lanes
+            .as_ref()
+            .map_or_else(|| Ok(Vec::new()), |limits| limits.violations(module))?;
+        let system_overflow = !violations.is_empty() || !lane_violations.is_empty();
         let single = self.controllers.len() == 1;
         for (index, controller) in self.controllers.iter().enumerate() {
             if !controller.detectors.is_empty() {
@@ -465,6 +474,7 @@ impl TargetControllerLimits {
                 index.as_deref_mut(),
             )?;
             if pulses.violation_count > pulses.diagnostics.len() as u64 {
+                violations.extend(lane_violations);
                 if let Some(index) = index.and_then(Option::as_mut) {
                     index.prepend(violations.len());
                 }
@@ -482,12 +492,13 @@ impl TargetControllerLimits {
             }
             violations.extend(pulses.diagnostics);
         }
+        violations.extend(lane_violations);
         if violations.is_empty() {
             Ok(())
         } else {
             Err(crate::controller::limit_error(
                 violations,
-                !single || shared_overflow,
+                !single || system_overflow,
             ))
         }
     }

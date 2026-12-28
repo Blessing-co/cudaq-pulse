@@ -371,6 +371,22 @@ typedef struct {
 } cqp_detail_loop;
 
 typedef struct {
+  /* Original, half-open indices in the complete timed event table. */
+  size_t begin, end;
+  int64_t copies, period_cycles, iteration_depth;
+  int64_t first_branch, branch_stride;
+  cqp_walk_range line_periods;
+} cqp_detail_timed_repeat;
+
+typedef struct {
+  int64_t cycles;
+  /* CQP_INDEX_NONE selects a physical line. Otherwise event is the
+   * classical submit or answer and line is -1. */
+  size_t event;
+  int64_t line;
+} cqp_detail_timed_line_period;
+
+typedef struct {
   size_t size;
   cqp_buffer storage;
   cqp_walk_strings strings;
@@ -438,6 +454,13 @@ typedef struct {
   cqp_span_f64 numbers;
   const cqp_detail_loop *loops;
   size_t loop_count;
+  const cqp_detail_timed_repeat *timed_repeats;
+  size_t timed_repeat_count;
+  const cqp_detail_timed_line_period *timed_line_periods;
+  size_t timed_line_period_count;
+  /* Boundaries in the same walk as segments. Segment 0 precedes these rows. */
+  const cqp_segment *segment_boundaries;
+  size_t segment_boundary_count;
 } cqp_detail_table;
 
 #define CQP_DETAIL_SEGMENTS UINT32_C(1)
@@ -446,6 +469,19 @@ typedef struct {
 /* Keep loops as the controller's instruction check sees them. Populates
  * the loop column and omits waveform and acquisition payloads. */
 #define CQP_DETAIL_INSTRUCTIONS 4U
+/* Use the timed controller check walk. This mode keeps event indices and
+ * branch predicates and omits waveform, expression and acquisition payloads.
+ * The caller must supply the result prefix through timed_line_period_count. */
+#define CQP_DETAIL_TIMED_CHECK 8U
+/* Retain the timed walk's summaries in timed_repeats. A period of -1 selects
+ * the corresponding per-line period rows. */
+#define CQP_DETAIL_TIMED_REPEATS 16U
+/* Also summarize repeats whose lines advance at different periods. */
+#define CQP_DETAIL_TIMED_LINE_PERIODS 32U
+/* Walk every round with native event and round bounds. Includes segment IDs
+ * and their boundaries in the same buffer. Omits waveforms and acquisitions.
+ * The caller must supply the result prefix through segment_boundary_count. */
+#define CQP_DETAIL_BOUNDED_REPLAY 64U
 
 typedef struct {
   int64_t tone;
