@@ -69,7 +69,9 @@ impl ScheduleLimitViolation {
         }
     }
 
-    fn unclassified() -> Self {
+    /// Start with one violation and no location, limit, or measured values.
+    /// Fill in the fields supplied by the controller before attaching the entry.
+    pub const fn unclassified() -> Self {
         Self {
             location: None,
             limit: None,

@@ -41,6 +41,19 @@ def test_controller_timing_entries(case):
     assert list(error.exceeded) == case["entries"]
 
 
+def test_controller_limit_accepts_supplied_entries():
+    case = EXPECTED["controller_timing_entries"][0]
+    error = pulse.controller.ControllerLimitError(case["violations"], system=True)
+    original = str(error)
+    custom = dict.fromkeys(error.exceeded[0])
+    custom.update(limit="trigger_window", count=3)
+    entries = (custom, *case["entries"])
+    error.exceeded = entries
+    assert error.exceeded is entries
+    assert error.code == "controller_limit"
+    assert str(error) == original
+
+
 def test_pulse_error_displays_caller_supplied_problems():
     problem = pulse.Problem(
         "expected a positive gain", path="readout.gain", fix="use a gain above zero"

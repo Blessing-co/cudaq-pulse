@@ -33,6 +33,34 @@ fn controller_timing_entries_match_python() {
 }
 
 #[test]
+fn controller_limit_accepts_supplied_entries() {
+    use cudaq_pulse::compiler::ScheduleLimitViolation;
+
+    let oracle: Value = serde_json::from_str(ORACLE).unwrap();
+    let case = &oracle["controller_timing_entries"][0];
+    let violations: Vec<String> = serde_json::from_value(case["violations"].clone()).unwrap();
+    let original = Error::ControlSystemLimit {
+        violations: violations.clone(),
+    };
+    let mut custom = ScheduleLimitViolation::unclassified();
+    custom.limit = Some("trigger_window".into());
+    custom.count = 3;
+    let mut entries = original.controller_limits_exceeded();
+    entries.insert(0, custom);
+    let supplied = CompileError::ControllerLimitWithEntries {
+        violations,
+        system: true,
+        entries: entries.clone(),
+    };
+
+    assert_eq!(supplied.kind(), ErrorKind::ControllerLimit);
+    assert_eq!(supplied.error_code(), Some(ErrorCode::ControllerLimit));
+    assert_eq!(supplied.to_string(), original.to_string());
+    assert_eq!(supplied.controller_limits_exceeded().unwrap(), entries);
+    assert_eq!(json!(entries[1..]), case["entries"]);
+}
+
+#[test]
 fn supplied_diagnostic_displays_problems_like_python() {
     let oracle: Value = serde_json::from_str(ORACLE).unwrap();
     let expected = &oracle["custom_frontend_diagnostic"];
