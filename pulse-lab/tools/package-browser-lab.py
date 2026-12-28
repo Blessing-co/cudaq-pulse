@@ -17,6 +17,7 @@ from tempfile import TemporaryDirectory
 APP = Path(__file__).resolve().parents[1]
 ENGINE = ("pulse_engine.mjs", "pulse_engine.wasm")
 ENGINE_SOURCE = "engine-source.json"
+ENGINE_FORMAT = "cudaq-pulse.lab.browser-engine/2"
 ELECTRONICS = "pulse_electronics.wasm"
 ELECTRONICS_SOURCE = "electronics-source.json"
 PAGES_TOOLS = APP / "tools" / "pages"
@@ -55,37 +56,43 @@ def engine_source(engine, checksums, required):
             )
         return None
     manifest = json.loads(path.read_text(encoding="utf-8"))
-    patch = PAGES_TOOLS / "cudaq-pulse-browser-runtime.patch"
     if (
         not isinstance(manifest, dict)
-        or manifest.get("format") != "cudaq-pulse.lab.browser-engine/1"
         or not re.fullmatch(r"[0-9a-f]{40}", str(manifest.get("core_revision", "")))
-        or not re.fullmatch(r"[0-9a-f]{64}", str(manifest.get("runtime_patch_sha256", "")))
         or manifest.get("engine") != checksums
     ):
         raise ValueError(
             "The installed browser-engine provenance does not match the engine binaries."
         )
+    if manifest.get("format") == "cudaq-pulse.lab.browser-engine/1" and not required:
+        if re.fullmatch(r"[0-9a-f]{64}", str(manifest.get("runtime_patch_sha256", ""))):
+            return manifest
+    if (
+        manifest.get("format") != ENGINE_FORMAT
+        or type(manifest.get("abi")) is not int
+        or not re.fullmatch(r"[0-9a-f]{64}", str(manifest.get("sdk_build_sha256", "")))
+    ):
+        raise ValueError("The installed engine is missing verified C SDK build provenance.")
     if required:
         build = (PAGES_TOOLS / "build-browser-engine.sh").read_text(encoding="utf-8")
         revision = re.search(r"^pulse_revision=([0-9a-f]{40})$", build, re.MULTILINE).group(1)
-        if manifest["core_revision"] != revision or manifest["runtime_patch_sha256"] != sha256(
-            patch
+        sdk_build = re.search(r"^sdk_build_sha256=([0-9a-f]{64})$", build, re.MULTILINE).group(1)
+        abi = int(re.search(r"^pulse_abi=(\d+)$", build, re.MULTILINE).group(1))
+        if (
+            manifest["core_revision"] != revision
+            or manifest["sdk_build_sha256"] != sdk_build
+            or manifest["abi"] != abi
         ):
-            raise ValueError(
-                "The installed browser engine differs from the pinned SDK revision "
-                "or runtime patch."
-            )
+            raise ValueError("The installed browser engine differs from the pinned C SDK or ABI.")
     return manifest
 
 
-def electronics_source(directory, engine):
+def electronics_source(directory):
     manifest = json.loads((directory / ELECTRONICS_SOURCE).read_text(encoding="utf-8"))
     addon = PAGES_TOOLS / "electronics-wasm"
     source = [addon / "Cargo.toml", addon / "Cargo.lock", *sorted((addon / "src").rglob("*.rs"))]
     hashes = {path.relative_to(addon).as_posix(): sha256(path) for path in source}
-    core_script = (PAGES_TOOLS / "build-browser-engine.sh").read_text(encoding="utf-8")
-    revision = re.search(r"^pulse_revision=([0-9a-f]{40})$", core_script, re.MULTILINE).group(1)
+    revision = runpy.run_path(str(PAGES_TOOLS / "prepare-browser-rust.py"))["RUST_SDK_REVISION"]
     patch = PAGES_TOOLS / "cudaq-pulse-electronics-wasm.patch"
     build_script = PAGES_TOOLS / "build-electronics-wasm.sh"
     rust_version = re.search(
@@ -99,7 +106,6 @@ def electronics_source(directory, engine):
         not isinstance(manifest, dict)
         or manifest.get("format") != "cudaq-pulse.lab.electronics-engine/1"
         or manifest.get("core_revision") != revision
-        or (engine is not None and engine.get("core_revision") != revision)
         or manifest.get("target") != "wasm32-unknown-unknown"
         or not str(manifest.get("rustc", "")).startswith(f"rustc {rust_version} ")
         or manifest.get("sdk_patch_sha256") != sha256(patch)
@@ -246,9 +252,7 @@ def main():
     try:
         provenance = engine_source(engine, checksums, args.require_provenance)
         electronics = args.electronics.resolve(strict=True) if args.electronics else None
-        electronics_provenance = (
-            electronics_source(electronics, provenance) if electronics else None
-        )
+        electronics_provenance = electronics_source(electronics) if electronics else None
         python_runtime = args.python_runtime.resolve(strict=True) if args.python_runtime else None
         python_tools = (
             runpy.run_path(str(PAGES_TOOLS / "prepare-browser-python.py"))
@@ -262,7 +266,7 @@ def main():
         rust_tools = (
             runpy.run_path(str(PAGES_TOOLS / "prepare-browser-rust.py")) if rust_runtime else None
         )
-        rust_provenance = rust_tools["validate"](rust_runtime, provenance) if rust_tools else None
+        rust_provenance = rust_tools["validate"](rust_runtime) if rust_tools else None
         if electronics:
             electronics_notices = electronics_license_directory(electronics, electronics_provenance)
     except (OSError, ValueError) as error:
@@ -388,7 +392,7 @@ def main():
                 target = runtime / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(rust_runtime / name, target)
-            rust_tools["validate"](runtime, provenance)
+            rust_tools["validate"](runtime)
             metadata["rust_source_compiler"] = {
                 key: value for key, value in rust_provenance.items() if key != "notices"
             }

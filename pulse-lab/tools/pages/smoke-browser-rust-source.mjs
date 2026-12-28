@@ -11,12 +11,15 @@ const assetNames = ["bzimage.bin", "example-target.json", "example.rs", "seabios
   "v86.mjs", "v86.wasm", "vgabios.bin"];
 const sha256 = text => createHash("sha256").update(text).digest("hex");
 
-export async function validateRustSourceCompiler(root, release, revision) {
+export async function validateRustSourceCompiler(root, release) {
+  const tools = await readFile(new URL("./prepare-browser-rust.py", import.meta.url), "utf8");
+  const pin = tools.match(/^RUST_SDK_REVISION = "([0-9a-f]{40})"$/m);
+  assert(pin, "Pulse Lab declares a pinned Rust SDK revision");
   const directory = join(root, "rust-runtime");
   const { notices, ...runtime } = JSON.parse(await readFile(join(directory, "manifest.json"), "utf8"));
   assert.deepEqual(runtime, release.rust_source_compiler);
   assert.equal(runtime.format, "cudaq-pulse.lab.rust-source-runtime/1");
-  assert.equal(runtime.core_revision, revision);
+  assert.equal(runtime.core_revision, pin[1]);
   assert.equal(runtime.rustc_version, "1.101.0");
   assert.equal(release.licenses.rust_source_compiler, "rust-runtime/licenses/");
   assert.deepEqual(Object.keys(runtime.files).sort(), assetNames);

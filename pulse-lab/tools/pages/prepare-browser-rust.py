@@ -15,7 +15,7 @@ import tarfile
 from pathlib import Path, PurePosixPath
 
 FORMAT = "cudaq-pulse.lab.rust-source-runtime/1"
-CORE_REVISION = "e7914ef0f00f59905473a3ab37752ac662b3abff"
+RUST_SDK_REVISION = "e7914ef0f00f59905473a3ab37752ac662b3abff"
 RUST_VERSION = "1.101.0"
 HOST = "i686-unknown-linux-gnu"
 TARGET = "wasm32-unknown-unknown"
@@ -76,19 +76,15 @@ def asset_record(path):
     return {"bytes": path.stat().st_size, "sha256": digest(path).hex()}
 
 
-def validate(runtime, engine_provenance=None):
+def validate(runtime):
     with (runtime / "manifest.json").open(encoding="utf-8") as source:
         manifest = json.load(source)
     if (
         manifest.get("format") != FORMAT
-        or manifest.get("core_revision") != CORE_REVISION
+        or manifest.get("core_revision") != RUST_SDK_REVISION
         or manifest.get("rustc_version") != RUST_VERSION
         or manifest.get("v86_version") != V86_VERSION
         or manifest.get("v86_commit") != V86_COMMIT
-        or (
-            engine_provenance
-            and manifest["core_revision"] != engine_provenance.get("core_revision")
-        )
         or type(manifest.get("tar_bytes")) is not int
         or not 0 < manifest["tar_bytes"] <= 768 * 1024 * 1024
     ):
@@ -222,7 +218,7 @@ def prepare(inputs, dependencies, notices, destination, app):
         size = write_toolchain(stream, inputs, dependencies)
     manifest = {
         "format": FORMAT,
-        "core_revision": CORE_REVISION,
+        "core_revision": RUST_SDK_REVISION,
         "rustc_version": RUST_VERSION,
         "v86_version": V86_VERSION,
         "v86_commit": V86_COMMIT,

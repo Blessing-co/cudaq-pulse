@@ -560,7 +560,7 @@ def ideal_expectation(density, modes, dimensions, carrier, operator):
 
 class PulseABI:
     MINIMUM_MINOR = 33
-    MAXIMUM_MINOR = 57
+    MAXIMUM_MINOR = 58
 
     def __init__(self, library):
         self.library = C.CDLL(str(library))

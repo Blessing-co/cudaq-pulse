@@ -145,7 +145,7 @@ def check(profile, scratch):
     native_dir = Path(__file__).resolve().parents[1] / "native"
     sys.path.insert(0, str(native_dir))
     from capi import Complex, PulseABI
-    from rust_worker import build_environment
+    from rust_worker import build_environment, locate_rust_library
     from worker import options_for
 
     sources = scratch / "src"
@@ -167,7 +167,7 @@ def check(profile, scratch):
         "PYTHONDONTWRITEBYTECODE": "1",
     }
     cargo = profile.get("cargo", "cargo")
-    rust_environment = build_environment(profile, library, cargo)
+    rust_environment = build_environment(profile, locate_rust_library(profile), cargo)
     rust_command = [cargo, "run", "--quiet", "--manifest-path", str(manifest), "--offline", "--"]
     abi = PulseABI(library)
     loaded = [1, 1, 0, 1]

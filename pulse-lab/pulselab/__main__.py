@@ -49,6 +49,7 @@ def parser():
     )
     init.add_argument("destination", type=Path)
     init.add_argument("--capi", type=Path, help="Path to libcudaq_pulse_c")
+    init.add_argument("--rust-capi", type=Path, help="Path to the Rust SDK's libcudaq_pulse_c")
     init.add_argument("--python", type=Path, help="Python interpreter with CUDA-Q Pulse installed")
     init.add_argument(
         "--rust-crate", type=Path, help="Checkout directory containing the cudaq-pulse Cargo.toml"
@@ -80,6 +81,7 @@ def parser():
     setup.add_argument("--name")
     setup.add_argument("--python", type=Path)
     setup.add_argument("--capi", type=Path)
+    setup.add_argument("--rust-capi", type=Path, help="Path to the Rust SDK's libcudaq_pulse_c")
     for operation in ("compile", "run"):
         task = commands.add_parser(
             operation, help=f"{operation.capitalize()} a recipe on the running lab service"
@@ -145,6 +147,7 @@ def execute(args):
             args.destination,
             args.capi,
             python=args.python,
+            rust_capi_library=args.rust_capi,
             rust_crate=args.rust_crate,
             cargo=args.cargo,
             cargo_home=args.cargo_home,
@@ -175,6 +178,8 @@ def execute(args):
             environment["python"] = str(args.python.absolute())
         if args.capi is not None:
             environment["capi_library"] = str(args.capi.absolute())
+        if args.rust_capi is not None:
+            environment["rust_capi_library"] = str(args.rust_capi.absolute())
         with path.open("x", encoding="utf-8") as file:
             json.dump(
                 {"version": 1, "name": args.name or project.name, "environment": environment},

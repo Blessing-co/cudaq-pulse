@@ -8,9 +8,9 @@ The reusable `pulse-lab-build.yml` builds a `pulse-browser-lab` artifact for a d
 
 ## Build and check the lab
 
-Use Python 3.12, Node 24 LTS, CMake 3.30 or later, Ninja, Git, curl, tar with xz support, a C/C++ toolchain, and Chrome. On Linux, the workflow uses Ubuntu 24.04 and the runner’s preinstalled CMake, Ninja, and Google Chrome. The engine script checks out CUDA-Q Pulse at `e7914ef0f00f59905473a3ab37752ac662b3abff`, the Rust integration draft with C ABI 0.57. It applies `cudaq-pulse-browser-runtime.patch` and verifies the pinned LLVM/MLIR 22.1.8 and Emscripten SDK 4.0.21 source archives. It builds the native TableGen tools and the Pulse C ABI for WebAssembly, installs the engine and its license notices, and runs the C ABI smoke test. A fresh LLVM build takes substantially longer than building the React application.
+Use Python 3.12, Node 24 LTS, CMake 3.30 or later, Ninja, Git, curl, tar with xz support, a C/C++ toolchain, and Chrome. On Linux, the workflow uses Ubuntu 24.04 and the runner’s preinstalled CMake, Ninja, and Google Chrome. The engine script checks out CUDA-Q Pulse at `c73f26a78189ca23f666441edecb620a77d4a4fd`, the Pulse Lab SDK draft with C ABI 0.58. It verifies the SDK’s browser build script and the pinned LLVM/MLIR 22.1.8 and Emscripten SDK 4.0.21 source archives. It builds the native TableGen tools and the Pulse C ABI for WebAssembly, installs the engine and its license notices, and runs the SDK smoke test. A fresh LLVM build takes substantially longer than building the React application.
 
-The control electronics module uses Rust 1.101.0 with the `wasm32-unknown-unknown` target. Its build uses the same Pulse revision, a portability patch, and the checked Cargo lockfile. The compiler remaps source paths and uses stable local crate identifiers so the build directory does not affect Wasm bytes. A Node ABI smoke runs before staging. The build records the SDK revision, compiler version, and digests for the build script, sources, patch, and Wasm.
+The control electronics module and browser Rust recorder use the independently pinned Rust SDK at `e7914ef0f00f59905473a3ab37752ac662b3abff`. The browser engine compiles and simulates the Rust recorder's packed programs through C ABI 0.58. Electronics builds use Rust 1.101.0, a portability patch, and the checked Cargo lockfile. The compiler remaps source paths and uses stable local crate identifiers so the build directory does not affect Wasm bytes. A Node ABI smoke runs before staging. The build records the Rust SDK revision, compiler version, and digests for the build script, sources, patch, and Wasm.
 
 From the Pulse Lab source directory:
 
@@ -20,7 +20,7 @@ PULSE_RELEASE_WORK=$(mktemp -d)
 bash tools/pages/build-browser-engine.sh "$PULSE_RELEASE_WORK/engine"
 rustup toolchain install 1.101.0 --profile minimal --target wasm32-unknown-unknown
 RUSTUP_TOOLCHAIN=1.101.0 bash tools/pages/build-electronics-wasm.sh \
-  "$PULSE_RELEASE_WORK/electronics" "$PULSE_RELEASE_WORK/engine/cudaq-pulse"
+  "$PULSE_RELEASE_WORK/electronics"
 python3 tools/pages/stage-browser-lab.py \
   --engine-install "$PULSE_RELEASE_WORK/engine/install" \
   --electronics-install "$PULSE_RELEASE_WORK/electronics/install" \
@@ -41,7 +41,7 @@ To regenerate the fixture after changing the starter or the Pulse pin, build the
 ```sh
 python3 tools/pages/make-native-chevron-fixture.py \
   --library /absolute/path/to/libcudaq_pulse_c.so \
-  --pulse-revision e7914ef0f00f59905473a3ab37752ac662b3abff
+  --pulse-revision c73f26a78189ca23f666441edecb620a77d4a4fd
 ```
 
 Create or import a workspace in the browser to compile Pulse MLIR and visual programs and simulate them locally. The CPU engine supports ideal level-resolving readout, exact and seeded sampled branches, bounded classical handlers, explicit exchange and ZZ interactions, sampled flux, two-photon terms, and single-carrier Number and Parity expectations. Each starter includes editable Python and Rust examples in Compiler Explorer. Use the local Lab for full Python and Rust SDK execution and hardware adapters. Use **Download browser experiment** or **Download browser point** to transfer supported runs or compiled points from local Run history.

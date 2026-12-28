@@ -8,6 +8,7 @@ import ctypes
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -55,7 +56,39 @@ def sdk_abi(source, library):
     return f"{actual[0]}.{actual[1]}"
 
 
-def run_acceptance(python, work, library, revision, abi, environment, parity_args, flags):
+def build_sdk(python, mlir, source, build, jobs, *, frontend):
+    subprocess.run(
+        [
+            "cmake",
+            "-G",
+            "Ninja",
+            "-S",
+            str(source),
+            "-B",
+            str(build),
+            "-DCMAKE_BUILD_TYPE=Release",
+            f"-DMLIR_DIR={mlir}",
+            f"-DLLVM_DIR={mlir.with_name('llvm')}",
+            f"-DPython3_EXECUTABLE={python}",
+            f"-DCUDAQ_PULSE_BUILD_PYTHON={'ON' if frontend else 'OFF'}",
+            "-DCUDAQ_PULSE_BUILD_CAPI=ON",
+            "-DCUDAQ_PULSE_BUILD_OPT=OFF",
+            "-DCUDAQ_PULSE_BUILD_TESTS=OFF",
+            "-DCUDAQ_PULSE_BUILD_DOCS=OFF",
+            "-DCUDAQ_PULSE_ENABLE_GPU=OFF",
+        ],
+        check=True,
+    )
+    subprocess.run(
+        ["cmake", "--build", str(build), "--parallel", str(jobs), "--target", "pulse"],
+        check=True,
+    )
+    suffix = "dylib" if sys.platform == "darwin" else "so"
+    library = (build / "core" / "capi" / f"libcudaq_pulse_c.{suffix}").resolve(strict=True)
+    return library, sdk_abi(source, library)
+
+
+def run_acceptance(python, work, library, sdk_info, environment, parity_args, flags):
     checks = (
         ("check_visual_parity", parity_args, "visual-parity.json"),
         ("check_rust_motion", flags, None),
@@ -73,8 +106,7 @@ def run_acceptance(python, work, library, revision, abi, environment, parity_arg
     results = {}
     report = {
         "format": "cudaq-pulse.lab.native-acceptance/1",
-        "pulse_revision": revision,
-        "capi_abi": abi,
+        **sdk_info,
         "status": "running",
         "checks": results,
     }
@@ -121,7 +153,7 @@ def run_acceptance(python, work, library, revision, abi, environment, parity_arg
     report["status"] = "failed" if failed else "passed"
     write_report()
     print(
-        f"Native Pulse SDK acceptance for {revision}: "
+        f"Native Pulse SDK acceptance for {sdk_info['pulse_revision']}: "
         f"{len(checks) - len(failed)}/{len(checks)} passed. "
         f"Report: {report_path}",
         flush=True,
@@ -136,6 +168,11 @@ def main():
         type=Path,
         required=True,
         help="Local CUDA-Q Pulse Git repository containing the selected SDK commit",
+    )
+    parser.add_argument(
+        "--rust-repository",
+        type=Path,
+        help="Repository containing the pinned Rust SDK, if separate from --pulse-repository",
     )
     parser.add_argument(
         "--revision", help="Full native SDK commit SHA. Defaults to the checked-in browser pin."
@@ -185,6 +222,9 @@ def main():
     if not (mlir / "MLIRConfig.cmake").is_file() or not (llvm / "LLVMConfig.cmake").is_file():
         parser.error("Choose the native MLIR CMake directory with its sibling LLVM directory.")
     revision_path = APP / "tools" / "pages" / "build-browser-engine.sh"
+    rust_revision = runpy.run_path(str(revision_path.with_name("prepare-browser-rust.py")))[
+        "RUST_SDK_REVISION"
+    ]
     if args.revision and not re.fullmatch(r"[0-9a-fA-F]{40}", args.revision):
         parser.error("Use a full 40-character Git commit SHA for --revision.")
     revision = (
@@ -195,24 +235,11 @@ def main():
         ).group(1)
     )
     repository = args.pulse_repository.resolve(strict=True)
-    subprocess.run(
-        ["git", "-C", str(repository), "cat-file", "-e", revision + "^{commit}"], check=True
-    )
-    if args.revision:
-        rust_manifest = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(repository),
-                "cat-file",
-                "-e",
-                revision + ":rust/cudaq-pulse/Cargo.toml",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+    rust_repository = (args.rust_repository or repository).resolve(strict=True)
+    for checkout, pin in ((repository, revision), (rust_repository, rust_revision)):
+        subprocess.run(
+            ["git", "-C", str(checkout), "cat-file", "-e", pin + "^{commit}"], check=True
         )
-        if rust_manifest.returncode:
-            parser.error(f"SDK commit {revision} does not contain the native Rust frontend.")
     work = args.work_dir.resolve()
     if work.exists():
         parser.error("Choose a new work directory.")
@@ -220,33 +247,22 @@ def main():
     source = work / "source"
     build = work / "build"
     export_source(repository, revision, source)
-
-    subprocess.run(
-        [
-            "cmake",
-            "-G",
-            "Ninja",
-            "-S",
-            str(source),
-            "-B",
-            str(build),
-            "-DCMAKE_BUILD_TYPE=Release",
-            f"-DMLIR_DIR={mlir}",
-            f"-DLLVM_DIR={llvm}",
-            f"-DPython3_EXECUTABLE={python}",
-            "-DCUDAQ_PULSE_BUILD_PYTHON=ON",
-            "-DCUDAQ_PULSE_BUILD_CAPI=ON",
-            "-DCUDAQ_PULSE_BUILD_OPT=OFF",
-            "-DCUDAQ_PULSE_BUILD_TESTS=OFF",
-            "-DCUDAQ_PULSE_BUILD_DOCS=OFF",
-            "-DCUDAQ_PULSE_ENABLE_GPU=OFF",
-        ],
-        check=True,
-    )
-    subprocess.run(
-        ["cmake", "--build", str(build), "--parallel", str(args.jobs), "--target", "pulse"],
-        check=True,
-    )
+    library, abi = build_sdk(python, mlir, source, build, args.jobs, frontend=True)
+    print(f"Loaded Pulse C ABI {abi} built from {revision}.", flush=True)
+    rust_source, rust_library, rust_abi = source, library, abi
+    if rust_revision != revision:
+        rust_source = work / "rust-source"
+        export_source(rust_repository, rust_revision, rust_source)
+        rust_library, rust_abi = build_sdk(
+            python, mlir, rust_source, work / "rust-build", args.jobs, frontend=False
+        )
+    print(f"Loaded Rust SDK C ABI {rust_abi} built from {rust_revision}.", flush=True)
+    sdk_info = {
+        "pulse_revision": revision,
+        "capi_abi": abi,
+        "rust_revision": rust_revision,
+        "rust_capi_abi": rust_abi,
+    }
 
     cargo_home = args.cargo_home.resolve() if args.cargo_home else work / "cargo-home"
     cargo_target = work / "cargo-target"
@@ -267,16 +283,12 @@ def main():
         "--target",
         host,
         "--manifest-path",
-        str(source / "rust" / "Cargo.toml"),
+        str(rust_source / "rust" / "Cargo.toml"),
     ]
     if args.offline:
         fetch.append("--offline")
     subprocess.run(fetch, env=rust_environment, check=True)
 
-    suffix = "dylib" if sys.platform == "darwin" else "so"
-    library = (build / "core" / "capi" / f"libcudaq_pulse_c.{suffix}").resolve(strict=True)
-    abi = sdk_abi(source, library)
-    print(f"Loaded Pulse C ABI {abi} built from {revision}.", flush=True)
     python_path = str(build / "python")
     if args.acceptance and os.environ.get("PYTHONPATH"):
         python_path += os.pathsep + os.environ["PYTHONPATH"]
@@ -285,7 +297,8 @@ def main():
         "python": str(python),
         "cargo": str(cargo),
         "capi_library": str(library),
-        "rust_crate": str(source / "rust" / "cudaq-pulse"),
+        "rust_capi_library": str(rust_library),
+        "rust_crate": str(rust_source / "rust" / "cudaq-pulse"),
         "cargo_home": str(cargo_home),
         "cargo_target_dir": str(cargo_target),
         "offline": True,
@@ -294,7 +307,7 @@ def main():
     if toolchain := os.environ.get("RUSTUP_TOOLCHAIN"):
         sdk_environment["rustup_toolchain"] = toolchain
     profile.write_text(
-        json.dumps({"pulse_revision": revision, "environment": sdk_environment}, indent=2) + "\n",
+        json.dumps({**sdk_info, "environment": sdk_environment}, indent=2) + "\n",
         encoding="utf-8",
     )
 
@@ -305,7 +318,7 @@ def main():
         parity_args.append("--include-named-readout")
     if args.acceptance:
         environment = {**rust_environment, "PYTHONPATH": python_path}
-        return run_acceptance(python, work, library, revision, abi, environment, parity_args, flags)
+        return run_acceptance(python, work, library, sdk_info, environment, parity_args, flags)
     subprocess.run(
         [
             str(python),

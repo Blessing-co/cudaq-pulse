@@ -142,6 +142,7 @@ TOOLCHAIN_PATHS = (
     "python",
     "qec_python",
     "capi_library",
+    "rust_capi_library",
     "rust_crate",
     "cargo",
     "cargo_home",

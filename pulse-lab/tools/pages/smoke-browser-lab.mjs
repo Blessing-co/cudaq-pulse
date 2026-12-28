@@ -33,15 +33,17 @@ const sha256 = value => createHash("sha256").update(value).digest("hex");
 const fixture = JSON.parse(await readFile(new URL("./native-edited-chevron.json", import.meta.url), "utf8"));
 assert.equal(fixture.format, "cudaq-pulse.lab.native-chevron/1");
 const buildScript = await readFile(new URL("./build-browser-engine.sh", import.meta.url), "utf8");
-const revision = fixture.provenance.cudaq_pulse_revision;
-assert.equal(revision, buildScript.match(/^pulse_revision=([0-9a-f]{40})$/m)?.[1]);
+const revision = buildScript.match(/^pulse_revision=([0-9a-f]{40})$/m)[1];
+const rustPreparation = await readFile(new URL("./prepare-browser-rust.py", import.meta.url), "utf8");
+const rustRevision = rustPreparation.match(/^RUST_SDK_REVISION = "([0-9a-f]{40})"$/m)[1];
+assert.equal(fixture.provenance.cudaq_pulse_revision, revision);
 if (requireProvenance || release.engine_source) {
   assert(release.engine_source, "The packaged engine is missing its source provenance");
   const { engine, ...provenance } = JSON.parse(await readFile(join(root, "engine", "engine-source.json"), "utf8"));
-  const patch = await readFile(new URL("./cudaq-pulse-browser-runtime.patch", import.meta.url));
-  assert.equal(provenance.format, "cudaq-pulse.lab.browser-engine/1");
+  assert.equal(provenance.format, "cudaq-pulse.lab.browser-engine/2");
   assert.equal(provenance.core_revision, revision);
-  assert.equal(provenance.runtime_patch_sha256, sha256(patch));
+  assert.equal(provenance.sdk_build_sha256, buildScript.match(/^sdk_build_sha256=([0-9a-f]{64})$/m)[1]);
+  assert.equal(provenance.abi, Number(buildScript.match(/^pulse_abi=(\d+)$/m)[1]));
   assert.deepEqual(provenance, release.engine_source);
   assert.deepEqual(engine, release.engine);
 }
@@ -54,7 +56,7 @@ for (const name of ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES"]) {
 }
 const rustSource = release.rust_source_compiler;
 if (requireRustSource) assert(rustSource, "The packaged Lab is missing its optional browser Rust compiler");
-if (rustSource) await validateRustSourceCompiler(root, release, revision);
+if (rustSource) await validateRustSourceCompiler(root, release);
 else assert(!(await readdir(root)).includes("rust-runtime"), "Default packaging includes optional Rust runtime assets");
 
 const pythonAssets = ["pulse-frontend.tar.gz", "pyodide-lock.json", "pyodide.asm.js", "pyodide.asm.wasm", "pyodide.mjs", "python_stdlib.zip"];
@@ -672,7 +674,7 @@ try {
     assert.equal(electronics.format, "cudaq-pulse.lab.electronics-engine/1");
     assert.equal(sha256(await readFile(join(root, "engine", "pulse_electronics.wasm"))), electronics.wasm_sha256);
     assert.deepEqual(JSON.parse(await readFile(join(root, "engine", "electronics-source.json"), "utf8")), electronics);
-    assert.equal(electronics.core_revision, revision);
+    assert.equal(electronics.core_revision, rustRevision);
     await rpc("create_recipe", { path: compositionRecipe, recipe: { ...sharedRecipe, name: "Composed Rabi",
       routine: { ...sharedRecipe.routine, source: sourcePath }, axes: [], parameters: { amplitude: 0.16, detuning_hz: 0 } } });
   }

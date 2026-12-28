@@ -16,6 +16,12 @@ from capi import PulseABI
 from worker import capabilities, locate_library, resolve_source
 
 
+def locate_rust_library(profile):
+    if value := profile.get("rust_capi_library"):
+        return locate_library({"capi_library": value})
+    return locate_library(profile)
+
+
 def build_environment(profile, library, cargo):
     environment = os.environ.copy()
     if library.parent.name == "lib":
@@ -87,7 +93,7 @@ def execute(request):
         raise ValueError("Expected Pulse Lab worker protocol v1 describe, compile, or run")
     profile = request.get("environment", {})
     cargo = profile.get("cargo", "cargo")
-    library = locate_library(profile)
+    library = locate_rust_library(profile)
     declared = capabilities(PulseABI(library))
     declared.update(
         engine="CUDA-Q Pulse Rust frontend",

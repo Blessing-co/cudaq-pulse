@@ -18,11 +18,11 @@ if [[ -e "$install" || -L "$install" ]]; then
   exit 2
 fi
 
-pulse_revision="$(sed -n 's/^pulse_revision=//p' "$script_dir/build-browser-engine.sh")"
+rust_revision="$(sed -n 's/^RUST_SDK_REVISION = "\([0-9a-f]\{40\}\)"$/\1/p' "$script_dir/prepare-browser-rust.py")"
 rust_version=1.101.0
 target=wasm32-unknown-unknown
-[[ "$pulse_revision" =~ ^[0-9a-f]{40}$ ]] || {
-  echo "The browser engine must declare a pinned CUDA-Q Pulse revision." >&2
+[[ "$rust_revision" =~ ^[0-9a-f]{40}$ ]] || {
+  echo "The browser Rust runtime must declare a pinned CUDA-Q Pulse Rust SDK revision." >&2
   exit 1
 }
 rustc_version="$("${RUSTC:-rustc}" --version)"
@@ -43,13 +43,13 @@ if [[ $# == 2 ]]; then
 else
   repository="$build/repository"
   git -c init.defaultBranch=main init --quiet "$repository"
-  git -C "$repository" fetch --depth=1 https://github.com/NVIDIA/cudaq-pulse.git "$pulse_revision"
+  git -C "$repository" fetch --depth=1 https://github.com/NVIDIA/cudaq-pulse.git "$rust_revision"
 fi
-git -C "$repository" cat-file -e "$pulse_revision^{commit}"
+git -C "$repository" cat-file -e "$rust_revision:rust/cudaq-pulse/Cargo.toml"
 sdk="$build/cudaq-pulse"
 mkdir -p -- "$sdk"
 # Keep the Rust workspace members and the data embedded by the SDK's device models.
-git -C "$repository" archive "$pulse_revision" LICENSE NOTICE rust docs/rust examples/rust \
+git -C "$repository" archive "$rust_revision" LICENSE NOTICE rust docs/rust examples/rust \
   core/frontend/cudaq_pulse/controllers/reference/controller.toml \
   core/frontend/cudaq_pulse/quantum_systems/calibrations tests/parity/systems tests/parity/targets \
   | tar -xf - -C "$sdk"
@@ -121,7 +121,7 @@ mkdir -p -- "$staging/lib"
 cp -- "$CARGO_TARGET_DIR/$target/release/pulse_lab_electronics.wasm" "$staging/lib/pulse_electronics.wasm"
 node "$script_dir/check-electronics-wasm.mjs" "$staging/lib/pulse_electronics.wasm"
 python3 - "$staging" "$addon" "$sdk" "$patch" "$build/dependencies.json" \
-  "$script_dir/build-electronics-wasm.sh" "$pulse_revision" "$rustc_version" "$target" <<'PY'
+  "$script_dir/build-electronics-wasm.sh" "$rust_revision" "$rustc_version" "$target" <<'PY'
 import hashlib
 import json
 from pathlib import Path

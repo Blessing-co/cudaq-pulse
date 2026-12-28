@@ -23,7 +23,12 @@ if [[ -e "$work/install" ]]; then
   exit 2
 fi
 
-pulse_revision="$(sed -n 's/^pulse_revision=//p' "$pages/build-browser-engine.sh")"
+rust_revision="$(sed -n 's/^RUST_SDK_REVISION = "\([0-9a-f]\{40\}\)"$/\1/p' "$pages/prepare-browser-rust.py")"
+if [[ ! "$rust_revision" =~ ^[0-9a-f]{40}$ ]] ||
+  ! git -c safe.directory="$repository" -C "$repository" cat-file -e "$rust_revision:rust/cudaq-pulse/Cargo.toml"; then
+  echo "Fetch the pinned Rust SDK revision into the local build repository." >&2
+  exit 1
+fi
 rust_version=1.101.0
 host=i686-unknown-linux-gnu
 target=wasm32-unknown-unknown
@@ -45,7 +50,7 @@ ln -s "$build/rust-std-$rust_version-$target/rust-std-$target/lib/rustlib/$targe
 
 sdk="$build/cudaq-pulse"
 mkdir -p -- "$sdk"
-git -c safe.directory="$repository" -C "$repository" archive "$pulse_revision" \
+git -c safe.directory="$repository" -C "$repository" archive "$rust_revision" \
   LICENSE NOTICE THIRD_PARTY_NOTICES rust docs/rust examples/rust \
   core/frontend/cudaq_pulse/controllers/reference/controller.toml \
   core/frontend/cudaq_pulse/quantum_systems/calibrations tests/parity/systems tests/parity/targets \

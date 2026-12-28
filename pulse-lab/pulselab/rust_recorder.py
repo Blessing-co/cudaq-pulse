@@ -9,6 +9,7 @@ import base64
 import json
 import os
 import re
+import runpy
 import signal
 import subprocess
 import tarfile
@@ -280,8 +281,7 @@ def _digest(value):
 
 
 def _build(directory, tools, source, device):
-    script = (TOOLS / "build-browser-engine.sh").read_text(encoding="utf-8")
-    revision = re.search(r"^pulse_revision=([a-f0-9]{40})$", script, re.MULTILINE).group(1)
+    revision = runpy.run_path(str(TOOLS / "prepare-browser-rust.py"))["RUST_SDK_REVISION"]
     patch = TOOLS / "cudaq-pulse-electronics-wasm.patch"
     environment = {
         key: value

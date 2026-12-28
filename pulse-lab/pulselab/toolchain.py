@@ -49,7 +49,15 @@ def adapter_host_environment(names):
 
 def worker_profile(profile, root):
     selected = {key: value for key, value in profile.items() if key != "variables"}
-    for key in ("capi_library", "rust_crate", "cargo_home", "cargo_target_dir", "cargo", "python"):
+    for key in (
+        "capi_library",
+        "rust_capi_library",
+        "rust_crate",
+        "cargo_home",
+        "cargo_target_dir",
+        "cargo",
+        "python",
+    ):
         if selected.get(key) and (key not in {"cargo", "python"} or "/" in selected[key]):
             selected[key] = str(root / Path(selected[key]).expanduser())
     return selected
@@ -200,17 +208,19 @@ def _python_extension(executable, environment):
 
 
 def _capi_check(profile, environment, rust):
-    label = "CUDA-Q Pulse C ABI library"
-    value = profile.get("capi_library") or environment.get("CUDAQ_PULSE_CAPI_LIBRARY")
+    key = "rust_capi_library" if rust else "capi_library"
+    label = "CUDA-Q Pulse Rust C ABI library" if rust else "CUDA-Q Pulse C ABI library"
+    value = (
+        profile.get(key)
+        or profile.get("capi_library")
+        or environment.get("CUDAQ_PULSE_CAPI_LIBRARY")
+    )
     if not value:
         return _check(
-            "capi_library",
+            key,
             label,
             "missing",
-            (
-                "Set C ABI library to the installed CUDA-Q Pulse shared library in the project "
-                "environment."
-            ),
+            "Select the CUDA-Q Pulse shared library in the project environment.",
         )
     library = Path(value).expanduser()
     try:
@@ -219,14 +229,14 @@ def _capi_check(profile, environment, rust):
         library = None
     if library is None or not library.is_file():
         return _check(
-            "capi_library",
+            key,
             label,
             "missing",
             "Select an existing CUDA-Q Pulse shared library file in the project environment.",
         )
     if rust and library.parent.name != "lib" and library.parent.parts[-2:] != ("core", "capi"):
         return _check(
-            "capi_library",
+            key,
             label,
             "missing",
             (
@@ -235,7 +245,7 @@ def _capi_check(profile, environment, rust):
             ),
         )
     return _check(
-        "capi_library",
+        key,
         label,
         "ready",
         "Found the shared library file. The worker checks ABI compatibility during execution.",

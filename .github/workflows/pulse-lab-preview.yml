@@ -48,7 +48,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/pulse-engine/install
-          key: pulse-lab-engine-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pulse-lab/tools/pages/build-browser-engine.sh', 'pulse-lab/tools/pages/cudaq-pulse-browser-runtime.patch') }}
+          key: pulse-lab-engine-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pulse-lab/tools/pages/build-browser-engine.sh') }}
 
       - name: Build and check the pinned WebAssembly engine
         if: steps.engine-cache.outputs.cache-hit != 'true'
@@ -79,20 +79,27 @@ jobs:
           python3 pulse-lab/tools/pages/prepare-browser-python.py --fetch \
             --pulse-repo "$sdk_repository" --output "$RUNNER_TEMP/pulse-browser-python"
 
+      - name: Fetch the independent Rust SDK
+        run: |
+          rust_revision="$(sed -n 's/^RUST_SDK_REVISION = "\(.*\)"$/\1/p' pulse-lab/tools/pages/prepare-browser-rust.py)"
+          git -c init.defaultBranch=main init --quiet "$RUNNER_TEMP/pulse-rust-sdk"
+          git -C "$RUNNER_TEMP/pulse-rust-sdk" fetch --no-tags --depth=1 \
+            https://github.com/NVIDIA/cudaq-pulse.git "$rust_revision"
+
       - name: Build the control electronics WebAssembly module
         env:
           RUSTUP_TOOLCHAIN: "1.101.0"
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
-          sdk_repository="$RUNNER_TEMP/pulse-engine/cudaq-pulse"
-          bash pulse-lab/tools/pages/build-electronics-wasm.sh "$RUNNER_TEMP/pulse-electronics" "$sdk_repository"
+          bash pulse-lab/tools/pages/build-electronics-wasm.sh \
+            "$RUNNER_TEMP/pulse-electronics" "$RUNNER_TEMP/pulse-rust-sdk"
 
       - name: Restore the browser Rust toolchain
         id: rust-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/pulse-browser-rust/install
-          key: pulse-lab-browser-rust-${{ runner.os }}-${{ runner.arch }}-${{ env.PULSE_RUST_BUILDER_IMAGE }}-${{ hashFiles('pulse-lab/tools/pages/build-browser-rust.sh', 'pulse-lab/tools/pages/fetch-browser-rust-inputs.py', 'pulse-lab/tools/pages/prepare-browser-rust.py', 'pulse-lab/tools/pages/rust-recorder/**', 'pulse-lab/tools/pages/cudaq-pulse-electronics-wasm.patch', 'pulse-lab/tools/pages/build-browser-engine.sh', 'pulse-lab/examples/rust-browser-recorder.rs', 'pulse-lab/browser-starter/devices/chevron-target.json') }}
+          key: pulse-lab-browser-rust-${{ runner.os }}-${{ runner.arch }}-${{ env.PULSE_RUST_BUILDER_IMAGE }}-${{ hashFiles('pulse-lab/tools/pages/build-browser-rust.sh', 'pulse-lab/tools/pages/fetch-browser-rust-inputs.py', 'pulse-lab/tools/pages/prepare-browser-rust.py', 'pulse-lab/tools/pages/rust-recorder/**', 'pulse-lab/tools/pages/cudaq-pulse-electronics-wasm.patch', 'pulse-lab/examples/rust-browser-recorder.rs', 'pulse-lab/browser-starter/devices/chevron-target.json') }}
 
       - name: Build the pinned browser Rust toolchain
         if: steps.rust-cache.outputs.cache-hit != 'true'
@@ -100,7 +107,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pulse-browser-rust"
           docker run --rm --platform linux/386 \
             --mount "type=bind,src=$PWD/pulse-lab,dst=/lab,readonly" \
-            --mount "type=bind,src=$RUNNER_TEMP/pulse-engine/cudaq-pulse,dst=/sdk,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/pulse-rust-sdk,dst=/sdk,readonly" \
             --mount "type=bind,src=$RUNNER_TEMP/pulse-browser-rust,dst=/work" \
             "$PULSE_RUST_BUILDER_IMAGE" \
             bash -euc 'apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gcc libc6-dev git python3 xz-utils &&
@@ -172,12 +179,13 @@ jobs:
           uv sync --locked --only-group build
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
 
-      - name: Fetch the pinned native SDK
+      - name: Fetch the pinned native SDKs
         run: |
           pulse_revision="$(sed -n 's/^pulse_revision=//p' pulse-lab/tools/pages/build-browser-engine.sh)"
+          rust_revision="$(sed -n 's/^RUST_SDK_REVISION = "\(.*\)"$/\1/p' pulse-lab/tools/pages/prepare-browser-rust.py)"
           git init --quiet "$RUNNER_TEMP/pulse-native-sdk"
           git -C "$RUNNER_TEMP/pulse-native-sdk" fetch --no-tags --depth=1 \
-            "https://github.com/$GITHUB_REPOSITORY.git" "$pulse_revision"
+            "https://github.com/$GITHUB_REPOSITORY.git" "$pulse_revision" "$rust_revision"
       - name: Run the Lab against the native Python and Rust SDKs
         env:
           RUSTUP_TOOLCHAIN: "1.101.0"

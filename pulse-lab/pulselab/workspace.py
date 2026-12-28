@@ -329,6 +329,7 @@ class Workspace:
             "python",
             "qec_python",
             "capi_library",
+            "rust_capi_library",
             "cargo",
             "cargo_home",
             "rust_crate",

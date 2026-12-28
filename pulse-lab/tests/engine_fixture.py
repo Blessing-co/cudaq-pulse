@@ -19,7 +19,7 @@ def read_profile(path):
     for field in required:
         if not profile.get(field):
             raise ValueError(f"The profile needs environment.{field}")
-    for field in (*required, "cargo", "cargo_home", "cargo_target_dir"):
+    for field in (*required, "rust_capi_library", "cargo", "cargo_home", "cargo_target_dir"):
         value = profile.get(field)
         if value and (field != "cargo" or "/" in value):
             profile[field] = str(path.parent / Path(value).expanduser())

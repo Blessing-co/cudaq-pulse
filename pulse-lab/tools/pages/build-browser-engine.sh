@@ -10,10 +10,11 @@ if [[ $# != 1 ]]; then
   exit 2
 fi
 
-script_dir="$(cd -- "$(dirname -- "$0")" && pwd -P)"
 mkdir -p -- "$1"
 work_dir="$(cd -- "$1" && pwd -P)"
-pulse_revision=e7914ef0f00f59905473a3ab37752ac662b3abff
+pulse_revision=c73f26a78189ca23f666441edecb620a77d4a4fd
+pulse_abi=58
+sdk_build_sha256=be4a74fb6f2ab70e70eac79bffa25040f66e4045ead070aecc29112d460dd9cd
 llvm_version=22.1.8
 llvm_sha256=922f1817a0df7b1489272d18134ee0087a8b068828f87ac63b9861b1a9965888
 emsdk_version=4.0.21
@@ -64,13 +65,12 @@ fi
   echo "The cached CUDA-Q Pulse checkout must be at $pulse_revision" >&2
   exit 1
 }
-patch="$script_dir/cudaq-pulse-browser-runtime.patch"
-if git -C "$pulse" apply --check "$patch" 2>/dev/null; then
-  git -C "$pulse" apply "$patch"
-elif ! git -C "$pulse" apply --reverse --check "$patch"; then
-  echo "The cached CUDA-Q Pulse checkout does not match the browser patch" >&2
+if [[ -n "$(git -C "$pulse" status --porcelain --untracked-files=all)" ]]; then
+  echo "The cached CUDA-Q Pulse checkout must contain the unmodified SDK source" >&2
   exit 1
 fi
+sdk_build="$pulse/tools/build-browser-capi.sh"
+check_sha "$sdk_build" "$sdk_build_sha256"
 
 llvm_archive="$work_dir/llvm-project-$llvm_version.src.tar.xz"
 llvm_source="$work_dir/llvm-project-$llvm_version.src"
@@ -106,30 +106,32 @@ set +u
 source "$emsdk/emsdk_env.sh"
 set -u
 
-bash "$pulse/tools/build-browser-capi.sh" "$llvm_source" "$native/bin" "$work_dir/browser"
+bash "$sdk_build" "$llvm_source" "$native/bin" "$work_dir/browser"
 install="$work_dir/install"
 cmake --install "$work_dir/browser/pulse" --component CudaqPulseCAPI --prefix "$install"
 smoke="$install/share/pulse-lab/browser-smoke"
 mkdir -p "$smoke"
 cp "$pulse/test/CAPI/browser-engine-smoke.mjs" "$pulse"/test/CAPI/browser-*.mlir "$smoke/"
 node "$smoke/browser-engine-smoke.mjs" "$install/lib/pulse_engine.mjs"
-python3 - "$install/lib" "$patch" "$pulse_revision" "$llvm_version" "$llvm_sha256" "$emsdk_version" "$emsdk_sha256" <<'PY'
+python3 - "$install/lib" "$pulse_revision" "$pulse_abi" "$sdk_build_sha256" \
+  "$llvm_version" "$llvm_sha256" "$emsdk_version" "$emsdk_sha256" <<'PY'
 import hashlib
 import json
 from pathlib import Path
 import sys
 
-directory, patch = map(Path, sys.argv[1:3])
-revision, llvm, llvm_sha, emsdk, emsdk_sha = sys.argv[3:]
+directory = Path(sys.argv[1])
+revision, abi, build_sha, llvm, llvm_sha, emsdk, emsdk_sha = sys.argv[2:]
 
 def checksum(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 manifest = {
-    "format": "cudaq-pulse.lab.browser-engine/1",
+    "format": "cudaq-pulse.lab.browser-engine/2",
     "core_revision": revision,
-    "runtime_patch_sha256": checksum(patch),
+    "abi": int(abi),
+    "sdk_build_sha256": build_sha,
     "llvm": {"version": llvm, "source_sha256": llvm_sha},
     "emsdk": {"version": emsdk, "source_sha256": emsdk_sha},
     "engine": {name: checksum(directory / name) for name in ("pulse_engine.mjs", "pulse_engine.wasm")},

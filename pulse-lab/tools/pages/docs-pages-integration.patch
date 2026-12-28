@@ -33,7 +33,7 @@ diff --git a/tools/include-pulse-lab-preview.py b/tools/include-pulse-lab-previe
 new file mode 100644
 --- /dev/null
 +++ b/tools/include-pulse-lab-preview.py
-@@ -0,0 +1,216 @@
+@@ -0,0 +1,227 @@
 +# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 +# SPDX-License-Identifier: Apache-2.0
 +
@@ -58,6 +58,7 @@ new file mode 100644
 +PREVIEW_WORKFLOW = ".github/workflows/pulse-lab-preview.yml"
 +PREVIEW_DIRECTORY = ("cudaq-pulse", "pulse-lab")
 +ENGINE_FILES = ("pulse_engine.mjs", "pulse_engine.wasm")
++RUST_SDK_REVISION = "e7914ef0f00f59905473a3ab37752ac662b3abff"
 +SHA256 = r"[0-9a-f]{64}"
 +MAX_ARCHIVE = 384 * 1024 ** 2
 +MAX_SITE = 512 * 1024 ** 2
@@ -148,7 +149,7 @@ new file mode 100644
 +            raise InvalidPreview("A language runtime asset differs from its manifest.")
 +
 +
-+def verify_language_runtimes(staging, release, revision):
++def verify_language_runtimes(staging, release, revision, rust_revision):
 +    python = release.get("python")
 +    python_dir = staging / "engine/python"
 +    if python or python_dir.exists():
@@ -168,7 +169,7 @@ new file mode 100644
 +        manifest = json.loads((rust_dir / "manifest.json").read_bytes())
 +        notices = manifest.pop("notices")
 +        if (manifest != rust or rust["format"] != "cudaq-pulse.lab.rust-source-runtime/1"
-+                or rust["core_revision"] != revision
++                or rust["core_revision"] != rust_revision
 +                or set(rust["files"]) != {"v86.mjs", "v86.wasm", "seabios.bin", "vgabios.bin", "bzimage.bin",
 +                                          "toolchain.tar.gz", "example.rs", "example-target.json"}
 +                or not notices or any(not name.startswith("licenses/") for name in notices)):
@@ -186,15 +187,25 @@ new file mode 100644
 +    engine = staging / "engine"
 +    checksums = {name: sha256(engine / name) for name in ENGINE_FILES}
 +    manifest = json.loads((engine / "engine-source.json").read_bytes())
++    legacy_engine = manifest["format"] == "cudaq-pulse.lab.browser-engine/1"
++    if legacy_engine:
++        valid_source = re.fullmatch(SHA256, manifest["runtime_patch_sha256"])
++    else:
++        valid_source = (
++            manifest["format"] == "cudaq-pulse.lab.browser-engine/2"
++            and type(manifest["abi"]) is int
++            and manifest["abi"] >= 58
++            and re.fullmatch(SHA256, manifest["sdk_build_sha256"])
++        )
 +    if (manifest.pop("engine") != checksums or release["engine"] != checksums
 +            or release["engine_source"] != manifest
-+            or manifest["format"] != "cudaq-pulse.lab.browser-engine/1"
 +            or not re.fullmatch(r"[0-9a-f]{40}", manifest["core_revision"])
-+            or not re.fullmatch(SHA256, manifest["runtime_patch_sha256"])):
++            or not valid_source):
 +        raise InvalidPreview("The Pulse Lab engine or its source provenance does not match the manifest.")
 +    with (engine / "pulse_engine.wasm").open("rb") as stream:
 +        if stream.read(8) != b"\0asm\x01\0\0\0":
 +            raise InvalidPreview("The Pulse Lab engine is missing the WebAssembly header.")
++    rust_revision = manifest["core_revision"] if legacy_engine else RUST_SDK_REVISION
 +    electronics_path = engine / "electronics-source.json"
 +    addon = engine / "pulse_electronics.wasm"
 +    if release.get("electronics") is not None or electronics_path.exists() or addon.exists():
@@ -203,7 +214,7 @@ new file mode 100644
 +        electronics = json.loads(electronics_path.read_bytes())
 +        if (electronics != release["electronics"]
 +                or electronics["format"] != "cudaq-pulse.lab.electronics-engine/1"
-+                or electronics["core_revision"] != manifest["core_revision"]
++                or electronics["core_revision"] != rust_revision
 +                or electronics["target"] != "wasm32-unknown-unknown"
 +                or not re.fullmatch(SHA256, electronics["sdk_patch_sha256"])
 +                or electronics["wasm_sha256"] != sha256(addon)):
@@ -212,7 +223,7 @@ new file mode 100644
 +            if stream.read(8) != b"\0asm\x01\0\0\0":
 +                raise InvalidPreview("The control electronics engine is missing the WebAssembly header.")
 +
-+    verify_language_runtimes(staging, release, manifest["core_revision"])
++    verify_language_runtimes(staging, release, manifest["core_revision"], rust_revision)
 +
 +
 +def include_preview(html, repository, run_id):

@@ -20,6 +20,7 @@ const toolchains = [
     name: "Rust",
     fields: [
       { key: "rust_crate", label: "CUDA-Q Pulse crate", placeholder: "Path to the directory containing Cargo.toml" },
+      { key: "rust_capi_library", label: "Rust C ABI library", placeholder: "Uses the shared C ABI library when unset" },
       { key: "cargo", label: "Cargo executable", placeholder: "cargo" },
       { key: "cargo_home", label: "Cargo home", placeholder: "CARGO_HOME" },
       { key: "cargo_target_dir", label: "Cargo target directory", placeholder: "CARGO_TARGET_DIR" },

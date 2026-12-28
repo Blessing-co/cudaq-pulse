@@ -104,6 +104,25 @@ class ToolchainReadinessTests(unittest.TestCase):
         self.assertEqual(self.readiness("rabi-rust")["status"], "ready")
         self.assertFalse((self.directory / "ran-tool").exists())
 
+    def test_rust_library_override_does_not_change_the_direct_c_abi_library(self):
+        rust = "rust-install/lib/libcudaq_pulse_c.so"
+        native = "native-install/lib/libcudaq_pulse_c.so"
+        for path in (rust, native):
+            (self.project / path).parent.mkdir(parents=True)
+        (self.project / rust).touch()
+        self.write_profile({"rust_capi_library": rust, "capi_library": native})
+        rust_check = self.readiness("rabi-rust")["checks"][0]
+        native_check = self.readiness("rabi")["checks"][0]
+        self.assertEqual((rust_check["id"], rust_check["status"]), ("rust_capi_library", "ready"))
+        self.assertEqual((native_check["id"], native_check["status"]), ("capi_library", "missing"))
+
+        (self.project / native).touch()
+        (self.project / rust).unlink()
+        self.assertEqual(self.readiness("rabi-rust")["checks"][0]["field"], "rust_capi_library")
+        self.assertEqual(self.readiness("rabi")["checks"][0]["status"], "ready")
+        self.write_profile({"capi_library": native})
+        self.assertEqual(self.readiness("rabi-rust")["checks"][0]["status"], "ready")
+
     def test_external_workers_and_hardware_runs_keep_dependencies_unchecked(self):
         recipe = self.service.call("read_recipe", {"path": "experiments/rabi.lab.json"})["recipe"]
         recipe["routine"].update(kind="command", command=["unavailable-command"])

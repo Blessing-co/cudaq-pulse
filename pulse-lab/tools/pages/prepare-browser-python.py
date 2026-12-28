@@ -8,6 +8,7 @@ import gzip
 import hashlib
 import io
 import json
+import re
 import shutil
 import subprocess
 import tarfile
@@ -25,7 +26,11 @@ PYODIDE = {
     "python": "3.12.7",
     "emscripten": "3.1.58",
 }
-CORE_REVISION = "e7914ef0f00f59905473a3ab37752ac662b3abff"
+CORE_REVISION = re.search(
+    r"^pulse_revision=([0-9a-f]{40})$",
+    Path(__file__).with_name("build-browser-engine.sh").read_text(encoding="utf-8"),
+    re.MULTILINE,
+).group(1)
 RUNTIME = {
     "pyodide.mjs": "04c052c815abb0bf2981fa38c2dfa58e3120ee5288c956df2b2a15e301782c5f",
     "pyodide.asm.js": "6b4c90de5b7172873f04f21884d0e9d2274e305fe32116558fe3e4fbe3618d51",
