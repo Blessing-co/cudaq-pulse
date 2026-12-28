@@ -200,7 +200,7 @@ impl QuantumSystem {
                 evaluate: Arc::new(operator),
             },
         );
-        system.compile_data = CompileData::Inline(derive_spectrum(
+        system.compile_data = CompileData::inline(derive_spectrum(
             &system.model,
             &system.qudits,
             system.exchange_couplings(&system.couplings),

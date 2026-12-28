@@ -602,7 +602,7 @@ fn parity_value_symbols() {
     let _ = cudaq_pulse::system::QuantumSystem::qudits;
     let _ = cudaq_pulse::system::QuantumSystem::readout_crosstalk;
     let _ = cudaq_pulse::system::QuantumSystem::readout_return_delays_ns;
-    let _ = cudaq_pulse::system::QuantumSystem::replace_mlir_definitions;
+    let _ = cudaq_pulse::system::QuantumSystem::replace;
     let _ = cudaq_pulse::system::QuantumSystem::residual_zz;
     let _ = cudaq_pulse::system::QuantumSystem::sites;
     let _ = cudaq_pulse::system::QuantumSystem::t1_times;

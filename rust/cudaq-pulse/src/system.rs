@@ -18,6 +18,7 @@ mod pair_control;
 mod pulses;
 mod register;
 mod registry;
+mod replacement;
 mod spectra;
 pub(crate) mod stagger;
 pub mod transmon;
@@ -28,6 +29,7 @@ pub use operator::CouplingOperatorInput;
 pub(crate) use operator::CustomCouplingOperator;
 pub use pair_control::CouplingControlSamples;
 pub(crate) use pair_control::PairControlCallback;
+pub use replacement::SystemReplacement;
 
 #[path = "dressing.rs"]
 mod dressing;
@@ -67,7 +69,7 @@ use std::{
     ffi::OsStr,
     fmt, io,
     path::Path,
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 pub use transmon::{Surface17Calibration, transmon_surface17};
 pub use upgrade_notice::UpgradeNotice;
@@ -908,7 +910,7 @@ impl SystemModel {
 
 #[derive(Clone)]
 enum CompileData {
-    Inline(Spectrum),
+    Inline(InlineSpectrum),
     Registered {
         target: Box<crate::Target>,
         write_reference: bool,
@@ -917,13 +919,35 @@ enum CompileData {
     },
 }
 
-/// Name and logical layout changes for an existing quantum system.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SystemReplacement<'a> {
-    /// The variant's name, or `None` to reuse the original name.
-    pub name: Option<&'a str>,
-    /// Physical carriers in logical order, or `None` to reuse the original layout.
-    pub layout: Option<&'a [i64]>,
+#[derive(Clone)]
+enum InlineSpectrum {
+    Prepared(Arc<Spectrum>),
+    Deferred(Arc<OnceLock<Result<Spectrum, dressing::SpectrumError>>>),
+}
+
+impl CompileData {
+    fn inline(spectrum: Spectrum) -> Self {
+        Self::Inline(InlineSpectrum::Prepared(Arc::new(spectrum)))
+    }
+}
+
+impl InlineSpectrum {
+    fn get(&self, system: &QuantumSystem) -> Result<&Spectrum, SystemError> {
+        match self {
+            Self::Prepared(spectrum) => Ok(spectrum),
+            Self::Deferred(spectrum) => spectrum
+                .get_or_init(|| {
+                    prepare_spectrum(
+                        &system.model,
+                        &system.qudits,
+                        system.exchange_couplings(&system.couplings),
+                        system.dress,
+                    )
+                })
+                .as_ref()
+                .map_err(|&error| spectrum_preparation_error(error)),
+        }
+    }
 }
 
 /// A validated quantum-system input and its compiler-facing definitions.
@@ -956,6 +980,7 @@ pub struct QuantumSystem {
     controller_move_rules: BTreeMap<usize, Vec<crate::controller::MoveLine>>,
     link_order: Vec<String>,
     definitions: BTreeMap<String, String>,
+    reference_definitions: bool,
     source_calibration: Option<Arc<SourceCalibration>>,
     rabi_responses: RabiResponses,
     compile_data: CompileData,
@@ -1128,23 +1153,22 @@ impl QuantumSystem {
         self
     }
 
-    /// Create a named or rearranged variant of this system's physical description.
-    ///
-    /// The variant keeps calibrated values and validated gate definitions. It
-    /// serializes as an inline system without the original measurement reference.
-    pub fn replace(&self, changes: SystemReplacement<'_>) -> Result<Self, SystemError> {
-        if changes.name == Some("") {
+    fn replace_name_layout(
+        &self,
+        name: Option<&str>,
+        layout: Option<&[i64]>,
+    ) -> Result<Self, SystemError> {
+        if name == Some("") {
             return Err(SystemError::definition_with_message(
                 "QuantumSystem.replace(): name must not be empty",
                 Vec::new(),
             ));
         }
-        let layout = changes
-            .layout
+        let layout = layout
             .map(|layout| reader::replacement_layout(layout, self.qudits()))
             .transpose()?;
         let mut variant = self.clone().with_replacement_source();
-        if let Some(name) = changes.name {
+        if let Some(name) = name {
             variant.name = name.to_owned();
         }
         if let Some(layout) = layout {
@@ -1654,7 +1678,7 @@ impl QuantumSystem {
     /// The compiler's possibly dressed frequency of one physical carrier.
     pub fn carrier_frequency(&self, id: i64) -> Option<f64> {
         match &self.compile_data {
-            CompileData::Inline(spectrum) => spectrum.frequency(id),
+            CompileData::Inline(spectrum) => spectrum.get(self).ok()?.frequency(id),
             CompileData::Registered { target, .. } => {
                 target.carrier_ids().binary_search(&id).ok()?;
                 target
@@ -1668,7 +1692,7 @@ impl QuantumSystem {
     /// The compiler's tone table of one physical drive line, ordered by transition.
     pub fn line_tones(&self, id: i64) -> Result<BTreeMap<[usize; 2], f64>, SystemError> {
         match &self.compile_data {
-            CompileData::Inline(spectrum) => spectrum.transition_frequencies(id),
+            CompileData::Inline(spectrum) => spectrum.get(self)?.transition_frequencies(id),
             CompileData::Registered { target, .. } => target
                 .line_tones(id, crate::LineRole::Drive)
                 .ok_or(dressing::SpectrumError::MissingCarrier(id))
@@ -1746,7 +1770,7 @@ impl QuantumSystem {
             })
             .collect();
         let spectrum = match &self.compile_data {
-            CompileData::Inline(spectrum) => spectrum,
+            CompileData::Inline(spectrum) => spectrum.get(self)?,
             CompileData::Registered {
                 target,
                 write_reference,
@@ -1847,6 +1871,9 @@ impl QuantumSystem {
             if let Some(writer) = &self.written_by {
                 fields["written_by"] = json!(writer);
             }
+            if self.reference_definitions {
+                self.write_definitions(&mut fields);
+            }
             return fields;
         }
         if let CompileData::Registered {
@@ -1873,6 +1900,9 @@ impl QuantumSystem {
             }
             if let Some(writer) = &self.written_by {
                 fields["written_by"] = json!(writer);
+            }
+            if self.reference_definitions {
+                self.write_definitions(&mut fields);
             }
             return fields;
         }
@@ -1904,17 +1934,7 @@ impl QuantumSystem {
             fields["control_system"] = target::system_control(control);
         }
         self.tuning_curves.write(&mut fields, couplings);
-        if !self.mlir_definitions().is_empty() {
-            let definitions: BTreeMap<_, _> = self
-                .mlir_definitions()
-                .iter()
-                .map(|(name, source)| (name, source.split('\n').collect::<Vec<_>>()))
-                .collect();
-            fields["calibrations"] = json!({
-                "format": "cudaq-pulse.calibrations/1",
-                "definitions": definitions,
-            });
-        }
+        self.write_definitions(&mut fields);
         if !self.dress && !self.couplings.is_empty() {
             fields["frames"] = json!("bare");
         }
@@ -1933,6 +1953,22 @@ impl QuantumSystem {
             fields["zones"] = json!(self.zones());
         }
         fields
+    }
+
+    fn write_definitions(&self, fields: &mut Value) {
+        if self.mlir_definitions().is_empty() {
+            return;
+        }
+        fields["format"] = json!(self.system_format());
+        let definitions: BTreeMap<_, _> = self
+            .mlir_definitions()
+            .iter()
+            .map(|(name, source)| (name, source.split('\n').collect::<Vec<_>>()))
+            .collect();
+        fields["calibrations"] = json!({
+            "format": "cudaq-pulse.calibrations/1",
+            "definitions": definitions,
+        });
     }
 }
 
@@ -1993,6 +2029,15 @@ fn derive_spectrum<'a>(
     couplings: impl IntoIterator<Item = &'a Coupling>,
     dress: bool,
 ) -> Result<Spectrum, SystemError> {
+    prepare_spectrum(model, qudits, couplings, dress).map_err(spectrum_preparation_error)
+}
+
+fn prepare_spectrum<'a>(
+    model: &SystemModel,
+    qudits: &BTreeMap<i64, PhysicalQudit>,
+    couplings: impl IntoIterator<Item = &'a Coupling>,
+    dress: bool,
+) -> Result<Spectrum, dressing::SpectrumError> {
     let bare = qudits
         .iter()
         .map(|(&index, qudit)| {
@@ -2026,15 +2071,16 @@ fn derive_spectrum<'a>(
         exchanges,
         dress,
     )
-    .map_err(|error| {
-        SystemError::Definition(vec![Problem {
-            path: "couplings".into(),
-            kind: ProblemKind::Invalid,
-            message: error.to_string(),
-            value: None,
-            fix: None,
-        }])
-    })
+}
+
+fn spectrum_preparation_error(error: dressing::SpectrumError) -> SystemError {
+    SystemError::Definition(vec![Problem {
+        path: "couplings".into(),
+        kind: ProblemKind::Invalid,
+        message: error.to_string(),
+        value: None,
+        fix: None,
+    }])
 }
 
 #[cfg(test)]

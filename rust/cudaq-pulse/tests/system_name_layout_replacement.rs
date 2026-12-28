@@ -52,6 +52,7 @@ fn variant_layout_binds_callers_and_keeps_calibrations_like_python()
         let variant = original.replace(SystemReplacement {
             name: Some(&expected.name),
             layout: Some(&expected.layout),
+            ..SystemReplacement::default()
         })?;
         assert_eq!(variant.name(), expected.name);
         assert_eq!(variant.layout(), expected.layout);
@@ -120,12 +121,14 @@ fn variant_layout_binds_callers_and_keeps_calibrations_like_python()
         let renamed = variant.replace(SystemReplacement {
             name: Some("again"),
             layout: None,
+            ..SystemReplacement::default()
         })?;
         assert_eq!(renamed.layout(), expected.layout);
         assert_eq!(renamed.source(), format!("{}.replace()", expected.name));
         let shortened = variant.replace(SystemReplacement {
             name: None,
             layout: Some(&expected.layout[1..]),
+            ..SystemReplacement::default()
         })?;
         assert_eq!(shortened.name(), expected.name);
         assert_eq!(shortened.layout(), &expected.layout[1..]);
@@ -139,6 +142,7 @@ fn variant_layout_binds_callers_and_keeps_calibrations_like_python()
                 .replace(SystemReplacement {
                     name: None,
                     layout: Some(bad),
+                    ..SystemReplacement::default()
                 })
                 .err()
                 .expect("invalid layouts are refused");
@@ -153,6 +157,7 @@ fn variant_layout_binds_callers_and_keeps_calibrations_like_python()
             .replace(SystemReplacement {
                 name: Some(""),
                 layout: None,
+                ..SystemReplacement::default()
             })
             .err()
             .expect("empty names are refused");
