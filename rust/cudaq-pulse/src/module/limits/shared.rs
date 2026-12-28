@@ -354,52 +354,6 @@ fn fits_walk_budget(sites: &[Site]) -> bool {
     true
 }
 
-#[cfg(test)]
-mod tests {
-    use std::ops::Range;
-
-    use super::{MAX_WALKED_LOOP_COPIES, Site, SiteKind, fits_walk_budget};
-
-    fn loop_site(trips: usize, body: Range<usize>) -> Site {
-        let subtree_end = body.end;
-        Site {
-            kind: SiteKind::Loop {
-                trips: trips.try_into().unwrap(),
-                body,
-            },
-            operation: "for".into(),
-            number: None,
-            line: None,
-            tone: None,
-            start_cycles: None,
-            duration_cycles: None,
-            shifts: Vec::new(),
-            variable: false,
-            subtree_end,
-        }
-    }
-
-    #[test]
-    fn full_walk_budget_includes_nested_loop_copies() {
-        let limit = MAX_WALKED_LOOP_COPIES;
-        assert!(fits_walk_budget(&[loop_site(limit, 1..1)]));
-        assert!(!fits_walk_budget(&[loop_site(limit + 1, 1..1)]));
-        assert!(fits_walk_budget(&[
-            loop_site(2, 1..2),
-            loop_site(limit / 2 - 1, 2..2)
-        ]));
-        assert!(!fits_walk_budget(&[
-            loop_site(2, 1..2),
-            loop_site(limit / 2, 2..2)
-        ]));
-        assert!(fits_walk_budget(&[
-            loop_site(2, 1..2),
-            loop_site(1, 2..2),
-            loop_site(limit - 4, 3..3)
-        ]));
-    }
-}
-
 fn is_shared(line: &Value) -> bool {
     line["qudits"]
         .as_array()
@@ -530,5 +484,51 @@ impl SharedOutputs {
             }
         }
         Self { lines, locations }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ops::Range;
+
+    use super::{MAX_WALKED_LOOP_COPIES, Site, SiteKind, fits_walk_budget};
+
+    fn loop_site(trips: usize, body: Range<usize>) -> Site {
+        let subtree_end = body.end;
+        Site {
+            kind: SiteKind::Loop {
+                trips: trips.try_into().unwrap(),
+                body,
+            },
+            operation: "for".into(),
+            number: None,
+            line: None,
+            tone: None,
+            start_cycles: None,
+            duration_cycles: None,
+            shifts: Vec::new(),
+            variable: false,
+            subtree_end,
+        }
+    }
+
+    #[test]
+    fn full_walk_budget_includes_nested_loop_copies() {
+        let limit = MAX_WALKED_LOOP_COPIES;
+        assert!(fits_walk_budget(&[loop_site(limit, 1..1)]));
+        assert!(!fits_walk_budget(&[loop_site(limit + 1, 1..1)]));
+        assert!(fits_walk_budget(&[
+            loop_site(2, 1..2),
+            loop_site(limit / 2 - 1, 2..2)
+        ]));
+        assert!(!fits_walk_budget(&[
+            loop_site(2, 1..2),
+            loop_site(limit / 2, 2..2)
+        ]));
+        assert!(fits_walk_budget(&[
+            loop_site(2, 1..2),
+            loop_site(1, 2..2),
+            loop_site(limit - 4, 3..3)
+        ]));
     }
 }

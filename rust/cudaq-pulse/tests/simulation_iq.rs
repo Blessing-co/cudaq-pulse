@@ -274,6 +274,7 @@ fn two_level_relaxation_matches_python_readout_models() {
         .unwrap()
         .lower(&[])
         .unwrap();
+    let initial_state_vector = [Complex64::default(), Complex64::new(1.0, 0.0)];
     let options = SimOptions {
         program: CpuProgramOptions {
             modes: &[0],
@@ -281,7 +282,7 @@ fn two_level_relaxation_matches_python_readout_models() {
             t1_ns: &[150.0],
             ..Default::default()
         },
-        initial_state_vector: Some(&[Complex64::default(), Complex64::new(1.0, 0.0)]),
+        initial_state_vector: Some(&initial_state_vector),
         shots_count: Some(reference.shots),
         seed: Some(73),
         ..Default::default()
@@ -621,6 +622,7 @@ fn result_iq_keeps_skipped_windows_and_postselected_rows() {
         .unwrap()
         .lower(&[])
         .unwrap();
+    let initial_state_vector = [Complex64::new(FRAC_1_SQRT_2, 0.0); 2];
     let settings = SimOptions {
         program: CpuProgramOptions {
             modes: &[0],
@@ -628,7 +630,7 @@ fn result_iq_keeps_skipped_windows_and_postselected_rows() {
             ..Default::default()
         },
         shots_count: Some(128),
-        initial_state_vector: Some(&[Complex64::new(FRAC_1_SQRT_2, 0.0); 2]),
+        initial_state_vector: Some(&initial_state_vector),
         seed: Some(97),
         ..Default::default()
     };
