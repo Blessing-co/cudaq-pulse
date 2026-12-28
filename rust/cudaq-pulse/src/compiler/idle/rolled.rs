@@ -654,7 +654,9 @@ mod tests {
         let starts = sample
             .tree
             .sites
-            .chunks_exact(16)
+            .as_chunks::<16>()
+            .0
+            .iter()
             .map(|round| {
                 [
                     round[0].start_cycles,
