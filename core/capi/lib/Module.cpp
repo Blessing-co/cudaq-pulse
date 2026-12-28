@@ -1340,13 +1340,24 @@ mlir::OpOperand *idleSuccessorAt(mlir::Operation *anchor, mlir::Value input) {
   return use;
 }
 
+struct IdleSourcePulse {
+  pulse::DriveOp drive;
+  int64_t start;
+  int64_t end;
+};
+
+struct IdleSourceDonor {
+  pulse::GetDriveLineOp root;
+  llvm::SmallVector<IdleSourcePulse> pulses;
+  int64_t duration = 0;
+};
+
 void spliceIdleDrive(mlir::Operation *anchor, pulse::GetDriveLineOp root,
-                     pulse::DriveOp donor, int64_t waitBefore,
+                     const IdleSourceDonor &donor, int64_t waitBefore,
                      int64_t waitAfter, uint32_t marker) {
   const auto padding = checkedAdd(waitBefore, waitAfter);
   const auto span =
-      padding ? checkedAdd(*padding, pulse::durationCycles(donor).value_or(0))
-              : std::nullopt;
+      padding ? checkedAdd(*padding, donor.duration) : std::nullopt;
   if (waitBefore < 0 || waitAfter < 0 || !span ||
       *span > pulse::kScheduleCycleLimit ||
       marker > uint32_t{std::numeric_limits<int32_t>::max()})
@@ -1388,24 +1399,32 @@ void spliceIdleDrive(mlir::Operation *anchor, pulse::GetDriveLineOp root,
     return result;
   };
   mlir::IRMapping map;
-  cloneIdleWaveform(builder, map, donor.getPulse());
-  map.map(donor.getLine(), wait(line, waitBefore));
-  map.map(donor.getTone(), tone);
-  auto drive = mlir::cast<pulse::DriveOp>(builder.clone(*donor, map));
-  written(drive);
-  auto last = wait(drive.getUpdatedLine(), waitAfter);
+  line = wait(line, waitBefore);
+  int64_t end = 0;
+  for (const auto &event : donor.pulses) {
+    auto input = event.drive;
+    cloneIdleWaveform(builder, map, input.getPulse());
+    map.map(input.getLine(), wait(line, event.start - end));
+    map.map(input.getTone(), tone);
+    auto drive = mlir::cast<pulse::DriveOp>(builder.clone(*input, map));
+    written(drive);
+    line = drive.getUpdatedLine();
+    tone = drive.getUpdatedTone();
+    end = event.end;
+  }
+  auto last = wait(line, donor.duration - end + waitAfter);
   if (lineUse)
     lineUse->set(last);
   if (toneUse)
-    toneUse->set(drive.getUpdatedTone());
+    toneUse->set(tone);
 }
 
-/// One ordinary drive with the padding set by the planner. The donor stays
-/// live until its waveform and drive have been cloned into this module.
+/// A drive fill with the padding set by the planner. The donor stays live
+/// until its waveforms and drives have been cloned into the prepared source.
 struct IdleSourceDrive {
   IdleSourcePoint point;
   int64_t qudit;
-  pulse::DriveOp drive;
+  IdleSourceDonor donor;
   int64_t waitBefore;
   int64_t waitAfter;
   uint32_t marker;
@@ -1440,46 +1459,67 @@ void spliceIdleDrives(mlir::ModuleOp base,
     anchors.push_back(idleSourceAnchor(main, drive.point));
   for (auto [drive, anchor] : llvm::zip(drives, anchors)) {
     auto root = roots.lookup(drive.qudit);
-    auto donorRoot =
-        drive.drive.getLine().getDefiningOp<pulse::GetDriveLineOp>();
-    if (!root || !donorRoot ||
-        pulse::lineNumberOf(root) != pulse::lineNumberOf(donorRoot))
+    if (!root ||
+        pulse::lineNumberOf(root) != pulse::lineNumberOf(drive.donor.root))
       throw Unsupported(
           "an idle tile needs an unshared drive line in the prepared source");
-    spliceIdleDrive(anchor, root, drive.drive, drive.waitBefore,
+    spliceIdleDrive(anchor, root, drive.donor, drive.waitBefore,
                     drive.waitAfter, drive.marker);
   }
 }
 
-/// The ordinary drive of a donor module. The donor owns its waveform SSA
-/// values until the caller has spliced its tiles into the new source.
-pulse::DriveOp idleSourceDonor(mlir::ModuleOp donor, double clockGHz,
-                               int64_t qudit) {
+/// Read a single ordinary drive line's scheduled drives and waits. The
+/// linear chain keeps its own tone and remains available through the donor.
+IdleSourceDonor idleSourceDonor(mlir::ModuleOp donor, double clockGHz,
+                                int64_t qudit) {
   if (pulse::saysCouplingLines(donor) || pulse::clockGHz(donor) != clockGHz)
     throw Unsupported("a source idle drive needs a donor at the program clock");
   auto main = flatIdleMain(donor);
-  pulse::DriveOp result;
+  IdleSourceDonor result;
+  mlir::Value line, tone;
   for (auto &op : main.getBody().front()) {
-    if (auto drive = mlir::dyn_cast<pulse::DriveOp>(op)) {
-      if (result)
-        throw Unsupported("a source idle tile needs one ordinary drive");
-      result = drive;
-    } else if (!mlir::isa<pulse::QuditAllocOp, pulse::GetDriveLineOp,
-                          mlir::func::ReturnOp>(&op) &&
-               !mlir::isPure(&op)) {
-      throw Unsupported("a source idle tile needs one ordinary drive");
+    auto drive = mlir::dyn_cast<pulse::DriveOp>(op);
+    auto wait = mlir::dyn_cast<pulse::WaitOp>(op);
+    if (!drive && !wait) {
+      if (!mlir::isa<pulse::QuditAllocOp, pulse::GetDriveLineOp,
+                     mlir::func::ReturnOp>(&op) &&
+          !mlir::isPure(&op))
+        throw Unsupported("a source idle tile needs fixed drives and waits");
+      continue;
+    }
+    auto input = drive ? drive.getLine() : wait.getLine();
+    if (!result.root) {
+      result.root = input.getDefiningOp<pulse::GetDriveLineOp>();
+      if (!result.root || !result.root.getOthers().empty() ||
+          idleCarrier(result.root.getQudit()) != qudit)
+        throw Unsupported("a source idle tile needs its selected drive line");
+      line = result.root.getLine();
+      tone = result.root.getTone();
+    }
+    if (input != line)
+      throw Unsupported("a source idle tile needs a linear drive line");
+    const auto start = pulse::startCycles(&op);
+    const auto length = pulse::durationCycles(&op);
+    const auto end =
+        start && length ? checkedAdd(*start, *length) : std::nullopt;
+    if (!end || *start < result.duration || *length < 0 ||
+        op.hasAttr("pulse.variable_wait"))
+      throw Unsupported("a source idle tile needs fixed drives and waits");
+    result.duration = *end;
+    if (drive) {
+      if (*length == 0 || drive.getTone() != tone ||
+          op.hasAttr("phase_offset") || op.hasAttr("frame_phase_offset"))
+        throw Unsupported(
+            "a source idle tile needs the selected drive line's ordinary tone");
+      result.pulses.push_back({drive, *start, *end});
+      line = drive.getUpdatedLine();
+      tone = drive.getUpdatedTone();
+    } else {
+      line = wait.getUpdatedLine();
     }
   }
-  auto root = result ? result.getLine().getDefiningOp<pulse::GetDriveLineOp>()
-                     : pulse::GetDriveLineOp();
-  if (!root || !root.getOthers().empty() ||
-      idleCarrier(root.getQudit()) != qudit ||
-      result.getTone() != root.getTone() || result->hasAttr("phase_offset") ||
-      result->hasAttr("frame_phase_offset") ||
-      pulse::startCycles(result) != 0 ||
-      pulse::durationCycles(result).value_or(0) <= 0)
-    throw Unsupported(
-        "a source idle tile needs the selected drive line's ordinary tone");
+  if (result.pulses.empty())
+    throw Unsupported("a source idle tile needs at least one drive");
   return result;
 }
 
@@ -2863,14 +2903,13 @@ cqp_status cqp_module_splice_idle_drives(cqp_module module,
     for (const auto &input : inputs) {
       auto &donor = donors.emplace_back(loader::read(
           handle.context.get(), {input.bytecode, input.bytecode_size}, true));
-      auto drive =
-          idleSourceDonor(*donor, pulse::clockGHz(*candidate), input.qudit);
-      tiles.push_back({{input.site, input.occurrence, input.after != 0},
-                       input.qudit,
-                       drive,
-                       input.wait_before_cycles,
-                       input.wait_after_cycles,
-                       input.marker});
+      tiles.push_back(
+          {{input.site, input.occurrence, input.after != 0},
+           input.qudit,
+           idleSourceDonor(*donor, pulse::clockGHz(*candidate), input.qudit),
+           input.wait_before_cycles,
+           input.wait_after_cycles,
+           input.marker});
     }
     spliceIdleDrives(*candidate, tiles);
     mlir::PassManager verify(handle.context.get());

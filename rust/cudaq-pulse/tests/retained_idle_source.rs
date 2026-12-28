@@ -141,6 +141,15 @@ fn one(carrier: i64, _window_cycles: i64) -> BuildResult<()> {
     drive(&mut line, gaussian(40, 0.2, 10)?)
 }
 
+#[kernel]
+fn two(carrier: i64, _window_cycles: i64) -> BuildResult<()> {
+    let mut line = drive_line(&qudit(carrier)?)?;
+    wait(&mut line, 20)?;
+    drive(&mut line, gaussian(40, 0.2, 10)?)?;
+    wait(&mut line, 40)?;
+    drive(&mut line, gaussian(40, 0.2, 10)?)
+}
+
 #[test]
 fn a_forward_budget_refusal_keeps_the_other_resource_constrained_fills() {
     let target = ladder();
@@ -309,4 +318,69 @@ fn retained_idle_fills_keep_an_authored_drive_and_respect_a_second_loop() {
         ],
     );
     expect_drive_exposure(&loops.schedule, [(0, 80), (1, 80), (2, 0)]);
+}
+
+#[test]
+fn retained_idle_fills_preserve_waits_between_drives() {
+    let target = ladder();
+    let kernel = synced_waits(&target, 8, Extra::TrailingDrive).unwrap();
+    let options = CompileOptions {
+        schedule: Schedule::Asap,
+        ..CompileOptions::default()
+    };
+    let filled = compile_for_idle(&kernel, &options)
+        .unwrap()
+        .lower(&[Argument::Integer(1_000)])
+        .unwrap()
+        .replace_idle(
+            &target,
+            &IdleReplacement {
+                threshold_cycles: 200,
+                qudits: Some(&[0, 1]),
+                fill: Some(&two),
+                align: IdleAlign::Start,
+                leading: true,
+                trailing: true,
+            },
+        )
+        .unwrap();
+    expect_windows(
+        &filled.windows,
+        &[
+            (0, 0, 8_040, 1, "filled by two()"),
+            (
+                1,
+                0,
+                1_000,
+                7,
+                "left alone: its tone plays or changes at the start of the next round",
+            ),
+            (1, 7_000, 8_040, 1, "filled by two()"),
+        ],
+    );
+    expect_drive_exposure(&filled.schedule, [(0, 80), (1, 80), (2, 40)]);
+    let table = filled.schedule.events(-1).unwrap();
+    let mut drives: Vec<_> = table
+        .root_events()
+        .iter()
+        .filter(|event| event.operation() == Some("drive"))
+        .map(|event| {
+            (
+                event.qudit().unwrap(),
+                event.start().unwrap(),
+                event.duration_cycles().unwrap(),
+            )
+        })
+        .collect();
+    drives.sort_unstable();
+    assert_eq!(
+        drives,
+        [
+            (0, 20, 40),
+            (0, 100, 40),
+            (1, 7_020, 40),
+            (1, 7_100, 40),
+            (2, 8_000, 40)
+        ]
+    );
 }

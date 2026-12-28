@@ -479,13 +479,9 @@ impl SourceAttempt<'_, '_> {
                     false,
                 )?
             {
-                if fill.readout
-                    || fill.coupling_pair.is_some()
-                    || !fill.other_qudits.is_empty()
-                    || fill.pulses != 1
-                {
+                if fill.readout || fill.coupling_pair.is_some() || !fill.other_qudits.is_empty() {
                     return Err(IdleReplacementError::InvalidFill(
-                        "a retained source tile needs one ordinary drive",
+                        "a retained source tile needs fixed drives and waits on its own line",
                     ));
                 }
                 if let Some(terminal) = plan.terminal {
@@ -549,7 +545,7 @@ impl SourceAttempt<'_, '_> {
         schedule.loaded = None;
         schedule.clear_compiled_binding();
         if schedule.duration_cycles()? != self.duration
-            || !fill_executions_match(&changed, &windows)?
+            || !fill_executions_match(&changed, &windows, &recorded)?
         {
             return Ok(Err(TrialRefusal::Timing));
         }
@@ -653,7 +649,18 @@ fn same_authored_sites(original: &SiteTree, candidate: &SiteTree) -> bool {
     own.next().is_none()
 }
 
-fn fill_executions_match(tree: &SiteTree, windows: &[IdleWindow]) -> IdleResult<bool> {
+fn fill_executions_match(
+    tree: &SiteTree,
+    windows: &[IdleWindow],
+    recorded: &[(usize, RecordedFill)],
+) -> IdleResult<bool> {
+    let mut expected = vec![0; windows.len()];
+    for (index, fill) in recorded {
+        expected[*index] = windows[*index]
+            .rounds
+            .checked_mul(fill.pulses)
+            .ok_or_else(unsupported)?;
+    }
     let mut loops = Vec::<(usize, usize)>::new();
     let mut counts = vec![0_usize; windows.len()];
     for (index, site) in tree.sites.iter().enumerate() {
@@ -682,12 +689,5 @@ fn fill_executions_match(tree: &SiteTree, windows: &[IdleWindow]) -> IdleResult<
             counts[tile] = counts[tile].checked_add(count).ok_or_else(unsupported)?;
         }
     }
-    Ok(windows.iter().zip(counts).all(|(window, count)| {
-        count
-            == if window.status == IdleWindowStatus::Filled {
-                window.rounds
-            } else {
-                0
-            }
-    }))
+    Ok(counts == expected)
 }
