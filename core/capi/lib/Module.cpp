@@ -2867,8 +2867,7 @@ cqp_status cqp_module_splice_idle_drives(cqp_module module,
     auto &handle = require(module, "module");
     const auto inputs = inputSpan(drives, count, "source idle drives");
     for (const auto &drive : inputs) {
-      if (drive.size != sizeof(drive))
-        throw capi::AbiError("unsupported source idle drive input layout");
+      capi::checkFixedLayout(drive, "source idle drive");
       if (!drive.bytecode || !drive.bytecode_size || drive.qudit < 0 ||
           drive.site < -1 || drive.after > 1 ||
           (drive.site == -1 && (drive.occurrence || drive.after)))

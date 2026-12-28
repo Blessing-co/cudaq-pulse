@@ -173,8 +173,8 @@ CQP_API cqp_status cqp_module_insert_idle_fills(cqp_module module,
 /* Copy a prepared program and insert fixed drives and waits on one ordinary
  * drive line per fill, with their padding.
  * Apply the program's scheduling policy to the returned module separately.
- * All input buffers are borrowed for this call. Release *out with
- * cqp_module_free on success. */
+ * Set size to sizeof(cqp_idle_source_drive) on each drive. All input buffers
+ * are borrowed for this call. Release *out with cqp_module_free on success. */
 CQP_API cqp_status cqp_module_splice_idle_drives(
     cqp_module module, const cqp_idle_source_drive *drives, size_t count,
     cqp_module *out);
