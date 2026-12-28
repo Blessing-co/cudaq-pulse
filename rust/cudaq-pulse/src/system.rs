@@ -1647,7 +1647,6 @@ impl QuantumSystem {
     /// Replace the definitions after checking each callee.
     ///
     /// Use the compile target to serialize replacements on a registered system.
-    #[doc = include_str!("python_links/system/QuantumSystem/replace_mlir_definitions.md")]
     pub fn replace_mlir_definitions(
         &mut self,
         definitions: BTreeMap<String, String>,
