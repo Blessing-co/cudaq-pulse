@@ -13,6 +13,7 @@ use crate::{
     Detail, DetailCondition, Error, Pulse, PulseKind,
     compiler::waveform_samples,
     export::LineRole,
+    module::detail::timed::retry::{self, CheckScope, RetryError, RetryResult},
     system::{ControllerConfiguration, controller_ratio},
     target::line_carriers,
 };
@@ -48,7 +49,8 @@ impl Module {
         }
         let detail = self.summary_detail(true, true)?;
         let pulses = groups.pulses(&detail, outputs.lines.len());
-        let tones = groups.check_tones(self, &outputs.lines, &detail, &pulses)?;
+        let tones =
+            groups.check_tones(self, &outputs.lines, &detail, &pulses, CheckScope::Explicit)?;
         let [num, den] = if memory.is_some() {
             let controller_ghz = limits["clock_ghz"].as_f64().unwrap_or(clock_ghz);
             let rate = limits["sample_rate_ghz"].as_f64().unwrap_or(controller_ghz);
@@ -342,6 +344,7 @@ impl SharedGroups {
         outputs: &[SharedOutput],
         detail: &Detail,
         pulses: &[Vec<&Pulse>],
+        scope: CheckScope,
     ) -> Result<Vec<(usize, ToneCheck)>, Error> {
         let check_detail = |detail: &Detail, pulses: &[Vec<&Pulse>], expanded| {
             self.order
@@ -367,8 +370,9 @@ impl SharedGroups {
             return check_detail(detail, pulses, false);
         }
 
-        use crate::module::detail::timed::retry::{self, RetryError, RetryResult};
-        match retry::module_retry(module, |preview| timed::summarize(self, outputs, preview)) {
+        match retry::module_retry(module, scope, |preview| {
+            timed::summarize(self, outputs, preview)
+        }) {
             Ok(RetryResult::Summary(checked)) => Ok(checked),
             Ok(RetryResult::Full(full)) => {
                 let pulses = self.pulses(&full, outputs.len());
@@ -437,7 +441,13 @@ impl SharedOutputs {
         let detail = module.summary_detail(true, true)?;
         let pulses = groups.pulses(&detail, self.lines.len());
         let mut report = empty_report();
-        for (group, checked) in groups.check_tones(module, &self.lines, &detail, &pulses)? {
+        for (group, checked) in groups.check_tones(
+            module,
+            &self.lines,
+            &detail,
+            &pulses,
+            CheckScope::Configured,
+        )? {
             checked.append(&mut report, &self.lines[group]);
         }
         Ok(report.violations)

@@ -76,6 +76,12 @@ pub(in crate::module) enum RetryError {
     Budget(BigUint),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::module) enum CheckScope {
+    Explicit,
+    Configured,
+}
+
 impl fmt::Display for RetryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -105,6 +111,7 @@ fn refuse_past_budget(copies: BigUint) -> Result<(), RetryError> {
 }
 
 fn retry_shared_lines<T, F>(
+    scope: CheckScope,
     mut walk: impl FnMut(TimedSummary) -> Result<TimedDetail, Error>,
     mut summarize: impl FnMut(&TimedDetail) -> Result<SummaryDecision<T>, Error>,
     full: impl FnOnce() -> Result<F, Error>,
@@ -119,6 +126,7 @@ fn retry_shared_lines<T, F>(
     }
 
     let counts = walked_copies(&first.repeats);
+    let mut every = counts.all;
     let has_line_periods = first
         .repeats
         .iter()
@@ -133,22 +141,29 @@ fn retry_shared_lines<T, F>(
                 SummaryDecision::NeedsWalk => (),
                 SummaryDecision::Pending => return Ok(RetryResult::Pending),
             }
+            // Configured compilation accounts for each summary pass it tried.
+            if scope == CheckScope::Configured {
+                every = every.max(walked_copies(&common.repeats).all);
+            }
         }
     }
 
-    refuse_past_budget(counts.all)?;
+    refuse_past_budget(every)?;
     Ok(RetryResult::Full(full()?))
 }
 
 pub(in crate::module) fn module_retry<T>(
     module: &Module,
+    scope: CheckScope,
     summarize: impl FnMut(&TimedDetail) -> Result<SummaryDecision<T>, Error>,
 ) -> Result<RetryResult<T, Detail>, RetryError> {
     retry_shared_lines(
+        scope,
         |summary| module.timed_detail(summary),
         summarize,
-        // The last pass uses the same unrolled walk as Python's controller_program.
-        || module.summary_detail(false, true),
+        // The final pass uses the regular unrolled controller walk with a native
+        // event and round budget. Shared tone checks only read the timed rows.
+        || module.bounded_timing_replay().map(|(detail, _)| detail),
     )
 }
 
@@ -229,6 +244,7 @@ mod tests {
     fn refuses_over_budget_distinct_periods_before_retrying() {
         let mut walked = Vec::new();
         let error = retry_shared_lines(
+            CheckScope::Explicit,
             |mode| {
                 walked.push(mode);
                 Ok(summary(vec![repeat(
@@ -251,6 +267,7 @@ mod tests {
     fn retries_common_periods_before_the_full_budget_check() {
         let mut walked = Vec::new();
         let result = retry_shared_lines(
+            CheckScope::Explicit,
             |mode| {
                 walked.push(mode);
                 let mut repeats = vec![repeat(0..2, MAX_WALKED_COPIES as i64, Some(8))];
@@ -281,6 +298,7 @@ mod tests {
         for limit_delta in 0..=1 {
             let steps = RefCell::new(Vec::new());
             let result = retry_shared_lines(
+                CheckScope::Explicit,
                 |mode| {
                     steps.borrow_mut().push(mode);
                     if mode == TimedSummary::CommonPeriod {
@@ -325,6 +343,7 @@ mod tests {
         for expected in [RetryResult::Summary("compact"), RetryResult::Pending] {
             let mut calls = 0;
             let result = retry_shared_lines(
+                CheckScope::Explicit,
                 |mode| {
                     calls += 1;
                     assert_eq!(mode, TimedSummary::LinePeriods);
@@ -341,6 +360,34 @@ mod tests {
             .unwrap();
             assert_eq!(calls, 1);
             assert_eq!(result, expected);
+        }
+    }
+
+    #[test]
+    fn configured_replay_uses_the_larger_full_copy_count() {
+        for scope in [CheckScope::Explicit, CheckScope::Configured] {
+            let count = MAX_WALKED_COPIES + 1;
+            let result = retry_shared_lines(
+                scope,
+                |mode| {
+                    let repeats = match mode {
+                        TimedSummary::LinePeriods => vec![repeat(0..1, 2, None)],
+                        TimedSummary::CommonPeriod => vec![repeat(0..1, count as i64, Some(4))],
+                        TimedSummary::Full => unreachable!(),
+                    };
+                    Ok(summary(repeats))
+                },
+                |_| Ok(SummaryDecision::<()>::NeedsWalk),
+                || Ok("full"),
+            );
+            match scope {
+                CheckScope::Explicit => assert_eq!(result.unwrap(), RetryResult::Full("full")),
+                CheckScope::Configured => {
+                    assert!(
+                        matches!(result, Err(RetryError::Budget(copies)) if copies == BigUint::from(count))
+                    );
+                }
+            }
         }
     }
 }

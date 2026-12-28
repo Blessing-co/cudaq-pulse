@@ -514,6 +514,19 @@ mod tests {
         let common = module.timed_detail(TimedSummary::CommonPeriod).unwrap();
         assert!(common.repeats.is_empty());
         assert_eq!(common, module.timed_detail(TimedSummary::Full).unwrap());
+        let regular = module.summary_detail(false, true).unwrap();
+        let (bounded, _) = module.bounded_timing_replay().unwrap();
+        assert_eq!(bounded.pulses.len(), regular.pulses.len());
+        for (bounded, regular) in bounded.pulses.iter().zip(&regular.pulses) {
+            assert_eq!(bounded.kind, regular.kind);
+            assert_eq!(bounded.index, regular.index);
+            assert_eq!(bounded.line, regular.line);
+            assert_eq!(bounded.qudit, regular.qudit);
+            assert_eq!(bounded.iteration, regular.iteration);
+            assert_eq!(bounded.conditions, regular.conditions);
+            assert_eq!(bounded.start_cycles, regular.start_cycles);
+            assert_eq!(bounded.duration_cycles, regular.duration_cycles);
+        }
     }
 
     #[test]

@@ -791,7 +791,7 @@ impl Module {
 
     fn detail_with_flags(&self, flags: u32) -> Result<Detail, Error> {
         let (raw, storage) = self.native_detail(flags)?;
-        copy_detail(&raw, &storage, flags & sys::CQP_DETAIL_SEGMENTS != 0)
+        copy_detail(&raw, &storage, flags)
     }
 
     pub(crate) fn bounded_timing_replay(&self) -> Result<(Detail, Vec<Segment>), Error> {
@@ -808,7 +808,7 @@ impl Module {
             )
         };
         let segments = super::timing::copy_segments(&strings, rows)?;
-        let detail = copy_detail(&raw, &storage, true)?;
+        let detail = copy_detail(&raw, &storage, sys::CQP_DETAIL_BOUNDED_REPLAY)?;
         Ok((detail, segments))
     }
 
@@ -885,11 +885,9 @@ impl Module {
     }
 }
 
-fn copy_detail(
-    raw: &sys::cqp_detail_table,
-    storage: &Buffer,
-    segments: bool,
-) -> Result<Detail, Error> {
+fn copy_detail(raw: &sys::cqp_detail_table, storage: &Buffer, flags: u32) -> Result<Detail, Error> {
+    let segments = flags & (sys::CQP_DETAIL_SEGMENTS | sys::CQP_DETAIL_BOUNDED_REPLAY) != 0;
+    let has_waveforms = flags & sys::CQP_DETAIL_BOUNDED_REPLAY == 0;
     let event_segments = if segments {
         // SAFETY: The native detail puts one segment number per event in storage.
         unsafe { storage.column(raw.segments, raw.count, OPERATION)? }.to_vec()
@@ -1036,7 +1034,9 @@ fn copy_detail(
             continue;
         };
         let waveform = waveform_index(envelopes[index], waveforms.len())?;
-        if let Some(runtime) = expression_index(runtime_indices[index], runtime_values.len())? {
+        if let Some(runtime) = expression_index(runtime_indices[index], runtime_values.len())?
+            && has_waveforms
+        {
             let operands = section(runtime_operands, runtime_values[runtime].waveform)?;
             if !operands.is_empty() {
                 let waveform =
