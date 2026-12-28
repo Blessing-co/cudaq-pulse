@@ -276,6 +276,7 @@ counted_functions! {
     ) -> cqp_status;
     pub fn cqp_module_link_names(source: cqp_module, out: *mut cqp_link_name_table) -> cqp_status;
     pub fn cqp_context_acquire(out: *mut cqp_context) -> cqp_status;
+    pub fn cqp_context_acquire_private(out: *mut cqp_context) -> cqp_status;
     pub fn cqp_context_release(context: cqp_context);
     pub fn cqp_module_build_packed(
         context: cqp_context,

@@ -43,13 +43,14 @@ struct compile_gate {
 
 struct compile_worker {
   struct compile_gate *gate;
+  cqp_status (*acquire)(cqp_context *);
   int64_t cycles;
 };
 
 static void *build_and_schedule(void *data) {
   const struct compile_worker *worker = data;
   cqp_context context = NULL;
-  assert(cqp_context_acquire(&context) == CQP_OK);
+  assert(worker->acquire(&context) == CQP_OK);
 
   // Both leases exist before either worker can enter the compiler.
   struct compile_gate *gate = worker->gate;
@@ -116,11 +117,11 @@ static void *build_and_schedule(void *data) {
   return NULL;
 }
 
-static void check_concurrent_builds(void) {
+static void check_concurrent_builds(cqp_status (*acquire)(cqp_context *)) {
   struct compile_gate gate = {PTHREAD_MUTEX_INITIALIZER,
                               PTHREAD_COND_INITIALIZER, 0};
-  struct compile_worker left = {&gate, 32};
-  struct compile_worker right = {&gate, 64};
+  struct compile_worker left = {&gate, acquire, 32};
+  struct compile_worker right = {&gate, acquire, 64};
   pthread_t threads[2];
   assert(pthread_create(&threads[0], NULL, build_and_schedule, &left) == 0);
   assert(pthread_create(&threads[1], NULL, build_and_schedule, &right) == 0);
@@ -192,7 +193,7 @@ static void check_scheduled_cpu_simulation(void) {
                                          .max_readouts = 1};
   cqp_context context = NULL;
   cqp_module module = NULL;
-  assert(cqp_context_acquire(&context) == CQP_OK);
+  assert(cqp_context_acquire_private(&context) == CQP_OK);
   assert(cqp_module_build_packed(context, words, sizeof(words) / sizeof(*words),
                                  &inputs, &module) == CQP_OK);
   cqp_context_release(context);
@@ -1669,7 +1670,8 @@ static void check_source_idle_drive_splice(void) {
 
 int main(void) {
   check_modules();
-  check_concurrent_builds();
+  check_concurrent_builds(cqp_context_acquire);
+  check_concurrent_builds(cqp_context_acquire_private);
   check_dense_cpu_simulation();
   check_scheduled_cpu_simulation();
   check_gpu_runtime_bounds();
