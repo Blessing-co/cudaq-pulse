@@ -216,13 +216,25 @@
     "status": "pending"
   },
   "cudaq_pulse._idle_fills.LeftAloneError": {
-    "status": "pending"
+    "status": "done",
+    "rust": [
+      {
+        "path": "cudaq_pulse::compiler::IdleWindowStatus::ReadoutDoesNotFit",
+        "test": "rust/cudaq-pulse/tests/exposure.rs::active_reset_leaves_short_windows_and_unavailable_readout_lines_alone"
+      }
+    ]
   },
   "cudaq_pulse._idle_fills._LaneGapError": {
     "status": "pending"
   },
   "cudaq_pulse._idle_reads.NotPlainError": {
-    "status": "pending"
+    "status": "done",
+    "rust": [
+      {
+        "path": "cudaq_pulse::compiler::Scheduled::replace_idle",
+        "test": "rust/cudaq-pulse/tests/exposure.rs::active_reset_idle_fill_matches_python_schedule_and_outcomes"
+      }
+    ]
   },
   "cudaq_pulse._idle_reads._ProbedError": {
     "status": "pending"

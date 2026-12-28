@@ -362,6 +362,7 @@ fn parity_value_symbols() {
     let _ = cudaq_pulse::compiler::IdleWindow::result;
     let _ = cudaq_pulse::compiler::IdleWindow::rounds;
     let _ = cudaq_pulse::compiler::IdleWindowStatus::EmptyFill;
+    let _ = cudaq_pulse::compiler::IdleWindowStatus::ReadoutDoesNotFit;
     let _ = cudaq_pulse::compiler::Scheduled::classical_manifest;
     let _ = cudaq_pulse::compiler::Scheduled::clocks;
     let _ = cudaq_pulse::compiler::Scheduled::controller_usage_with_costs;
@@ -373,6 +374,7 @@ fn parity_value_symbols() {
     let _ = cudaq_pulse::compiler::Scheduled::mlir;
     let _ = cudaq_pulse::compiler::Scheduled::program_starts;
     let _ = cudaq_pulse::compiler::Scheduled::programs;
+    let _ = cudaq_pulse::compiler::Scheduled::replace_idle;
     let _ = cudaq_pulse::compiler::Scheduled::replace_idle_rules;
     let _ = cudaq_pulse::compiler::Scheduled::rescheduled;
     let _ = cudaq_pulse::compiler::Scheduled::rescheduled_for_line_delays;
