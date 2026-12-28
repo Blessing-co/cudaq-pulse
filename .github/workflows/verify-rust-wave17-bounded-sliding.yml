@@ -1,0 +1,77 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+name: Verify bounded sliding lanes and C detail at ABI 0.59
+
+on:
+  push:
+    branches: [verify/rust-wave17-bounded-sliding]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    concurrency:
+      group: pulse-rust-staging-native-4
+      queue: max
+    env:
+      CANDIDATE: 69d9f7dd08dbf4ce389d492f41363b247fe95213
+      ABI_BASE: 6dc53986d2cc7073bd3cc341a527fb0a32d492dc
+      CUDAQ_PULSE_BUILD_DIR: ${{ github.workspace }}/build/dev
+      CMAKE_BUILD_PARALLEL_LEVEL: '4'
+      CARGO_BUILD_JOBS: '4'
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Select the exact candidate
+        run: |
+          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
+          git checkout --detach "$CANDIDATE"
+          test "$(git rev-parse HEAD^)" = "$ABI_BASE"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: '3.12'
+      - run: uv sync --locked --only-group build
+      - uses: ./.github/actions/mlir-toolchain
+      - uses: ./.github/actions/ccache
+        with:
+          step: setup
+          key: linux-x86_64-py3.12
+          save: 'false'
+      - name: Build the timed-walk C library
+        run: |
+          uv run --no-sync cmake --preset dev \
+            -DCUDAQ_PULSE_BUILD_CAPI=ON -DCUDAQ_PULSE_BUILD_PYTHON=OFF \
+            -DCUDAQ_PULSE_BUILD_OPT=OFF -DCUDAQ_PULSE_BUILD_TESTS=OFF
+          uv run --no-sync cmake --build build/dev --target cudaq_pulse_c
+      - name: Run direct C detail checks and compare exports
+        run: |
+          cc -std=gnu11 -I core/capi/include test/CAPI/module.c \
+            -pthread -L build/dev/core/capi -lcudaq_pulse_c -lm \
+            -Wl,-rpath,"$GITHUB_WORKSPACE/build/dev/core/capi" -o "$RUNNER_TEMP/cqp-module-test"
+          "$RUNNER_TEMP/cqp-module-test"
+          uv run --no-sync python tools/check-capi-abi.py \
+            --base "$ABI_BASE" build/dev/core/capi/libcudaq_pulse_c.so
+      - name: Verify bounded sliding, the owned reader, and typed callbacks
+        working-directory: rust
+        run: |
+          cargo test --locked -p cudaq-pulse --features linked-backends --lib module::detail::timed
+          cargo test --locked -p cudaq-pulse --features linked-backends --lib compiler::schedule_summary::sliding
+          cargo test --locked -p cudaq-pulse --features linked-backends --test fixed_bit_host --test system_name_layout_replacement --test emulation
+          cargo test --locked -p cudaq-pulse --doc fixed
+          cargo run --locked -p cudaq-pulse-docs-snippets --example user_guide--classical_calls
+      - name: Check Rust 1.88 and pinned Clippy
+        if: ${{ !cancelled() }}
+        working-directory: rust
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo clippy --locked -p cudaq-pulse --no-default-features -- -D warnings
+          rustup toolchain install 1.88.0 --profile minimal
+          CUDAQ_PULSE_SYS_NO_LINK=1 CARGO_TARGET_DIR="$RUNNER_TEMP/rust-msrv" cargo +1.88.0 check --locked --workspace --all-targets --all-features
