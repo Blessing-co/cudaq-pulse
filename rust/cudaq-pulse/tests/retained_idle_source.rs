@@ -5,8 +5,8 @@
 
 use cudaq_pulse::{
     Argument, BuildResult, CompileOptions, ErrorCode, ErrorKind, EventKind, IdleAlign,
-    IdleReplacement, IdleReplacementError, IdleWindow, LoopMode, Schedule, Scheduled, Target,
-    compile_for_idle, kernel, system::QuantumSystem,
+    IdleReplacement, IdleReplacementError, IdleWindow, IrLevel, LoopMode, Schedule, Scheduled,
+    Target, compile_for_idle, kernel, system::QuantumSystem,
 };
 
 const UNCOMPARED: &str = "left alone: with it filled the schedule lists the rounds of the kernel's loops in loops of another shape, and whether an operation moved was not checked: the kernel's operations run more than 65536 times, the most that are compared one by one";
@@ -151,13 +151,17 @@ fn two(carrier: i64, _window_cycles: i64) -> BuildResult<()> {
 }
 
 #[kernel]
-fn steady_gap() -> BuildResult<()> {
+fn steady_gap(other_drives: bool) -> BuildResult<()> {
     let mut first = drive_line(&qudit(0)?)?;
     let mut second = drive_line(&qudit(1)?)?;
     repeat(0..32, LoopMode::Recorded, {
         drive(&mut first, square(40, 0.1)?)?;
         sync(&mut first, &mut second)?;
-        drive(&mut second, square(200, 0.2)?)?;
+        if other_drives {
+            drive(&mut second, square(200, 0.2)?)?;
+        } else {
+            wait(&mut second, 200)?;
+        }
         sync(&mut first, &mut second)?;
     })?;
     drive(&mut first, square(40, 0.2)?)
@@ -401,7 +405,7 @@ fn retained_idle_fills_preserve_waits_between_drives() {
 #[test]
 fn steady_idle_fills_keep_each_drive_train_compact() {
     let target = ladder();
-    let kernel = steady_gap(&target).unwrap();
+    let kernel = steady_gap(&target, true).unwrap();
     let options = CompileOptions {
         schedule: Schedule::Asap,
         ..CompileOptions::default()
@@ -438,4 +442,50 @@ fn steady_idle_fills_keep_each_drive_train_compact() {
         .collect();
     assert_eq!(starts, [0, 60, 140]);
     assert_eq!(filled.schedule.duration_cycles().unwrap(), 7_720);
+}
+
+#[test]
+fn steady_idle_fills_use_the_resource_constrained_policy_for_each_window() {
+    const LANES: &str = "left alone: its fill would move another operation under this schedule policy's drive lanes";
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tests/parity/idle_replacement.json")).unwrap();
+    let one_lane = fixture["drive_lane_cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["lanes"] == 1)
+        .unwrap();
+    let target = Target::from_json(one_lane["target"].to_string()).unwrap();
+    let rule = IdleReplacement {
+        threshold_cycles: 200,
+        qudits: Some(&[0]),
+        fill: Some(&two),
+        align: IdleAlign::Start,
+        ..IdleReplacement::default()
+    };
+    for schedule in [Schedule::Rcp, Schedule::AlapRcp] {
+        let options = CompileOptions {
+            schedule,
+            ..CompileOptions::default()
+        };
+        for (other_drives, result, exposure) in [
+            (true, LANES, [(0, 1_320), (1, 6_400), (2, 0)]),
+            (false, "filled by two()", [(0, 3_880), (1, 0), (2, 0)]),
+        ] {
+            let kernel = steady_gap(&target, other_drives).unwrap();
+            let authored = compile_for_idle(&kernel, &options)
+                .unwrap()
+                .lower(&[])
+                .unwrap();
+            let outcome = authored.replace_idle(&target, &rule).unwrap();
+            expect_windows(&outcome.windows, &[(0, 40, 240, 32, result)]);
+            expect_drive_exposure(&outcome.schedule, exposure);
+            if other_drives {
+                assert_eq!(
+                    outcome.schedule.mlir(IrLevel::Pulse).unwrap(),
+                    authored.mlir(IrLevel::Pulse).unwrap()
+                );
+            }
+        }
+    }
 }

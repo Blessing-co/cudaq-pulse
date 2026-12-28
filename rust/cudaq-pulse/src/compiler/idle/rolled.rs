@@ -448,30 +448,32 @@ pub(super) fn replace<'a>(
     rule_for: impl Fn(i64) -> Option<&'a IdleReplacement<'a>>,
 ) -> IdleResult<IdleOutcome> {
     let sample = Sample::new(original, |qudit| rule_for(qudit).is_some())?;
-    // A fill for a transient prefix or a steady suffix needs a placement
-    // scope smaller than the whole retained loop.
-    if sample
+    // The timed insertion assumes each drive line can retain its own lane.
+    // With shared lanes or a switch penalty, schedule a candidate from source.
+    let drive_lines = original
+        .lines
+        .iter()
+        .filter(|line| line.role == SiteLineRole::Drive);
+    let enough_lanes = usize::try_from(scheduled.schedule.max_drives)
+        .is_ok_and(|lanes| lanes >= drive_lines.clone().count());
+    let lanes_allow_fill = !matches!(scheduled.schedule.policy, "rcp" | "alap_rcp")
+        || (enough_lanes && scheduled.schedule.switch_penalty == 0);
+    let needs_loop_placement = sample
         .loops
         .values()
-        .any(|bounds| bounds.first_steady_round != 0)
-    {
+        .any(|bounds| bounds.first_steady_round != 0);
+    let needs_lane_placement = !lanes_allow_fill
+        && scheduled.prepared_idle_source().is_some()
+        && drive_lines
+            .filter_map(|line| line.carrier)
+            .any(|qudit| rule_for(qudit).is_some_and(|rule| rule.fill.is_some()));
+    if needs_loop_placement || needs_lane_placement {
         return source::replace(
             scheduled, target, original, &sample, duration, threshold, rule_for,
         );
     }
     let (starts, ends) = boundaries(&sample.tree)?;
     let syncs = super::line_syncs(&sample.tree, SiteLineRole::Drive)?;
-    // The native insertion keeps authored timing fixed. Under a lane policy,
-    // every drive line must be able to keep a lane without a switch penalty.
-    let drive_lines = original
-        .lines
-        .iter()
-        .filter(|line| line.role == SiteLineRole::Drive)
-        .count();
-    let enough_lanes =
-        usize::try_from(scheduled.schedule.max_drives).is_ok_and(|lanes| lanes >= drive_lines);
-    let lanes_allow_fill = !matches!(scheduled.schedule.policy, "rcp" | "alap_rcp")
-        || (enough_lanes && scheduled.schedule.switch_penalty == 0);
     let mut windows = Vec::new();
     let mut recorded = Vec::new();
     let mut grouped = SampledGaps::default();
