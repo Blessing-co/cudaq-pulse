@@ -524,6 +524,23 @@ mod tests {
     use std::mem::size_of_val;
 
     #[test]
+    fn retained_round_diagnostics() {
+        for case in [
+            CompilationCase::DriftingNest,
+            CompilationCase::KeptRequests,
+            CompilationCase::KeptRetunes,
+        ] {
+            eprintln!("CASE {case:?}");
+            let prepared = PreparedCompilation {
+                case,
+                target: case.target(),
+            };
+            let schedule = prepared.run_one();
+            eprintln!("DURATION {}", schedule.duration_cycles().unwrap());
+        }
+    }
+
+    #[test]
     fn compile_matches_python_packed_and_program_sizes() {
         let reference: Value =
             serde_json::from_str(include_str!("../fixtures/compile.json")).unwrap();

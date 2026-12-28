@@ -42,8 +42,10 @@
 #include "cudaq-pulse/Analysis/DiagnosticCode.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/SmallString.h"
 #include "llvm/Support/CheckedArithmetic.h"
 #include "llvm/Support/ErrorHandling.h"
+#include "llvm/Support/raw_ostream.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
@@ -59,6 +61,7 @@
 #include "llvm/ADT/SmallBitVector.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <functional>
 #include <limits>
@@ -240,6 +243,14 @@ static bool testJumpChecks() {
   return on;
 }
 
+/// Test only: report why each attempted jump's check round was rejected.
+static const bool testJumpReasons =
+    std::getenv("CUDAQ_PULSE_TEST_JUMP_REASONS") != nullptr;
+static const bool testForwardAdmission =
+    std::getenv("CUDAQ_PULSE_TEST_FORWARD_ADMISSION") != nullptr;
+using ForwardAdmission = std::map<llvm::StringRef, int64_t>;
+static thread_local std::map<int64_t, ForwardAdmission> forwardAdmission;
+
 /// Test only: under CUDAQ_PULSE_TEST_COUNT_SKIPS, read once as the library
 /// loads, how many times the passes left rounds of a loop out in the
 /// function scheduled (a steady loop extrapolated, a jump, a LaneCycle's or
@@ -247,6 +258,7 @@ static bool testJumpChecks() {
 static const bool testCountSkips =
     std::getenv("CUDAQ_PULSE_TEST_COUNT_SKIPS") != nullptr;
 static thread_local int64_t skipCount = 0;
+static thread_local std::map<int64_t, std::array<int64_t, 4>> roundCounts;
 static void noteSkip() {
   if (testCountSkips) [[unlikely]]
     ++skipCount;
@@ -7673,7 +7685,13 @@ private:
                                  llvm::ArrayRef<const RoundPace *> run,
                                  llvm::MutableArrayRef<int64_t> carried,
                                  llvm::MutableArrayRef<int64_t> bounds,
-                                 llvm::MutableArrayRef<int64_t> links = {}) {
+                                 llvm::MutableArrayRef<int64_t> links = {},
+                                 ForwardAdmission *admission = nullptr) {
+    auto reject = [&](llvm::StringRef reason) -> std::optional<Jump> {
+      if (admission)
+        ++(*admission)[reason];
+      return std::nullopt;
+    };
     const int64_t n = static_cast<int64_t>(run.size());
     const RoundPace &pace = *run.back();
     // How many whole runs fit before the last round.
@@ -7688,17 +7706,20 @@ private:
           llvm::ArrayRef(cover.outer).take_front(depth) == outer) {
         int64_t back = sign * (k - cover.outer[depth]);
         if (back >= 0 && back <= n)
-          return std::nullopt;
+          return reject("nested-cover");
       }
     auto periods =
         std::make_shared<llvm::DenseMap<mlir::Operation *, int64_t>>();
-    if (!roundsMoved(loop, k - sign, k, periods.get(), nullptr, sign) ||
-        periods->empty() || !onePeriodPerLine(*periods))
-      return std::nullopt;
+    if (!roundsMoved(loop, k - sign, k, periods.get(), nullptr, sign))
+      return reject("sample-period");
+    if (periods->empty())
+      return reject("no-sample-periods");
+    if (!onePeriodPerLine(*periods))
+      return reject("line-period");
     for (int64_t i = 1; i < n; ++i)
       if (!roundsMoved(loop, k - sign * (i + 1), k - sign * i, nullptr,
                        periods.get(), sign))
-        return std::nullopt;
+        return reject("run-phase-period");
     // How a whole run moves each time: the paces of its rounds together (a
     // run of one round, its pace).
     const PaceOfLanes &more = pace.more();
@@ -7863,7 +7884,7 @@ private:
     copies = rounds / n;
     rounds = copies * n;
     if (copies < 1)
-      return std::nullopt;
+      return reject(shortOf ? "crossing-before-first-jump" : "no-room");
     // `time` moved on by `count` times `move`, in `out`: false where that
     // is past 2**63 or reaches kNever either way. kNever stays as it is.
     // `count` times: whole runs (`copies`), or rounds.
@@ -7950,6 +7971,21 @@ private:
     return Jump{k, to, to + sign, *run.front(), std::move(periods), shortOf, n};
   }
 
+  [[gnu::cold, gnu::noinline]] static void
+  traceJumpRejection(const Jump &jump, mlir::scf::ForOp loop, int64_t sign,
+                     llvm::StringRef reason) {
+    llvm::SmallString<192> message;
+    llvm::raw_svector_ostream out(message);
+    out << "JUMP_REJECT direction=" << (sign > 0 ? "forward" : "backward")
+        << " trips=" << pulse::constantTripCount(loop).value_or(-1)
+        << " run=" << jump.run << " from=" << jump.from << " to=" << jump.to
+        << " check=" << jump.check << " reason=" << reason;
+    if (auto function = loop->getParentOfType<mlir::func::FuncOp>())
+      out << " function=" << function.getSymName();
+    out << '\n';
+    llvm::errs() << message.str();
+  }
+
   /// Whether round `jump.check`, which took the carried values from
   /// `before` to `after` and the timelines' bounds from `boundsBefore` to
   /// `bounds`, moved them and started every op as the paces of the jump
@@ -7962,29 +7998,36 @@ private:
                 const LaneState *lanesBefore,
                 llvm::ArrayRef<int64_t> linksBefore = {},
                 llvm::ArrayRef<int64_t> links = {}) {
+    auto reject = [&](llvm::StringRef reason) {
+      if (testJumpReasons) [[unlikely]]
+        traceJumpRejection(jump, loop, sign, reason);
+      return false;
+    };
     // Under resources, the lanes too, each by its pace, with their owners.
     if (!jump.pace.more().laneMoves.empty()) {
       auto lanes = lanesBefore
                        ? lanePaceOf(*lanesBefore, sign, jump.pace.more().byTime)
                        : std::nullopt;
       if (!lanes || *lanes != jump.pace.more().laneMoves)
-        return false;
+        return reject("lane-pace");
     }
     // And the links' times.
     if (!jump.pace.more().linkMoves.empty()) {
       auto moves = linkPaceOf(linksBefore, links, sign);
       if (!moves || *moves != jump.pace.more().linkMoves)
-        return false;
+        return reject("link-pace");
     }
     for (auto [was, now, move] : llvm::zip(before, after, jump.pace.moves))
       if (now - was != move)
-        return false;
+        return reject("carried-pace");
     for (auto [now, was, move] :
          llvm::zip(bounds, boundsBefore, jump.pace.boundMoves))
       if (now - was != move)
-        return false;
-    return roundsMoved(loop, jump.to, jump.check, nullptr, jump.periods.get(),
-                       sign);
+        return reject("boundary-pace");
+    if (!roundsMoved(loop, jump.to, jump.check, nullptr, jump.periods.get(),
+                     sign))
+      return reject("operation-period");
+    return true;
   }
 
   /// Whether a round after a jump that stopped short (`pace`) moved the
@@ -10006,9 +10049,13 @@ private:
   addLanesAndLinks(RoundPace &pace, const LaneState *lanesBefore,
                    const std::optional<llvm::SmallVector<int64_t>> &lastMargins,
                    llvm::ArrayRef<int64_t> margins, const LoopLinks *links,
-                   llvm::ArrayRef<int64_t> linksBefore, int64_t sign) {
-    if (!lastMargins || lastMargins->size() != margins.size())
+                   llvm::ArrayRef<int64_t> linksBefore, int64_t sign,
+                   ForwardAdmission *admission = nullptr) {
+    if (!lastMargins || lastMargins->size() != margins.size()) {
+      if (admission)
+        ++(*admission)["margin-shape"];
       return false;
+    }
     auto more = std::make_shared<PaceOfLanes>();
     if (resources.enabled) {
       // Lanes are taken in order of time, or lane by lane, as the pass has
@@ -10016,14 +10063,20 @@ private:
       more->byTime = lanesByTime();
       auto lanes = lanesBefore ? lanePaceOf(*lanesBefore, sign, more->byTime)
                                : std::nullopt;
-      if (!lanes)
+      if (!lanes) {
+        if (admission)
+          ++(*admission)["lane-pace"];
         return false;
+      }
       more->laneMoves = std::move(*lanes);
     }
     if (links) {
       auto moves = linkPaceOf(linksBefore, linkTimes(*links, sign), sign);
-      if (!moves)
+      if (!moves) {
+        if (admission)
+          ++(*admission)["link-pace"];
         return false;
+      }
       more->linkMoves = std::move(*moves);
       more->linkSlots = linkSlotsOf(*links);
     }
@@ -10042,14 +10095,16 @@ private:
                 llvm::ArrayRef<const RoundPace *> run,
                 llvm::MutableArrayRef<int64_t> carried,
                 llvm::MutableArrayRef<int64_t> bounds, const LoopLinks &links,
-                int64_t last, int64_t sign) {
+                int64_t last, int64_t sign,
+                ForwardAdmission *admission = nullptr) {
     llvm::SmallVector<int64_t> times = linkTimes(links, sign);
     // Inside a loop around that moves the slots (moveSlots), what the
     // rounds jumped over left in them is noted as taken.
     llvm::SmallVector<int64_t> before;
     if (slotRounds > 1) [[unlikely]]
       before = times;
-    auto made = jumpRounds(loop, k, last, sign, run, carried, bounds, times);
+    auto made =
+        jumpRounds(loop, k, last, sign, run, carried, bounds, times, admission);
     if (!made)
       return made;
     setLinkTimes(links, times, sign);
@@ -11728,6 +11783,29 @@ private:
                        (!unjumped || !unjumped->contains(loop)) &&
                        !loopFacts.blocks;
     bool jumpOverLinks = mayJumpHere && !links.empty();
+    ForwardAdmission *admission = nullptr;
+    if (testForwardAdmission && classical && !links.empty()) [[unlikely]] {
+      admission = &forwardAdmission[count];
+      ++(*admission)["loops"];
+      if (mayJumpHere)
+        ++(*admission)["admitted"];
+      else if (walkAll || !mayJump)
+        ++(*admission)["walk-mode"];
+      else if (Gridded)
+        ++(*admission)["gridded"];
+      else if (!mayJumpForwardLinks)
+        ++(*admission)["policy"];
+      else if (loopFacts.runTime || tonesWait)
+        ++(*admission)["variable-timing"];
+      else if (resources.enabled && loopFacts.calls)
+        ++(*admission)["calls-under-resources"];
+      else if (count < kFewestJumped)
+        ++(*admission)["short-loop"];
+      else if (loopFacts.blocks)
+        ++(*admission)["schedule-block"];
+      else
+        ++(*admission)["previous-rejection"];
+    }
     RecentPaces lastPaces;
     if (!links.empty()) [[unlikely]]
       lastPaces.oneSlotLink = oneSlotLink(links);
@@ -11747,6 +11825,8 @@ private:
     std::optional<Jump> jump;
     int64_t jumpTries = kJumpTries, crossings = 0, failedJumps = 0;
     bool jumped = false;
+    if (testCountSkips)
+      roundCounts[count][0] += count;
     for (int64_t k = 0; k < count; ++k) {
       iteration.back() = k;
       if constexpr (Gridded) {
@@ -11817,6 +11897,8 @@ private:
                             (!grouped || groups);
       if (watchingGroups) [[unlikely]]
         marginWatch.push_back(&groupMargins);
+      if (testCountSkips)
+        ++roundCounts[count][1];
       mlir::LogicalResult simulatedRound = forwardBlock(*loop.getBody());
       if (watchingGroups) [[unlikely]]
         marginWatch.pop_back();
@@ -11868,12 +11950,24 @@ private:
         if (kinds[i] == Carried::Timed ||
             (kinds[i] == Carried::Tone && next[i] != carried[i]))
           bounded = bounded && next[i] >= outsideOf[i];
+      const bool withinCarriedBounds = bounded;
       // Each reader of a value from a readout as far apart from its latest
       // as in the round before: one may still be at a readout from before
       // the loop.
       if (!outcomes.empty())
         bounded = bounded && llvm::equal(offsets, nextOffsets);
       steady = steady && bounded;
+      if (admission) [[unlikely]] {
+        ++(*admission)["rounds"];
+        (*admission)["uniform"] += shifted;
+        (*admission)["repeated-uniform"] += repeated;
+        (*admission)["held-slots-repeat"] +=
+            repeated && slotsMoved(links, slotsBefore, false,
+                                   [&](auto) { return shift; });
+        (*admission)["steady"] += steady;
+        (*admission)["carried-floor"] += !withinCarriedBounds;
+        (*admission)["outcome-offset"] += withinCarriedBounds && !bounded;
+      }
       // Past their tries, a LaneCycle stands in for the lanes' part of the
       // test only: it is told the shift only when every other part holds.
       if (resources.enabled && !steady && laneTries <= 0) {
@@ -12124,6 +12218,18 @@ private:
           bool kept = bounded && waitEnds == waitEndsBefore &&
                       heldFloors == heldFloorsBefore &&
                       heldEnds == heldEndsBefore;
+          if (!kept && testJumpReasons) [[unlikely]] {
+            llvm::StringRef reason = "held-end";
+            if (!withinCarriedBounds)
+              reason = "carried-floor";
+            else if (!bounded)
+              reason = "outcome-offset";
+            else if (waitEnds != waitEndsBefore)
+              reason = "wait-end";
+            else if (heldFloors != heldFloorsBefore)
+              reason = "held-floor";
+            traceJumpRejection(*jump, loop, 1, reason);
+          }
           if (!kept ||
               !jumpHeld(*jump, loop, previous, carried, floors, floorsBefore, 1,
                         jumpLanes ? &*jumpLanes : nullptr, jumpLinks,
@@ -12196,26 +12302,40 @@ private:
           // which a round after it does not repeat (paceOf).
           std::optional<RoundPace> pace;
           if (k > 0 && !shifted && bounded && waitEnds == waitEndsBefore &&
-              heldFloors == heldFloorsBefore && heldEnds == heldEndsBefore)
+              heldFloors == heldFloorsBefore && heldEnds == heldEndsBefore) {
             pace = paceOf(previous, carried, kinds, floors, floorsBefore, 1);
+            if (admission && !pace)
+              ++(*admission)["carried-pace"];
+          } else if (admission && k > 0 && !shifted && bounded) {
+            ++(*admission)["changed-held-times"];
+          }
           if (pace && (resources.enabled || jumpOverLinks)) [[unlikely]]
             if (!addLanesAndLinks(
                     *pace, jumpLanes ? &*jumpLanes : nullptr, lastMargins,
-                    margins, jumpOverLinks ? &links : nullptr, jumpLinks, 1))
+                    margins, jumpOverLinks ? &links : nullptr, jumpLinks, 1,
+                    admission))
               pace.reset();
           int64_t run = 0;
           if (pace)
             run = notePace(lastPaces, std::move(*pace), loop, count, jumpTries);
           else
             lastPaces.reset();
+          if (admission) [[unlikely]] {
+            (*admission)["recorded-paces"] += pace.has_value();
+            (*admission)["repeated-pace"] += run > 0;
+          }
           int64_t last = count - 1 - (jumpOverLinks ? runMargin(run) : 0);
           if (run > 0 && jumpTries > 0 && runFits(run, last - k)) {
+            if (admission)
+              ++(*admission)["jump-attempts"];
             if (auto made =
                     jumpOverLinks
                         ? jumpWithLinks(loop, k, lastPaces.last(run), carried,
-                                        floors, links, last, 1)
+                                        floors, links, last, 1, admission)
                         : jumpRounds(loop, k, last, 1, lastPaces.last(run),
                                      carried, floors)) {
+              if (admission)
+                ++(*admission)["jumps-made"];
               --jumpTries;
               jump = std::move(made);
               jumped = true;
@@ -12422,6 +12542,12 @@ private:
         !Stated && resources.enabled && mayRegroup && loopFacts.calls;
     llvm::SmallVector<LaneState, 0> laneHistory;
     LoopLinks links = linksOf(loop);
+    ForwardAdmission *admission = nullptr;
+    if (testForwardAdmission && classical && !links.empty()) [[unlikely]] {
+      admission = &forwardAdmission[count];
+      ++(*admission)["loops"];
+      ++(*admission)["special-rounds"];
+    }
     // Its requests note the slots they take (moveSlots), for the loops
     // around too, until the outermost loop that holds requests ends.
     if (!links.empty())
@@ -12439,6 +12565,8 @@ private:
     // The lanes before a round, and before its groups moved: made once,
     // and set again each round only under resources.
     LaneState lanesBefore, groupLanes;
+    if (testCountSkips)
+      roundCounts[count][0] += count;
     for (int64_t k = 0; k < count; ++k) {
       iteration.back() = k;
       if constexpr (Gridded)
@@ -12498,6 +12626,10 @@ private:
                             (!grouped || groups);
       if (watchingGroups) [[unlikely]]
         marginWatch.push_back(&groupMargins);
+      if (testCountSkips)
+        ++roundCounts[count][1];
+      if (admission) [[unlikely]]
+        ++(*admission)["rounds"];
       mlir::LogicalResult simulated = InRound
                                           ? forwardRoundBlock(*loop.getBody())
                                           : forwardBlock(*loop.getBody());
@@ -14282,6 +14414,8 @@ private:
     std::optional<Jump> jump;
     int64_t jumpTries = kJumpTries, crossings = 0, failedJumps = 0;
     bool jumped = false;
+    if (testCountSkips)
+      roundCounts[count][2] += count;
     for (int64_t k = count - 1; k >= 0; --k) {
       iteration.back() = k;
       if constexpr (Gridded) {
@@ -14378,6 +14512,8 @@ private:
                             (!grouped || groups);
       if (watchingGroups) [[unlikely]]
         marginWatch.push_back(&groupMargins);
+      if (testCountSkips)
+        ++roundCounts[count][3];
       mlir::LogicalResult simulated = backwardBlock(*loop.getBody());
       if (watchingGroups) [[unlikely]]
         marginWatch.pop_back();
@@ -14750,6 +14886,14 @@ private:
           bool own = false;
           bool kept = offsetsKept && tracks.empty() &&
                       heldCeilings == heldCeilingsBefore;
+          if (!kept && testJumpReasons) [[unlikely]] {
+            llvm::StringRef reason = "held-ceiling";
+            if (!offsetsKept)
+              reason = "outcome-offset";
+            else if (!tracks.empty())
+              reason = "active-track";
+            traceJumpRejection(*jump, loop, -1, reason);
+          }
           if (!kept ||
               !jumpHeld(*jump, loop, previous, carried, ceilings,
                         ceilingsBefore, -1, jumpLanes ? &*jumpLanes : nullptr,
@@ -19027,17 +19171,40 @@ static mlir::LogicalResult schedule(mlir::func::FuncOp function,
     return mlir::success();
   jumpCheckCounts = {};
   skipCount = 0;
+  if (testCountSkips) [[unlikely]]
+    roundCounts.clear();
+  if (testForwardAdmission) [[unlikely]]
+    forwardAdmission.clear();
   auto writeJumpChecks = llvm::make_scope_exit([&] {
     if (testJumpChecks()) [[unlikely]]
       function->setAttr("pulse.test_jump_checks",
                         mlir::DenseI64ArrayAttr::get(
                             function.getContext(),
                             {jumpCheckCounts.failed, jumpCheckCounts.redone}));
-    if (testCountSkips) [[unlikely]]
+    if (testCountSkips) [[unlikely]] {
       function->setAttr(
           "pulse.test_skips",
           mlir::IntegerAttr::get(
               mlir::IntegerType::get(function.getContext(), 64), skipCount));
+      llvm::errs() << "SCHEDULE " << function.getSymName()
+                   << " skips=" << skipCount
+                   << " failed_jumps=" << jumpCheckCounts.failed
+                   << " repeated_passes=" << jumpCheckCounts.redone << '\n';
+      for (const auto &[trips, rounds] : roundCounts)
+        llvm::errs() << "ROUND trips=" << trips << " forward=" << rounds[1]
+                     << '/' << rounds[0] << " backward=" << rounds[3] << '/'
+                     << rounds[2] << '\n';
+    }
+    if (testForwardAdmission) [[unlikely]]
+      for (const auto &[trips, reasons] : forwardAdmission) {
+        llvm::SmallString<320> message;
+        llvm::raw_svector_ostream out(message);
+        out << "FORWARD_ADMISSION trips=" << trips;
+        for (const auto &[reason, count] : reasons)
+          out << ' ' << reason << '=' << count;
+        out << '\n';
+        llvm::errs() << message.str();
+      }
   });
 #if PULSE_COUPLED == 0
   // A module that holds a coupling line is scheduled by the variant of this
