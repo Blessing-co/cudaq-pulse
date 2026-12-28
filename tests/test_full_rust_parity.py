@@ -8,9 +8,14 @@ import runpy
 import tomllib
 from pathlib import Path
 
+import pytest
+
+from tests._sources import whole_tree
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.mark.skipif(not whole_tree(), reason="requires the Rust parity tool and source inventory")
 def test_partial_opcode_log_only_blocks_strict_parity(tmp_path, capsys):
     main = runpy.run_path(str(ROOT / "tools/check-full-parity.py"))["main"]
     schema = tomllib.loads((ROOT / "core/schema/packed.toml").read_text(encoding="utf-8"))
