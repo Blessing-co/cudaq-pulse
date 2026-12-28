@@ -198,7 +198,7 @@ def test_a_native_handler_answers_like_the_python_one(handler_library):
         assert native(bits) == parity(bits)
 
 
-def test_native_handler_correlates_results_and_reports_status(handler_library):
+def test_a_native_handler_correlates_results_and_reports_status(handler_library):
     function = parity.specialize(bits=4)
     handle = wire.native(handler_library, "wire_sequence", function, slot_bytes=25)
     with pytest.raises(pulse.ExecutionError, match="request 0 was answered with status -3"):

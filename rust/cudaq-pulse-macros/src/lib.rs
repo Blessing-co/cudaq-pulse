@@ -513,20 +513,19 @@ fn has_let(expression: &Expr) -> bool {
 
 impl VisitMut for Lower<'_> {
     fn visit_stmt_mut(&mut self, statement: &mut Stmt) {
-        if let Stmt::Expr(Expr::Match(expression), _) = statement {
-            if let Some(lowered) = self.match_statement(expression) {
-                *statement = lowered;
-                return;
-            }
+        if let Stmt::Expr(Expr::Match(expression), _) = statement
+            && let Some(lowered) = self.match_statement(expression)
+        {
+            *statement = lowered;
+            return;
         }
-        if let Stmt::Expr(Expr::ForLoop(loop_), _) = statement {
-            if let Some(lowered) = self
+        if let Stmt::Expr(Expr::ForLoop(loop_), _) = statement
+            && let Some(lowered) = self
                 .measurement_exit_loop(loop_)
                 .or_else(|| self.counted_loop(loop_))
-            {
-                *statement = lowered;
-                return;
-            }
+        {
+            *statement = lowered;
+            return;
         }
         let Stmt::Expr(Expr::If(branch), _) = statement else {
             visit_mut::visit_stmt_mut(self, statement);

@@ -275,10 +275,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             amplitude: transition.t1_ns.sqrt().recip(),
         }],
     };
+    let transitions = [transition];
     let relaxation_model = IqCallbackModel {
         receiver: IqReceiver {
             transition_relaxation: Some(IqTransitionRelaxation {
-                transitions: &[transition],
+                transitions: &transitions,
                 during_window: true,
             }),
             ..model.receiver

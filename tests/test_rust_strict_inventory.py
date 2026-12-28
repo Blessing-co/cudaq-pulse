@@ -97,7 +97,7 @@ def test_completion_requires_resolving_symbols_and_keyword_options():
 def test_completion_requires_direct_keyword_evidence(tmp_path):
     tools = checker()
     source = tmp_path / "reader.rs"
-    source.write_text("fn reports_timing() {}\n")
+    source.write_text("#[test]\nfn reports_timing() {}\n")
     option = {"status": "done"}
     symbols = {
         "cudaq_pulse.Reader.run": {
@@ -107,8 +107,7 @@ def test_completion_requires_direct_keyword_evidence(tmp_path):
         },
     }
     check = tools["check_keyword_evidence"]
-    assert check(tmp_path, symbols) == []
-    assert check(tmp_path, symbols, require_complete=True) == [
+    assert check(tmp_path, symbols) == [
         f"{tools['PARITY']}: 1 done keyword options lack a direct Rust test reference"
     ]
     option["test"] = "reader.rs::missing"
@@ -117,7 +116,7 @@ def test_completion_requires_direct_keyword_evidence(tmp_path):
         "reader.rs::missing"
     ]
     option["test"] = "reader.rs::reports_timing"
-    assert check(tmp_path, symbols, require_complete=True) == []
+    assert check(tmp_path, symbols) == []
 
 
 def test_public_field_parity_compiles_the_field_access():

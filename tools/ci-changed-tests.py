@@ -80,6 +80,7 @@ WATCHES = {
     "tests/test_pass_lit_tests.py": ("tools/check-pass-lit-tests.py",),
     "tests/test_perf_gate.py": (".github/", "tools/perf-gate.py", "benchmarks/perf_gate/"),
     "tests/test_release_tools.py": (".github/", "tools/"),
+    "tests/test_rust_strict_inventory.py": (".github/", "tools/check-rust-parity.py"),
     "tests/test_third_party_notices.py": (
         "tools/third-party-notices.py",
         "tools/check-wheel-contents.py",

@@ -493,6 +493,8 @@ Waveforms that differ only in gain share a table entry, which
    :region: waveforms
    :example-source: src/toy_isa.rs
 
+.. _play-and-acquire:
+
 Drive and acquire
 ~~~~~~~~~~~~~~~~~
 

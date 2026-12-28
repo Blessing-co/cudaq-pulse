@@ -240,6 +240,7 @@ def test_initialized_gpu_runtime_is_unavailable_after_fork(tmp_path, frontend_di
             "_gpu_after_fork_probe(sys.argv[1])",
             str(library),
         ],
+        cwd=Path(__file__).resolve().parents[2],
         text=True,
         capture_output=True,
         timeout=15,

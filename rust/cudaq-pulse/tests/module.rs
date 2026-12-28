@@ -109,7 +109,10 @@ fn shared_context_builds_on_both_threads_and_returns_owned_modules() {
 fn loaded_modules_can_intern_attributes_and_serialize_concurrently() {
     let ir = b"module { func.func @shot() { return } }";
     let source = Module::read(ir, &ReadOptions::default()).unwrap();
-    let options = LoadOptions::new("shot", 2.0, 0);
+    let options = LoadOptions {
+        schedule: Some("asap"),
+        ..LoadOptions::new("shot", 2.0, 0)
+    };
     let start = Barrier::new(2);
     let worker = |name: &str| {
         start.wait();
