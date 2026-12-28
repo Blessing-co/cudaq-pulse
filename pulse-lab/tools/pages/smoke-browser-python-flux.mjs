@@ -3,13 +3,12 @@
 
 import assert from "node:assert/strict";
 
-export async function smokePythonFlux({ url, navigate, clickButton, until, rpc, editPythonValue, capturePython }) {
-  const workbench = new URL(url);
-  workbench.hash = "/?" + new URLSearchParams({ source: "routines/browser-python-drive.py" });
-  await navigate(workbench.href);
-  await clickButton("Flux tuning example");
-
+export async function smokePythonFlux({ url, navigate, until, rpc, editPythonValue, capturePython }) {
   const sourcePath = "routines/browser-python-flux-pair.py";
+  const workbench = new URL(url);
+  workbench.hash = "/?" + new URLSearchParams({ source: sourcePath });
+  await navigate(workbench.href);
+
   const draft = await editPythonValue(sourcePath, /\bflux_cycles\s*:\s*float\s*=\s*(?<value>24)(?=\s*[,)]\s*)/, "26");
   const { recipe, mlir } = await capturePython(draft);
   assert.match(mlir, /pulse\.get_coupling_line .*delay_cycles = 4 : i64, grid_cycles = 2 : i64/);

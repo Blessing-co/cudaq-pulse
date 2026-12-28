@@ -21,6 +21,15 @@ EXPECTED_DURATIONS_NS = {
 }
 EXPECTED_DEVICE_SIZES = {"transmons": 17, "neutral-atoms": 16, "cat-qubits": 14}
 EXPECTED_LEVELS = {"transmons": 3, "neutral-atoms": 2, "cat-qubits": 20}
+EXAMPLE_DURATIONS_NS = {
+    "transmons": {"transmon-hahn-echo": 152},
+    "neutral-atoms": {"rydberg-composite-drive": 250, "rydberg-spin-echo": 980},
+    "cat-qubits": {
+        "storage-spectroscopy": 96,
+        "phase-space-loop": 128,
+        "storage-two-photon-population": 48,
+    },
+}
 
 
 def run_recipe(service, path, family, duration=None):
@@ -126,6 +135,11 @@ def check_family(starter, environment, scratch):
                 if experiment == "displacement-cancellation":
                     assert python[len(python) // 2] > 0.99, python
                 curves[experiment] = python
+            for experiment, duration in EXAMPLE_DURATIONS_NS[starter.id].items():
+                path = f"experiments/{experiment}-python.lab.json"
+                samples = run_recipe(service, path, starter.id, duration)
+                assert max(samples) - min(samples) > 1e-3, (path, samples)
+                curves[experiment] = samples
             for recipe in service.call("list_recipes"):
                 if recipe["kind"] == "visual":
                     curves[recipe["path"]] = run_recipe(service, recipe["path"], starter.id)

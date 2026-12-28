@@ -30,6 +30,7 @@ from .workspace import (
 STARTER_ROOT = APP_DIR / "examples" / "starters"
 MARKER = ".pulse-lab-starter"
 SOURCE_EXAMPLES_MARKER = ".pulse-lab-starter-sources-v1"
+PYTHON_EXAMPLES_MARKER = ".pulse-lab-starter-python-examples-v1"
 DEVICE_PROFILES_MARKER = ".pulse-lab-starter-devices-v1"
 DEVICE_MODELS_MARKER = ".pulse-lab-starter-devices-v2"
 TRANSPORT_MARKER = ".pulse-lab-starter-transport-v1"
@@ -218,16 +219,18 @@ def _install_example(root: Path, bundle: Path, relative: str) -> bool:
         return False
 
 
-def _install_starter_sources(root: Path, bundle: Path) -> None:
+def _install_starter_sources(root: Path, bundle: Path, marker_name: str, source_folder: str) -> None:
     """Add source examples once to a managed starter without replacing user files."""
-    marker = root / SOURCE_EXAMPLES_MARKER
+    marker = root / marker_name
     if marker.exists() or marker.is_symlink():
         return
     installed = {}
     for recipe_path in sorted((bundle / "experiments").glob("*.lab.json")):
         recipe = json_object(recipe_path.read_text(encoding="utf-8"), "Bundled starter experiment")
         routine = recipe["routine"]
-        if routine["kind"] not in {"python", "rust"}:
+        if routine["kind"] not in {"python", "rust"} or not routine["source"].startswith(
+            f"{source_folder}/"
+        ):
             continue
         inputs = [routine["source"], *routine_dependencies(routine)]
         for relative in inputs:
@@ -316,7 +319,8 @@ def install_starter_updates(root: Path, parent: Path) -> None:
         _install_starter_device_profiles(
             root, bundle, DEVICE_PROFILES_MARKER, LEGACY_RECIPE_REVISIONS
         )
-        _install_starter_sources(root, bundle)
+        _install_starter_sources(root, bundle, SOURCE_EXAMPLES_MARKER, "routines")
+        _install_starter_sources(root, bundle, PYTHON_EXAMPLES_MARKER, "examples")
         _install_starter_device_profiles(
             root, bundle, DEVICE_MODELS_MARKER, PREVIOUS_DEVICE_RECIPE_REVISIONS
         )
@@ -351,6 +355,7 @@ def starter_workspace(parent: Path, starter: Starter, environment: dict) -> Path
             raise ApiError("Bundled starters must use simulation.")
         (prepared / MARKER).write_text(starter.id + "\n", encoding="utf-8")
         (prepared / SOURCE_EXAMPLES_MARKER).touch()
+        (prepared / PYTHON_EXAMPLES_MARKER).touch()
         (prepared / DEVICE_PROFILES_MARKER).touch()
         (prepared / DEVICE_MODELS_MARKER).touch()
         if starter.id == "neutral-atoms":

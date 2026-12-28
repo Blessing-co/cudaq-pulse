@@ -4,7 +4,7 @@ import { useExperimentStore } from "../../stores/experimentStore";
 import { toSource, useCircuitStore } from "../../stores/circuitStore";
 import type { SourceLanguage } from "../../stores/compilerStore";
 import type { editor } from "monaco-editor";
-import { monacoLanguage, registerMlir } from "./mlirLanguage";
+import { monacoLanguage, configurePulseEditor } from "./mlirLanguage";
 import { browserRuntime } from "../../pulse/runtimeMode";
 import { monacoThemeFor } from "../../pulse/monacoTheme";
 
@@ -162,7 +162,7 @@ const SourceEditor = ({
               language={language}
               value={value}
               onChange={(next) => { if (!isReadOnly && !synchronizing.current) onEdit(next ?? ""); }}
-              beforeMount={registerMlir}
+              beforeMount={configurePulseEditor}
               onMount={handleEditorMount}
               theme={monacoThemeFor(theme)}
               options={{
@@ -222,7 +222,7 @@ export function GateSourceEditor({ toggle, expanded, fontSize }: { toggle: () =>
         </button>
       </div>
       <div className="min-h-0 flex-1">
-        <Editor height="100%" path="gate-scratchpad" language={language} beforeMount={registerMlir}
+        <Editor height="100%" path="gate-scratchpad" language={language} beforeMount={configurePulseEditor}
           value={synced ? generated : draft} onChange={(value) => { if (!synced) editDraft(value ?? ""); }}
           theme={monacoThemeFor(theme)}
           options={{ automaticLayout: true, ariaLabel: "Gate source scratchpad", readOnly: synced, fontSize, lineHeight: 1.5, minimap: { enabled: false }, scrollBeyondLastLine: false }} />

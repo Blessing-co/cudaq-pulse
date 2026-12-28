@@ -100,10 +100,42 @@ it("offers the related schedulable Device recipe from a concrete browser starter
   </MemoryRouter>);
 
   expect(await screen.findByText("Device source routines/rabi.mlir")).toBeInTheDocument();
+  expect(screen.getByText(concrete.recipe.name)).toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "Experiment" })).not.toBeInTheDocument();
   const open = screen.getByRole("link", { name: "Open Rabi pulse · Pulse Builder" });
   expect(open).toHaveAttribute("href", `/device?${new URLSearchParams({ recipe: companion.path })}#control-composition`);
   fireEvent.click(open);
   expect(await screen.findByText("Device source routines/visual_rabi.pulse.json")).toBeInTheDocument();
-  expect(screen.getByRole("combobox", { name: "Experiment" })).toHaveValue(companion.path);
+  expect(screen.getByText(companion.recipe.name)).toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "Experiment" })).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Open Rabi pulse · Pulse Builder" })).not.toBeInTheDocument();
+});
+
+it.each([
+  ["/device?recipe=experiments%2Fremoved.lab.json", "Experiment unavailable: experiments/removed.lab.json."],
+  ["/device?run=missing-run", "This recorded run is unavailable for the selected experiment and workspace."],
+])("recovers from %s without an experiment picker", async (route, message) => {
+  const fixture: RecipeFile = { path: "experiments/default.lab.json", revision: "current",
+    recipe: { name: "Workspace experiment", target: "workspace-device", axes: [],
+      routine: { kind: "python", source: "routines/default.py", entry: "run" } } };
+  const workspace = { root: "/scratch/recovery", name: "Recovery", default_recipe: fixture.path, environment: {} };
+  vi.mocked(rpc).mockImplementation(async (method, params) => {
+    if (method === "list_recipes") return [{ path: fixture.path, name: fixture.recipe.name }] as never;
+    if (method === "list_runs") return [] as never;
+    if (method === "read_recipe" && params?.path === fixture.path) return fixture as never;
+    throw new Error(method);
+  });
+  render(<MemoryRouter initialEntries={[route]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <DeviceWorkspace workspace={workspace} refreshWorkspace={vi.fn()} />
+  </MemoryRouter>);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  expect(screen.getByRole("link", { name: "Choose an experiment in Run" })).toHaveAttribute("href", "/run#run");
+  expect(rpc).not.toHaveBeenCalledWith("read_recipe", expect.anything());
+  fireEvent.click(screen.getByRole("link", { name: "Open workspace device" }));
+
+  expect(await screen.findByText("Device source routines/default.py")).toBeInTheDocument();
+  expect(screen.getByText(fixture.recipe.name)).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "Experiment" })).not.toBeInTheDocument();
 });

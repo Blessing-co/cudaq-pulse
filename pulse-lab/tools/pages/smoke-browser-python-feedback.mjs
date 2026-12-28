@@ -3,14 +3,9 @@
 
 import assert from "node:assert/strict";
 
-export async function smokePythonFeedback({ url, navigate, clickButton, evaluate, until, rpc, editPythonValue, capturePython }) {
+export async function smokePythonFeedback({ url, navigate, until, rpc, editPythonValue, capturePython }) {
   const path = "routines/browser-python-two-arm-feedback.py";
   const compiler = new URL(url);
-  compiler.hash = "/?" + new URLSearchParams({ source: "routines/browser-python-drive.py" });
-  await navigate(compiler.href);
-  await clickButton("Measurement example");
-  await until(() => evaluate(`new URLSearchParams(location.hash.split("?")[1]).get("source") === "routines/browser-python-readout.py"`),
-    "the staged Python measurement examples");
   compiler.hash = "/?" + new URLSearchParams({ source: path });
   await navigate(compiler.href);
   const draft = await editPythonValue(path, /\bcorrection\s*:\s*float\s*=\s*(?<value>0\.25)(?=\s*[,)]\s*)/, "0.3");

@@ -34,5 +34,5 @@
 .pl-gantt__bar-item.is-instant .pl-gantt__label { display: none; }
 
 /* Monaco line decorations for the linked output line. */
-.pl-mlir-link { background: color-mix(in srgb, var(--pl-accent) 16%, transparent); }
+.pl-mlir-link { background: color-mix(in srgb, var(--pl-accent) 5%, transparent); }
 .pl-mlir-link-gutter { background: var(--pl-accent); width: 3px !important; margin-left: 3px; }

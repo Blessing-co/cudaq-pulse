@@ -33,6 +33,10 @@ export async function smokeCompilerLayout({ url, openWorkspace, navigate, rpc, e
     await until(() => evaluate(`[".py", ".rs", ".mlir"].some(ext => (${selectedSource})?.endsWith(ext))`),
       `editable program source selected by default in ${id}`);
     assert(await evaluate('location.hash === "#/"'), "Compiler navigation should open without implicit recipe context");
+    assert(await evaluate(`[...document.querySelector(".pulse-compiler h1").parentElement.querySelectorAll("button")]
+      .every(button => button.textContent.trim() === "Run Python script")`),
+      "Only Run Python script belongs in the Compiler heading");
+    assert.equal(await evaluate(`Boolean(document.querySelector('#compiler-workspace-files section[aria-label="Experiments"]'))`), false);
 
     for (const [label, pathname] of [["Device", "/device"], ["Calibration", "/calibration"], ["Run", "/run"]]) {
       await clickTab(label);
@@ -80,7 +84,7 @@ export async function smokeCompilerLayout({ url, openWorkspace, navigate, rpc, e
         .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))`);
     }
 
-    await searchPalette("routines chevron mlir", "chevron.mlir");
+    await searchPalette("routines chevron mlir", "Transmon Rabi chevron · .mlir");
     await until(() => evaluate(`${selectedSource} === "routines/chevron.mlir"`), "open a source file by path from workspace search");
     await searchPalette("import rust recodrer", "Import Rust recorder");
     await until(() => evaluate(`Boolean(document.querySelector('dialog[aria-label="Import precompiled Rust recorder"][open]'))`),

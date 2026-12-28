@@ -95,11 +95,12 @@
 }
 
 .pulse-source-mapped-line {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  background: color-mix(in srgb, var(--accent) 3%, transparent);
 }
 
 .pulse-code-link {
-  background: color-mix(in srgb, var(--pl-accent) 28%, transparent);
+  background: color-mix(in srgb, var(--pl-accent) 5%, transparent);
+  box-shadow: inset 0 -1px var(--pl-accent);
 }
 
 .pulse-code-link-gutter {

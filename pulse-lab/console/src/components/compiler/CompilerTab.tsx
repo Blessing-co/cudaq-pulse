@@ -5,6 +5,7 @@ import "../../pulse/monaco";
 import { useCompilerStore } from "../../stores/compilerStore";
 import { useCircuitStore } from "../../stores/circuitStore";
 import { useExperimentStore } from "../../stores/experimentStore";
+import { Icon } from "../../design/icons";
 import { history } from "../../design/history";
 import PulseBuilderFrame from "../../pulse/PulseBuilderFrame";
 import VisualTimeline from "./timeline/VisualTimeline";
@@ -13,12 +14,12 @@ import ToolchainReadiness, { type ToolchainAccess } from "../../pulse/ToolchainR
 import SourceEditor, { GateSourceEditor, type LineFocus, type SourceJump } from "./SourceEditor";
 import OutputPanel from "./OutputPanel";
 import ProjectJsonOutput from "./ProjectJsonOutput";
-import CompilerToolbar from "./CompilerToolbar";
+import CompilerToolbar, { CompilerExperimentActions } from "./CompilerToolbar";
 import RustRecorderBuild from "./RustRecorderBuild";
 import WorkspaceFiles from "./WorkspaceFiles";
 import BrowserPulseControls from "./BrowserPulseControls";
 import CircuitBuilder from "./CircuitBuilder";
-import { usePulseCompiler } from "./pulseCompiler";
+import { usePulseCompiler, type PythonCompiler } from "./pulseCompiler";
 import { ExperimentDialog, NewSourceDialog } from "./ProjectAuthoring";
 import type { GeneratedRoutine } from "./authoring";
 import "./compiler.css";
@@ -65,8 +66,8 @@ function initialFilesWidth() {
   }
 }
 
-const CompilerTab = ({ active = true, toolchain, savedRevision }: {
-  active?: boolean; toolchain: ToolchainAccess; savedRevision?: number;
+const CompilerTab = ({ active = true, toolchain, savedRevision, starter }: {
+  active?: boolean; toolchain: ToolchainAccess; savedRevision?: number; starter?: string;
 }) => {
   const compiler = usePulseCompiler(savedRevision);
   const { search } = useLocation();
@@ -82,6 +83,9 @@ const CompilerTab = ({ active = true, toolchain, savedRevision }: {
   const builderActive = builderPreference ?? (mode === "gates" || /\.pulse\.json$/i.test(compiler.path));
   const [filesOpen, showFiles] = useState(() => window.matchMedia("(min-width: 64rem)").matches);
   const [pulseControlsOpen, showPulseControls] = useState(false);
+  const [pythonCompiler, setPythonCompiler] = useState<PythonCompiler | null>(null);
+  const [pythonToolsHost, setPythonToolsHost] = useState<HTMLDivElement | null>(null);
+  const [pythonReportHost, setPythonReportHost] = useState<HTMLDivElement | null>(null);
   const [paneView, setPaneView] = useState<{ key: string; view: PaneView; timelineOpened: boolean }>();
   const [openFiles, setOpenFiles] = useState<string[]>([]);
   const rightPane = useRef<HTMLDivElement>(null);
@@ -208,16 +212,24 @@ const CompilerTab = ({ active = true, toolchain, savedRevision }: {
     } catch { /* Private browsing can block local storage. */ }
   }, [filesWidth, hSplitRatio, vSplitRatio]);
 
-  const { compile, save, canCompile, compileKey, busy, dirty, lastAttempt, externalLine, text: sourceText } = compiler;
+  const { compile: compileSource, save, busy, dirty, lastAttempt, externalLine, text: sourceText } = compiler;
+  const pythonSource = Boolean(browserRuntime && BrowserPythonCompile && !compiler.snapshot && /\.py$/i.test(compiler.path));
+  const python = pythonSource && pythonCompiler?.path === compiler.path ? pythonCompiler : undefined;
+  const canCompile = pythonSource ? Boolean(python && !python.runningScript && !compiler.loading && sourceText.trim()) : compiler.canCompile;
+  const canAutoCompile = canCompile && (!python || python.automatic);
+  const compileKey = python ? JSON.stringify([python.path, python.key, compiler.revision, sourceText]) : compiler.compileKey;
+  const compile = useCallback(() => {
+    if (canCompile) void compileSource(python, compileKey);
+  }, [canCompile, compileKey, compileSource, python]);
   const { explicitRecipe } = compiler;
   useEffect(() => {
     if (active && !compiler.loading && explicitRecipe) setWorkspaceRecipe(explicitRecipe);
   }, [active, compiler.loading, explicitRecipe, setWorkspaceRecipe]);
   useEffect(() => {
-    if (!active || authoring || !autoCompile || !isPulse || !canCompile || busy || lastAttempt.current === compileKey) return;
+    if (!active || authoring || !autoCompile || !isPulse || !canAutoCompile || busy || lastAttempt.current === compileKey) return;
     const timer = window.setTimeout(compile, 650);
     return () => window.clearTimeout(timer);
-  }, [active, authoring, autoCompile, isPulse, canCompile, busy, compileKey, compile, lastAttempt]);
+  }, [active, authoring, autoCompile, isPulse, canAutoCompile, busy, compileKey, compile, lastAttempt]);
 
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -308,42 +320,20 @@ const CompilerTab = ({ active = true, toolchain, savedRevision }: {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="pl-page-head__title">Compiler Explorer</h1>
         {isPulse && <div className="flex flex-wrap gap-2">
-          <button type="button" className="rounded-md border border-[var(--border)] px-3 py-1.5 text-xs hover:border-[var(--accent)]"
-            aria-expanded={filesOpen} aria-controls="compiler-workspace-files" onClick={() => showFiles(open => !open)}>Workspace files</button>
-          {!browserRuntime && active && !compiler.snapshot && <RustRecorderBuild path={compiler.path} paths={compiler.paths}
-            drafts={compiler.draftPaths} onCreated={compiler.openCreatedSource} onOpen={compiler.selectPath} />}
-          {browserRuntime && BrowserRustSourceBuild && <Suspense fallback={null}>
-            <BrowserRustSourceBuild path={compiler.path} paths={compiler.paths} drafts={compiler.draftPaths}
-              visible={active && !compiler.snapshot} editorSource={sourceText} loading={compiler.loading}
-              onCreated={compiler.openCreatedSource} />
+          {browserRuntime && BrowserPythonCompile && <Suspense fallback={null}>
+            <BrowserPythonCompile ref={setPythonCompiler} path={compiler.path} paths={compiler.paths} source={sourceText}
+              loading={compiler.loading} compiling={busy} visible={active && pythonSource}
+              toolsHost={pythonToolsHost} reportHost={pythonReportHost} />
           </Suspense>}
-          {browserRuntime && BrowserPythonCompile && active && !compiler.snapshot && <Suspense fallback={null}>
-            <BrowserPythonCompile path={compiler.path} paths={compiler.paths} source={sourceText} loading={compiler.loading}
-              onCreated={compiler.openCreatedSource} onOpen={compiler.selectPath} />
-          </Suspense>}
-          {hasPulseControls && <button type="button" className="rounded-md border border-[var(--border)] px-3 py-1.5 text-xs hover:border-[var(--accent)] aria-expanded:border-[var(--accent)] aria-expanded:text-[var(--accent)]"
-            aria-expanded={pulseControlsOpen} aria-controls="browser-pulse-controls" disabled={compiler.loading}
-            onClick={() => showPulseControls(open => !open)}>Pulse controls</button>}
-          {stacked && <button type="button" className="rounded-md border border-[var(--border)] px-3 py-1.5 text-xs hover:border-[var(--accent)]"
-            onClick={() => {
-              if (hasTimeline && view === "timeline") selectPaneView("output");
-              rightPane.current?.focus({ preventScroll: true });
-              rightPane.current?.scrollIntoView({ block: "start" });
-            }}>View output</button>}
         </div>}
       </div>
 
       {isPulse
         ? <CompilerToolbar
             onCompile={compile} onCancel={compiler.cancel} canCompile={canCompile} isCompiling={busy}
-            canCancel={Boolean(compiler.pendingRun)} autoCompile={autoCompile} setAutoCompile={setAutoCompile}
-            recipe={compiler.loading ? "" : compiler.recipe?.path ?? ""} recipes={compiler.recipes} onRecipe={compiler.selectRecipe}
-            path={compiler.loading || (projectJson && !hasTimeline) ? "" : compiler.path}
-            target={compiler.loading ? "" : compiler.recipe?.recipe.target ?? ""}
-            entry={compiler.recipe?.recipe.routine.entry ?? ""} point={compiler.point} points={compiler.points}
-            onPoint={compiler.selectPoint} immutable={Boolean(compiler.snapshot)} dirty={dirty} requiresSave={compiler.requiresSave}
-            onNewRecipe={() => setAuthoring({ type: "experiment", source: compiler.path })}
-            onEditRecipe={() => setAuthoring({ type: "experiment", source: compiler.path, editing: true })}
+            canCancel={Boolean(compiler.pendingRun || (python && busy))} autoCompile={autoCompile} setAutoCompile={setAutoCompile}
+            recipe={compiler.loading ? "" : compiler.recipe?.path ?? ""} point={compiler.point} points={compiler.points}
+            onPoint={compiler.selectPoint} dirty={dirty} requiresSave={compiler.requiresSave}
           />
         : <div className="flex flex-wrap items-center gap-3 rounded-lg border border-[var(--border)] bg-[var(--panel)] px-4 py-2">
             <span className="text-xs text-[var(--muted)]">Gate scratchpad</span>
@@ -353,13 +343,43 @@ const CompilerTab = ({ active = true, toolchain, savedRevision }: {
         <ToolchainReadiness path={compiler.recipe.path} revision={compiler.recipe.revision} action="compile" access={toolchain} />
       )}
 
+      {isPulse && (!filesOpen || stacked) && <div className="flex flex-wrap items-center gap-2">
+        {!filesOpen && <button type="button" className="pl-button pl-button--sm" aria-expanded={false}
+          onClick={() => showFiles(true)}><Icon name="folder" size={14} /> Show workspace files</button>}
+        {stacked && <button type="button" className="pl-button pl-button--sm" onClick={() => {
+          if (hasTimeline && view === "timeline") selectPaneView("output");
+          rightPane.current?.focus({ preventScroll: true });
+          rightPane.current?.scrollIntoView({ block: "start" });
+        }}>View output</button>}
+      </div>}
+
       <div className="compiler-workbench flex min-h-0 min-w-0 flex-1 gap-2"
         style={{ "--compiler-files-width": `${filesWidth}px` } as CSSProperties}>
-        {isPulse && filesOpen && <><WorkspaceFiles paths={compiler.paths} experiments={compiler.allRecipes}
-          activePath={compiler.snapshot ? "" : compiler.path} activeExperiment={compiler.recipe?.path} drafts={compiler.draftPaths}
+        {isPulse && filesOpen && <><WorkspaceFiles paths={compiler.paths} starter={starter}
+          activePath={compiler.snapshot ? "" : compiler.path} drafts={compiler.draftPaths}
           onOpen={source => { if (source !== compiler.path || compiler.snapshot || projectJson) openWorkingFile(source); }}
-          onExperiment={compiler.selectRecipe} onNew={() => setAuthoring({ type: "source" })} onClose={() => showFiles(false)}
-          onImport={(file, folder) => setAuthoring({ type: "source", imported: { file, folder } })} />
+          onNew={() => setAuthoring({ type: "source" })} onClose={() => showFiles(false)}
+          onImport={(file, folder) => setAuthoring({ type: "source", imported: { file, folder } })}
+          tools={active && !compiler.snapshot && <div className="space-y-2">
+            {compiler.path && !compiler.loading && (!projectJson || hasTimeline) && <CompilerExperimentActions
+              recipe={compiler.recipe?.path} recipes={compiler.recipes}
+              onRecipe={compiler.selectRecipe} ready={canCompile && !dirty}
+              onNew={() => setAuthoring({ type: "experiment", source: compiler.path })}
+              onEdit={() => setAuthoring({ type: "experiment", source: compiler.path, editing: true })} />}
+            <div className="flex flex-wrap gap-1">
+              {!browserRuntime && <RustRecorderBuild path={compiler.path} paths={compiler.paths}
+                drafts={compiler.draftPaths} onCreated={compiler.openCreatedSource} onOpen={compiler.selectPath} />}
+              {browserRuntime && BrowserRustSourceBuild && <Suspense fallback={null}>
+                <BrowserRustSourceBuild path={compiler.path} paths={compiler.paths} drafts={compiler.draftPaths}
+                  visible={active && !compiler.snapshot} editorSource={sourceText} loading={compiler.loading}
+                  onCreated={compiler.openCreatedSource} />
+              </Suspense>}
+              {hasPulseControls && <button type="button" className="pl-button pl-button--sm" aria-expanded={pulseControlsOpen}
+                aria-controls="browser-pulse-controls" disabled={compiler.loading}
+                onClick={() => showPulseControls(open => !open)}>Pulse controls</button>}
+            </div>
+            {pythonSource && <div ref={setPythonToolsHost} />}
+          </div>} />
           <div className="compiler-files-separator pulse-compiler-separator group -mx-1 hidden w-1.5 shrink-0 cursor-col-resize items-center justify-center rounded hover:bg-[var(--accent)]/30"
             onPointerDown={startFilesDrag} onPointerMove={dragFiles} onLostPointerCapture={() => setDragging(false)}
             onKeyDown={keyResizeFiles} onDoubleClick={() => setFilesWidth(DEFAULT_FILES_WIDTH)} tabIndex={0}
@@ -460,7 +480,9 @@ const CompilerTab = ({ active = true, toolchain, savedRevision }: {
             </div>
           </div>}
           <div id="compiler-output" hidden={view !== "output"} role="region" aria-label="Compiler output"
-            className="min-h-0 min-w-0 flex-1 overflow-hidden">
+            className={`${view === "output" ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 flex-col overflow-hidden`}>
+            {pythonSource && <div ref={setPythonReportHost} className="shrink-0" />}
+            <div className="min-h-0 flex-1">
             {isPulse ? <OutputPanel
               result={compiler.result} busy={busy} error={compiler.error} source={compiler.path} sourceText={sourceText} fontSize={editorFontSize}
               revision={compiler.revision} recipeRevision={compiler.recipe?.revision} selectedPoint={compiler.recipe ? compiler.point : undefined} saved={!dirty} snapshot={compiler.snapshot}
@@ -478,6 +500,7 @@ const CompilerTab = ({ active = true, toolchain, savedRevision }: {
                 setAuthoring({ type: "source", recorded: { path: `routines/scheduled-${run.id.slice(0, 8)}${suffix}.mlir`, text } });
               }}
             /> : <p className="p-3 text-xs text-[var(--muted)]">Open Pulse to compile a registered pulse experiment.</p>}
+            </div>
           </div>
           {hasTimeline && <div id="compiler-timeline" hidden={view !== "timeline"} className="pulse-compiler-timeline min-h-0 min-w-0 flex-1 overflow-auto">
             {timelineMounted && <VisualTimeline key={compiler.path} text={sourceText} path={compiler.path}

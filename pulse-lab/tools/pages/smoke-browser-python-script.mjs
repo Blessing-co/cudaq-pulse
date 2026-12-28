@@ -14,10 +14,7 @@ export async function smokePythonScript({ url, navigate, clickButton, evaluate, 
     return route.href;
   };
 
-  const compiler = new URL(url);
-  compiler.hash = "/";
-  await navigate(compiler.href);
-  await clickButton("Python script example");
+  await navigate(sourceRoute(scriptPath));
   const draft = await editPythonValue(scriptPath, /["']GSa\/(?<value>s)["']/, "s from draft");
   await clickButton("Run Python script");
   await until(async () => {

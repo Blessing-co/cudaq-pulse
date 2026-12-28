@@ -10,25 +10,16 @@ type ToolbarProps = {
   autoCompile: boolean;
   setAutoCompile: (on: boolean) => void;
   recipe: string;
-  recipes: RecipeItem[];
-  onRecipe: (path: string) => void;
-  path: string;
-  target: string;
-  entry: string;
   point: number;
   points: number;
   onPoint: (index: number) => void;
-  immutable: boolean;
   dirty: boolean;
   requiresSave: boolean;
-  onNewRecipe: () => void;
-  onEditRecipe: () => void;
 };
 
 const CompilerToolbar = ({
   onCompile, onCancel, canCompile, isCompiling, canCancel, autoCompile, setAutoCompile,
-  recipe, recipes, onRecipe, path, target, entry, point, points, onPoint, immutable, dirty, requiresSave,
-  onNewRecipe, onEditRecipe,
+  recipe, point, points, onPoint, dirty, requiresSave,
 }: ToolbarProps) => {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-[var(--border)] bg-[var(--panel)] px-4 py-2">
@@ -51,16 +42,6 @@ const CompilerToolbar = ({
         Auto
       </label>
       <div className="h-5 w-px bg-[var(--border)]" aria-hidden="true" />
-      {!!recipes.length && !immutable && (
-        <label className="flex min-w-0 max-w-full items-center gap-2">
-          <span className="text-xs font-medium text-[var(--muted)]">Experiment</span>
-          <select value={recipe} onChange={(event) => onRecipe(event.target.value)}
-            className="min-w-0 max-w-full rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-xs text-[var(--text)]">
-            {!recipe && <option value="" disabled>Choose an experiment</option>}
-            {recipes.map((item) => <option key={item.path} value={item.path}>{item.name ?? item.path}</option>)}
-          </select>
-        </label>
-      )}
       {recipe && (
         <label className="flex items-center gap-1.5 text-xs font-medium text-[var(--muted)]">
           Point
@@ -72,22 +53,6 @@ const CompilerToolbar = ({
             className="w-16 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-xs text-[var(--text)]" />
         </label>
       )}
-      {target && <span className="min-w-0 break-words text-xs text-[var(--muted)]">
-        <Link className="hover:text-[var(--text)] hover:underline" to={{ pathname: "/run", search: new URLSearchParams({ recipe }).toString(), hash: "device" }}>{target}</Link>
-        {entry && ` · ${entry}`}
-      </span>}
-      {path && !immutable && (
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className="rounded-md border border-[var(--border)] px-2 py-1 text-xs text-[var(--accent)]"
-            onClick={onNewRecipe} data-command="new-experiment">New experiment</button>
-          {recipe && <button type="button" className="rounded-md border border-[var(--border)] px-2 py-1 text-xs text-[var(--muted)]"
-            onClick={onEditRecipe} data-command="edit-experiment">Edit experiment</button>}
-          {recipe && canCompile && !dirty && (
-            <Link className="rounded-md border border-[var(--border)] px-2 py-1 text-xs text-[var(--accent)] hover:border-[var(--accent)]"
-              to={{ pathname: "/run", search: new URLSearchParams({ recipe }).toString() }}>Open in Run</Link>
-          )}
-        </div>
-      )}
       {recipe && dirty && <span role="status" className="text-xs text-[var(--muted)]">
         {requiresSave ? "Save the working source to compile and run it." : "Save this draft to run your changes."}
       </span>}
@@ -96,3 +61,27 @@ const CompilerToolbar = ({
   );
 };
 export default CompilerToolbar;
+
+export function CompilerExperimentActions({ recipe, recipes, onRecipe, onNew, onEdit, ready }: {
+  recipe?: string; recipes: RecipeItem[]; onRecipe: (path: string) => void;
+  onNew: () => void; onEdit: () => void; ready: boolean;
+}) {
+  return <div className="space-y-2">
+    {recipes.length > 1 && <label className="grid min-w-0 gap-1 text-[var(--pl-fg-muted)]">
+      Experiment for this file
+      <select value={recipe ?? ""} onChange={event => onRecipe(event.target.value)}
+        className="min-w-0 rounded border border-[var(--pl-line-input)] bg-[var(--pl-surface-1)] px-2 py-1.5 text-[var(--pl-fg)]">
+        <option value="" disabled>Choose an experiment</option>
+        {recipes.map(item => <option key={item.path} value={item.path}>{item.name}</option>)}
+      </select>
+    </label>}
+    <div className="flex flex-wrap gap-1">
+      {recipe
+        ? <button type="button" className="pl-button pl-button--sm" onClick={onEdit} data-command="edit-experiment">Edit experiment</button>
+        : <button type="button" className="pl-button pl-button--sm" onClick={onNew} data-command="new-experiment">New experiment</button>}
+      {recipe && ready && <Link className="pl-button pl-button--sm"
+        to={{ pathname: "/run", search: new URLSearchParams({ recipe }).toString() }}>Open in Run</Link>}
+      {recipe && <button type="button" className="pl-button pl-button--sm pl-button--quiet" onClick={onNew} data-command="new-experiment">New experiment</button>}
+    </div>
+  </div>;
+}

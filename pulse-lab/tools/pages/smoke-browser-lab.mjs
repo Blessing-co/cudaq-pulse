@@ -709,6 +709,8 @@ try {
   await navigate(device.href);
   await until(() => evaluate(`Boolean(document.querySelector('[aria-label="Browser device setup"]') &&
     document.querySelector("#control-composition"))`), "the calibrated graph device setup and electronics composer");
+  assert(!await evaluate(`[...document.querySelectorAll("#main-content label:has(> select) > span")]
+    .some(label => label.textContent.trim() === "Experiment")`), "Device keeps the route's experiment without a picker");
   const compose = label => evaluate(`(() => {
     const button = [...document.querySelectorAll("#control-composition button")]
       .find(item => item.textContent.trim() === ${JSON.stringify(label)} && !item.matches(":disabled"));
@@ -1207,7 +1209,17 @@ try {
     await until(() => evaluate(`document.querySelector('#detector-simulation button[aria-label="Inspect final boundary"]').getAttribute("aria-pressed") === "true"`),
       `${workspace} selected final boundary`);
     const paths = (await rpc("list_files")).map(item => item.path);
-    assert.equal(paths.filter(path => path.endsWith(".py")).length, 2);
+    const pythonSources = paths.filter(path => path.endsWith(".py"));
+    assert(pythonSources.length > paths.filter(path => /\.(?:rs|mlir)$/.test(path)).length,
+      `${family} should have more Python examples than other source files`);
+    const starterExamples = {
+      transmons: ["examples/transmon-hahn-echo.py", "routines/browser-python-drive.py", "routines/browser-python-waveform-suite.py",
+        "routines/browser-python-independent-pair.py", "routines/browser-python-flux-pair.py", "routines/browser-python-readout.py",
+        "routines/browser-python-mlir.py"],
+      "neutral-atoms": ["examples/rydberg-composite-drive.py", "examples/rydberg-spin-echo.py"],
+      "cat-qubits": ["examples/storage-spectroscopy.py", "examples/phase-space-loop.py", "examples/storage-two-photon-population.py"],
+    };
+    for (const path of starterExamples[family]) assert(pythonSources.includes(path), `${family} is missing ${path}`);
     assert.equal(paths.filter(path => path.endsWith(".rs")).length, 2);
     for (const extension of ["py", "rs"]) {
       const source = `routines/${routine}.${extension}`;
@@ -1270,10 +1282,25 @@ try {
     "return to the default Compiler Explorer workspace");
 
   if (python) {
+    async function openPythonSource(path) {
+      pythonRoute.hash = "/?" + new URLSearchParams({ source: path });
+      await navigate(pythonRoute.href);
+    }
+    async function openPythonSettings() {
+      if (!await evaluate('Boolean(document.querySelector("#compiler-workspace-files")?.getClientRects().length)')) {
+        await clickButton("Show workspace files");
+      }
+      await until(() => evaluate(`(() => {
+        const settings = document.querySelector('select[aria-label="Python device profile"]')?.closest("details");
+        if (!settings) return false;
+        settings.open = true;
+        return true;
+      })()`), "the sidebar Python settings");
+    }
     async function editPythonValue(path, pattern, replacement) {
       await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(sourceEditor)})) &&
         new URLSearchParams(location.hash.split("?")[1]).get("source") === ${JSON.stringify(path)} &&
-        [...document.querySelectorAll(".pulse-compiler button")].some(button => button.textContent.trim() === "Compile Python" && !button.disabled)`),
+        document.querySelector('button[data-command="compile"]')?.matches(':enabled')`),
         "the editable Python source and its ready compiler action");
       const original = (await rpc("read_file", { path })).text;
       const matches = [...original.matchAll(new RegExp(pattern, "dg"))];
@@ -1310,12 +1337,22 @@ try {
     }
 
     async function capturePython(draft) {
-      await clickButton("Compile Python");
+      const source = await evaluate('document.querySelector(".pulse-compiler-source button[aria-pressed=true][title]")?.title');
+      const savedBefore = await rpc("read_file", { path: source });
+      const recipesBefore = await rpc("list_recipes");
+      await clickButton("Compile");
       await until(async () => {
         const error = await evaluate('document.querySelector(".pulse-compiler [role=alert]")?.textContent');
         if (error) throw new Error(error);
-        return evaluate('[...document.querySelectorAll(".pulse-compiler button")].some(button => button.textContent.trim() === "Open Python experiment")');
-      }, "the recorded Python experiment", 55_000);
+        return evaluate(`document.querySelector('#compiler-output select[aria-label="Compiler output"] option[value="scheduled_mlir"]') &&
+          [...document.querySelectorAll('#compiler-output [role=status]')].some(status => status.textContent === "Compiled")`);
+      }, "scheduled Pulse MLIR in the Python editor’s Output pane", 55_000);
+      assert.equal(await evaluate('document.querySelector(".pulse-compiler-source button[aria-pressed=true][title]")?.title'), source);
+      assert.deepEqual(await rpc("read_file", { path: source }), savedBefore, "Compile keeps the saved Python source intact");
+      assert.deepEqual(await rpc("list_recipes"), recipesBefore, "Preview compilation does not register an experiment");
+      const preview = (await rpc("list_runs")).find(run => run.action === "compile" && run.files?.[source]?.revision === sha256(draft));
+      assert(preview, "The compile output records the exact Python editor draft");
+      assert((await rpc("read_artifact", { id: preview.id, name: "scheduled_mlir", index: preview.point_index })).text.includes("module"));
       await clickButton("Open Python experiment");
       const path = await until(() => evaluate('document.querySelector("#run select")?.value.match(/^experiments\\/shared-[a-f0-9]+\\.lab\\.json$/)?.[0]'),
         "the Python capture selected in Run");
@@ -1356,7 +1393,7 @@ try {
       .map(event => [event.start_cycles, event.duration_cycles]);
     const repeatCount = /\brange\s*\(\s*(?<value>3)\s*,?\s*\)/;
     const readoutCycles = /\bsquare\s*\(\s*(?<value>32)\s*,\s*0\.05\s*,?\s*\)/;
-    await clickButton("Python example");
+    await openPythonSource("routines/browser-python-drive.py");
     const draft = await editPythonValue("routines/browser-python-drive.py", repeatCount, "4");
     assert.deepEqual(pythonRequests(), [], "Editing Python fetched the runtime before compile");
     const capturedSquare = await capturePython(draft);
@@ -1369,10 +1406,17 @@ try {
     console.log("Chrome edited, captured and simulated a Python draft using only the packaged runtime.");
 
     const stockDrivePath = "routines/transmon-drive.py";
-    pythonRoute.hash = "/?" + new URLSearchParams({ source: stockDrivePath });
-    await navigate(pythonRoute.href);
+    await openPythonSource(stockDrivePath);
+    await openPythonSettings();
     await until(() => evaluate(`document.querySelector('[aria-label="Python device profile"]')?.value
       === "devices/surface17-d1-system.json"`), "the stock Python Surface-17 D1 profile");
+    const stockRecipes = await rpc("list_recipes");
+    await evaluate(`document.querySelector(${JSON.stringify(autoCompile)}).click()`);
+    await until(() => evaluate(`document.querySelector('#compiler-output select[aria-label="Compiler output"] option[value="scheduled_mlir"]') &&
+      [...document.querySelectorAll('#compiler-output [role=status]')].some(status => status.textContent === "Compiled")`),
+    "Auto compile shows the stock Python program’s scheduled MLIR", 55_000);
+    assert.deepEqual(await rpc("list_recipes"), stockRecipes, "Auto compile leaves the saved experiment list unchanged");
+    await evaluate(`document.querySelector(${JSON.stringify(autoCompile)}).click()`);
     const stock = await capturePython((await rpc("read_file", { path: stockDrivePath })).text);
     assert.deepEqual(stock.recipe.axes.map(axis => axis.name), ["amplitude"]);
     assert.deepEqual(stock.recipe.routine.options.modes, [0]);
@@ -1420,12 +1464,11 @@ def ramsey(q: pulse.Qudit, amplitude: float = 0.125, detuning_hz: float = 0.0, p
     }
     console.log("Chrome edited and captured a Gaussian Ramsey program and matched three native-reference tone-shift points.");
 
-    pythonRoute.hash = "/?" + new URLSearchParams({ source: "routines/browser-python-drive.py" });
-    await navigate(pythonRoute.href);
-    await clickButton("Two-carrier example");
     const pairPath = "routines/browser-python-independent-pair.py";
+    await openPythonSource(pairPath);
     const devicePath = "devices/browser-python-independent-pair.json";
     const editedPair = await editPythonValue(pairPath, /\bwait\s*\(\s*right_port\s*,\s*(?<value>3)\s*,?\s*\)/, "4");
+    await openPythonSettings();
     const select = '[aria-label="Python device profile"]';
     assert.equal(await evaluate(`document.querySelector(${JSON.stringify(select)})?.value`), devicePath);
     const chooseDevice = path => evaluate(`(() => {
@@ -1434,7 +1477,7 @@ def ramsey(q: pulse.Qudit, amplitude: float = 0.125, detuning_hz: float = 0.0, p
       field.dispatchEvent(new Event("change", { bubbles: true }));
     })()`);
     await chooseDevice("");
-    await clickButton("Compile Python");
+    await clickButton("Compile");
     await until(() => evaluate('document.querySelector(".pulse-compiler [role=alert]")?.textContent.includes("device has 1 carrier")'),
       "the two-qudit source rejected on the single-carrier device");
     await chooseDevice(devicePath);
@@ -1494,12 +1537,10 @@ def ramsey(q: pulse.Qudit, amplitude: float = 0.125, detuning_hz: float = 0.0, p
     }
     console.log("Chrome matched native synchronization, absolute and relative tone updates, and all basis populations on a two-carrier kernel.");
 
-    pythonRoute.hash = "/?" + new URLSearchParams({ source: "routines/browser-python-drive.py" });
-    await navigate(pythonRoute.href);
-    await clickButton("Measurement example");
     const savedReadoutProfile = "devices/browser-python-readout.json";
     const readoutPath = "routines/browser-python-readout.py";
     const probePath = "routines/browser-python-probe.py";
+    await openPythonSource(readoutPath);
     const editedReadout = await editPythonValue(readoutPath, readoutCycles, "36");
     const readoutCapture = await capturePython(editedReadout);
     const profileText = (await rpc("read_file", { path: savedReadoutProfile })).text;
@@ -1771,7 +1812,7 @@ def independent_register(
     await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(select)})?.querySelector(
       'option[value="devices/browser-python-four-carrier.json"]'))`), "the four-carrier Python device");
     await chooseDevice(fourCarrierDevice);
-    await clickButton("Compile Python");
+    await clickButton("Compile");
     await until(() => evaluate(`document.querySelector(".pulse-compiler [role=alert]")?.textContent.includes("calibrations.current")`),
       "an actionable error for the missing saved module");
     await rpc("create_file", { path: calibrationFile, text: calibration });
@@ -1836,7 +1877,7 @@ def independent_register(
     }
     console.log("Chrome compiled a Python draft with a saved calibration module and matched all 16 native basis populations across three four-carrier sweep points.");
   } else {
-    assert(!await evaluate('[...document.querySelectorAll(".pulse-compiler button")].some(button => button.textContent.trim() === "Python example")'));
+    assert(!await evaluate('[...document.querySelectorAll(".pulse-compiler button")].some(button => button.textContent.trim() === "Run Python script")'));
   }
 
   assert(served.has(base + "engine/pulse_engine.wasm"), "Chrome did not fetch the packaged WebAssembly engine");

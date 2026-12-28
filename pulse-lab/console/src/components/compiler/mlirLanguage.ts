@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type * as Monaco from "monaco-editor";
+import { registerPulseEditorTheme } from "../../pulse/monacoTheme";
 
-export function registerMlir(monaco: typeof Monaco) {
+export function configurePulseEditor(monaco: typeof Monaco) {
+  registerPulseEditorTheme(monaco);
   if (monaco.languages.getLanguages().some((language) => language.id === "mlir")) return;
   monaco.languages.register({ id: "mlir", extensions: [".mlir"] });
   monaco.languages.setMonarchTokensProvider("mlir", {

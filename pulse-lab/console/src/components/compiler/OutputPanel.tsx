@@ -4,7 +4,7 @@ import { useCompilerStore, type OutputFilters } from "../../stores/compilerStore
 import { useExperimentStore } from "../../stores/experimentStore";
 import { rpc, scopedUrl } from "../../pulse/rpc";
 import { browserRuntime } from "../../pulse/runtimeMode";
-import { registerMlir } from "./mlirLanguage";
+import { configurePulseEditor } from "./mlirLanguage";
 import { uniqueMlirOperationLines } from "./mlirLineLinks";
 import { monacoThemeFor } from "../../pulse/monacoTheme";
 import { describeError, type Result, type Run } from "./pulseCompiler";
@@ -215,7 +215,7 @@ const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, se
   const status = busy ? "Compiling…" : differentPoint ? `Earlier output · Point ${recordedPoint + 1}` : run?.status === "cancelled" ? "Cancelled" : notice ? "Error" : run?.status === "succeeded" ?
     run.action === "compile" ? "Compiled" : "Recorded" : run?.status ?? "";
   const diagnostics = run?.diagnostics ?? [];
-  const currentSource = Boolean(run && (snapshot === run.id || source === run.recipe?.routine.source &&
+  const currentSource = Boolean(run && (snapshot === run.id || source === (result?.draftSource ?? run.recipe?.routine.source) &&
     (result?.draftText !== undefined ? sourceText === result.draftText : saved && run.source_revision === revision)));
   const loadedText = artifact?.encoding === "utf-8" ? artifact.text : selected?.local && run?.schedule && selected.name === "schedule" ?
     JSON.stringify(run.schedule, null, 2) : "";
@@ -306,6 +306,7 @@ const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, se
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
+      {notice && <span className="sr-only" role="alert">{notice}</span>}
       <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--panel)] px-3 py-2">
         <select value={selected?.name ?? ""} onChange={(event) => setFormat(event.target.value)}
           className="max-w-full rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-xs font-medium text-[var(--text)]"
@@ -355,7 +356,7 @@ const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, se
           height="100%"
           value={message || display}
           language={message ? "plaintext" : selected?.language ?? "plaintext"}
-          beforeMount={registerMlir}
+          beforeMount={configurePulseEditor}
           onMount={handleEditorMount}
           theme={monacoThemeFor(theme)}
           options={{

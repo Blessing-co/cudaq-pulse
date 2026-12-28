@@ -4,6 +4,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { rpc } from "../../pulse/rpc";
+import { pythonStarters } from "../../pulse/browser/pythonStarters";
+import { browserRuntime } from "../../pulse/runtimeMode";
 import type { RecipeDocument } from "./authoring";
 
 type Workspace = { root: string; default_recipe?: string; share_error?: string; hardware_backends?: Record<string, unknown> };
@@ -46,8 +48,17 @@ export type Run = {
   error?: Diagnostic;
   schedule?: Schedule;
   artifacts?: Record<string, Artifact>;
+  files?: Record<string, { revision: string }>;
 };
-export type Result = { run: Run; draftText?: string; pointIndex?: number };
+export type Result = { run: Run; draftText?: string; draftSource?: string; pointIndex?: number };
+export type PythonCompiler = {
+  path: string;
+  key: string;
+  automatic: boolean;
+  runningScript: boolean;
+  capture: (text: string, signal: AbortSignal) => Promise<PythonCapture>;
+};
+export type PythonCapture = { payload: string; captured_sources: Array<{ path: string; text: string }>; point_index: number };
 type Intent = { run?: string; source?: string; recipe?: string; line?: number; point?: number; sourceInput?: boolean; share?: string };
 type Draft = { file: ProjectFile; text: string };
 type Catalog = { workspace: Workspace; recipes: RecipeItem[]; paths: string[]; share?: string };
@@ -115,7 +126,7 @@ export function usePulseCompiler(savedRevision = 0) {
   const [externalLine, setExternalLine] = useState(0);
   const [snapshot, setSnapshot] = useState("");
   const [requestedPath, setRequestedPath] = useState(searchIntent(location.search).source ?? "");
-  const active = useRef<{ id?: string; context: string } | null>(null);
+  const active = useRef<{ id?: string; context: string; controller?: AbortController } | null>(null);
   const compilerRoute = location.pathname === "/";
   const share = searchIntent(location.search).share;
   const contextRef = useRef("");
@@ -134,6 +145,7 @@ export function usePulseCompiler(savedRevision = 0) {
     window.addEventListener("beforeunload", unload);
     return () => {
       mounted.current = false;
+      active.current?.controller?.abort();
       window.removeEventListener("beforeunload", unload);
     };
   }, []);
@@ -196,7 +208,12 @@ export function usePulseCompiler(savedRevision = 0) {
       ) ? previous : undefined;
       const registeredCode = [defaultRecipe, ...recipes].find((item) =>
         item?.source && paths.includes(item.source) && codeMatch(item.source));
-      const defaultSource = registeredCode?.source ?? paths.find(codeMatch) ??
+      const stockPython = browserRuntime && import.meta.env.VITE_PULSE_PYTHON_RUNTIME === "1" &&
+        !workspace.root.startsWith("browser/projects/")
+        ? [...pythonStarters].find(([path, starter]) =>
+          paths.includes(path) && paths.includes(starter.device) && (!starter.inventory || paths.includes(starter.inventory)))?.[0]
+        : undefined;
+      const defaultSource = stockPython ?? registeredCode?.source ?? paths.find(codeMatch) ??
         (defaultRecipe?.source && paths.includes(defaultRecipe.source) ? defaultRecipe.source : paths.find(visualOrBinaryMatch));
       const requested = intent.source ?? (pinned ? pinned.recipe?.routine.source : recipeItem?.source ?? remembered?.path ?? defaultSource);
       const rememberedRecipe = recipes.find((item) => item.path === remembered?.recipe);
@@ -215,6 +232,7 @@ export function usePulseCompiler(savedRevision = 0) {
       const activePath = requested ?? "";
       const context = `${activePath}\0${selected?.path ?? ""}\0${pinned?.id ?? ""}\0${pinned ? intent.point ?? "" : ""}\0${sourceInput}`;
       const sameContext = contextRef.current === context;
+      if (!sameContext) active.current?.controller?.abort();
       contextRef.current = context;
       latestText.current = nextText;
       setFile(draft?.file ?? saved);
@@ -243,15 +261,26 @@ export function usePulseCompiler(savedRevision = 0) {
         return;
       }
       const runs = pinned ? [] : await rpc<Run[]>("list_runs");
+      let pythonPreview: Run | undefined;
+      if (!pinned && browserRuntime && saved && requested && /\.py$/i.test(requested)) {
+        const revision = draft
+          ? Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(nextText))),
+            byte => byte.toString(16).padStart(2, "0")).join("")
+          : saved.revision;
+        pythonPreview = runs.find((run) => run.action === "compile" && run.status === "succeeded" &&
+          run.files?.[requested]?.revision === revision);
+      }
       const recent = pinned ?? runs.find((run) =>
         run.recipe_path === candidate?.path && run.status === "succeeded" &&
         run.recipe?.routine.source === requested && run.action === "compile" && !run.editor_draft,
       ) ?? runs.find((run) =>
         run.recipe_path === candidate?.path && run.status === "succeeded" && run.recipe?.routine.source === requested,
-      );
+      ) ?? pythonPreview;
       if (recent && use && !active.current && contextRef.current === context) {
         const recorded = await recordedResult(pinned ?? await rpc<Run>("get_run", { id: recent.id }), pinned ? intent.point : undefined);
-        if (use && !active.current && contextRef.current === context) setResult(recorded);
+        if (use && !active.current && contextRef.current === context) {
+          setResult(recent === pythonPreview ? { ...recorded, draftSource: requested, draftText: nextText } : recorded);
+        }
       }
       if (use && contextRef.current === context) openedRoute.current = { catalog: loadedCatalog, search: location.search, refreshVersion, savedRevision };
     }
@@ -382,33 +411,51 @@ export function usePulseCompiler(savedRevision = 0) {
   const canCompile = Boolean(recipe && location.pathname === "/" && !routeLoading && !loading && !snapshot && (!dirty || supportsDraft));
   const compileKey = recipe ? JSON.stringify([recipe.path, recipe.revision, point, file?.revision, text]) : "";
 
-  const compile = useCallback(async () => {
-    if (!recipe || !canCompile || active.current) return;
-    const request = { context: contextRef.current, id: undefined as string | undefined };
+  const compile = useCallback(async (python?: PythonCompiler, pythonKey?: string) => {
+    if (active.current || (python ? !file || file.path !== python.path || loading || routeLoading || snapshot || !compilerRoute
+      : !recipe || !canCompile)) return;
+    const controller = python ? new AbortController() : undefined;
+    const request = { context: contextRef.current, id: undefined as string | undefined, controller };
     active.current = request;
-    lastAttempt.current = compileKey;
+    lastAttempt.current = pythonKey ?? compileKey;
     const capturedText = latestText.current;
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      const params = { path: recipe.path, revision: recipe.revision, point_index: point };
-      let run = file && supportsDraft
-        ? await rpc<Run>("compile_source", {
-          ...params, source: file.path, text: capturedText, source_revision: file.revision,
-        })
-        : await rpc<Run>("submit", { ...params, action: "compile" });
+      let run: Run;
+      if (python && controller) {
+        const captured = await python.capture(capturedText, controller.signal);
+        controller.signal.throwIfAborted();
+        run = await rpc<Run>("compile_python_capture", {
+          ...captured,
+          python_script: { path: python.path, text: capturedText },
+        });
+      } else if (recipe) {
+        const params = { path: recipe.path, revision: recipe.revision, point_index: point };
+        run = file && supportsDraft
+          ? await rpc<Run>("compile_source", {
+            ...params, source: file.path, text: capturedText, source_revision: file.revision,
+          })
+          : await rpc<Run>("submit", { ...params, action: "compile" });
+      } else return;
       request.id = run.id;
+      if (controller?.signal.aborted) {
+        if (activePhases.has(run.status)) await rpc<Run>("cancel_run", { id: run.id });
+        return;
+      }
       if (mounted.current) setPendingRun(run.id);
-      while (activePhases.has(run.status) && mounted.current) {
+      while (activePhases.has(run.status) && mounted.current && !controller?.signal.aborted) {
         await pause();
         run = await rpc<Run>("get_run", { id: run.id });
       }
-      if (!mounted.current || request.context !== contextRef.current) return;
+      if (!mounted.current || request.context !== contextRef.current || controller?.signal.aborted) return;
       const savedResult = await recordedResult(run);
-      if (mounted.current && request.context === contextRef.current) setResult({ ...savedResult, draftText: capturedText });
+      if (mounted.current && request.context === contextRef.current && !controller?.signal.aborted) {
+        setResult({ ...savedResult, draftText: capturedText, ...(python && { draftSource: python.path }) });
+      }
     } catch (reason) {
-      if (mounted.current && request.context === contextRef.current) setError(describeError(reason));
+      if (mounted.current && request.context === contextRef.current && !controller?.signal.aborted) setError(describeError(reason));
     } finally {
       active.current = null;
       if (mounted.current) {
@@ -416,9 +463,10 @@ export function usePulseCompiler(savedRevision = 0) {
         setPendingRun("");
       }
     }
-  }, [recipe, canCompile, compileKey, file, point, supportsDraft]);
+  }, [recipe, canCompile, compileKey, compilerRoute, file, loading, point, routeLoading, snapshot, supportsDraft]);
 
   const cancel = useCallback(async () => {
+    active.current?.controller?.abort();
     if (!active.current?.id) return;
     try {
       await rpc<Run>("cancel_run", { id: active.current.id });

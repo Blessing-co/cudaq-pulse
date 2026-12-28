@@ -10,6 +10,8 @@ import { analyzePoints, requireRabiAmplitudeAxis } from "./analysis";
 import { assistantPrompt, editPulse, editSweep, isPulseEdit } from "./assistant";
 import { linearAreaDrives } from "./gaussianArea";
 import { compositionControls } from "./compositionControls";
+import { browserPythonExampleAssets } from "./pythonExamples";
+import { starterPythonExamplePaths } from "./pythonStarters";
 import { deriveElectronics } from "./electronics";
 import { decodeShare, portableExperiment } from "./portable";
 import { compositionExtension } from "../../components/topology/controlComposition";
@@ -213,11 +215,13 @@ function seed() {
     const root = new URL(import.meta.env.BASE_URL, location.href);
     const sources = [
       ...starter.files.map(path => ({ path, asset: starter.directory + path })),
+      ...(starter.starter === "transmons" ? browserPythonExampleAssets : []),
       ...starter.deviceFiles.map(name => ({ path: `devices/${name}`, asset: `sdk-devices/${starter.starter}/${name}` })),
       ...starter.sdkRoutines.flatMap(name => ["py", "rs"].map(extension => ({
         path: `routines/${name}.${extension}`,
         asset: `sdk-sources/${starter.starter}/${name}.${extension}`,
       }))),
+      ...starterPythonExamplePaths(starter.starter).map(path => ({ path, asset: `sdk-sources/${starter.starter}/${path}` })),
     ];
     const saved = new Set((await store.list<SourceFile>("file/")).map(({ path }) => path));
     const missing = sources.filter(({ path }) => !saved.has(path));
@@ -544,9 +548,10 @@ async function prepareBundle(payload: string, capture?: SourceFile[], suffix = "
   const target = portable.target === undefined ? undefined : await file(targetPath, portable.target);
   const inventory = portable.inventory === undefined ? undefined : await file(inventoryPath, portable.inventory);
   const composition = portable.electronics === undefined ? undefined : await file(compositionPath, portable.electronics);
-  await plan(recipe, source, target, composition, inventory);
+  const validated = await plan(recipe, source, target, composition, inventory);
   const saved = await file(recipePath, JSON.stringify(recipe, null, 2) + "\n");
-  return { recipePath, source, files: [source, target, inventory, composition, saved].filter((input): input is SourceFile => !!input) };
+  return { recipePath, source, saved, validated,
+    files: [source, target, inventory, composition, saved].filter((input): input is SourceFile => !!input) };
 }
 
 async function importBundle(payload: string, sources?: unknown) {
@@ -1151,15 +1156,17 @@ async function start(input: Omit<BrowserRun, "status" | "results">, status: Omit
   }
 }
 
-async function submit(params: Record<string, unknown>, draft = false, reviewed?: FileRevision[]) {
-  const saved = await read(params.path);
+async function submit(params: Record<string, unknown>, draft = false, reviewed?: FileRevision[],
+  preview?: { prepared: Awaited<ReturnType<typeof prepareBundle>>; sources: SourceFile[] },
+) {
+  const saved = preview?.prepared.saved ?? await read(params.path);
   if (params.revision !== undefined && params.revision !== saved.revision) fail("The experiment changed.", "conflict");
   const recipe = recipeFrom(saved);
   const action = draft || params.action === "compile" ? "compile" : "run";
   if (action === "run" && recipe.routine?.options?.compile_only === true) {
     fail("This experiment is compile-only. Use Compile to inspect its schedule.", "unsupported_action");
   }
-  const current = await read(recipe.routine?.source);
+  const current = preview?.prepared.source ?? await read(recipe.routine?.source);
   let input = current;
   if (draft) {
     if (params.source !== current.path || params.source_revision !== current.revision || typeof params.text !== "string") {
@@ -1176,7 +1183,7 @@ async function submit(params: Record<string, unknown>, draft = false, reviewed?:
     }
     pythonScript = await file(path, snapshot.text);
   }
-  const validated = await plan(recipe, input);
+  const validated = preview?.prepared.validated ?? await plan(recipe, input);
   const index = action === "compile" ? Number(params.point_index ?? 0) : undefined;
   if (index !== undefined && (!Number.isInteger(index) || index < 0 || index >= validated.points.length)) fail("Choose a valid experiment point.");
   const points = index === undefined ? validated.points : [validated.points[index]];
@@ -1211,8 +1218,9 @@ async function submit(params: Record<string, unknown>, draft = false, reviewed?:
   const seed = action === "run" && shots > 0 ? validated.seed ?? crypto.getRandomValues(new Uint32Array(1))[0] : undefined;
   const options = seed === undefined ? validated.options : { ...validated.options, seed };
   const key = captureKey(input);
-  const captured = await store.get<SourceFile[]>(key);
-  const capture = captured && { key, files: captured.map(sourceInput) };
+  const captured = preview?.sources ?? await store.get<SourceFile[]>(key);
+  if (preview?.sources.length) await store.update<SourceFile[]>(key, () => preview.sources);
+  const capture = captured?.length ? { key, files: captured.map(sourceInput) } : undefined;
   return start({
     source, recipe: saved, pythonScript, capture, profile, inventory, composition, graph, sourceLink, visual,
     input_revision: await revision(saved.revision + source.revision + (profile?.revision ?? "") + (inventory?.revision ?? "") +
@@ -1221,7 +1229,7 @@ async function submit(params: Record<string, unknown>, draft = false, reviewed?:
     engine: { action, source: source.text, entry: emitted?.entry ?? recipe.routine.entry, options, points, shots },
   }, {
     recipe, recipe_path: saved.path, recipe_revision: saved.revision, action,
-    point_index: index, editor_draft: draft, created_at: new Date().toISOString(), execution: validated.execution,
+    point_index: index, editor_draft: draft || Boolean(preview), created_at: new Date().toISOString(), execution: validated.execution,
     point_count: points.length, axes: validated.axes,
   });
 }
@@ -1346,6 +1354,11 @@ export async function browserRpc(method: string, params: Record<string, unknown>
     case "toolchain_readiness": return { adapter: "mlir", status: "ready", checks: [] };
     case "submit": return submit(params);
     case "compile_source": return submit(params, true);
+    case "compile_python_capture": {
+      const sources = await capturedSources(params.captured_sources);
+      const prepared = await prepareBundle(checkedBundle(params.payload), sources, "\0python-preview");
+      return submit({ ...params, action: "compile" }, false, undefined, { prepared, sources });
+    }
     case "list_runs": {
       const [runs, recordings] = await Promise.all([store.list<BrowserRun>("job/"), store.list<ArchivedIq>("archive/")]);
       const reconciled = await Promise.all(runs.map(reconcileRun));

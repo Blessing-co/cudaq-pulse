@@ -1,23 +1,29 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, useState, type DragEvent } from "react";
-import type { RecipeItem } from "./pulseCompiler";
+import { useMemo, useState, type DragEvent, type ReactNode } from "react";
+import { starterExampleTitle } from "../../pulse/starterExampleTitles";
 
-type Entry = { name: string; path: string; children?: Map<string, Entry> };
+type Entry = { name: string; path: string; examples?: boolean; children?: Map<string, Entry> };
 const projectData = /\.(?:json|yaml|yml|toml|md|txt|csv)$/i;
 
-function fileTree(paths: string[]) {
+function isExamplePath(path: string) {
+  return /^(routines|examples)\//.test(path);
+}
+
+function fileTree(paths: string[], starter?: string) {
   const root = new Map<string, Entry>();
   for (const path of [...new Set(paths)].sort()) {
     const parts = path.split("/");
     let siblings = root;
     for (const [index, name] of parts.entries()) {
       const directory = index < parts.length - 1;
-      let entry = siblings.get(name);
+      const examples = Boolean(starter && index === 0 && directory && isExamplePath(path));
+      const key = examples ? "examples" : parts.slice(0, index + 1).join("/");
+      let entry = siblings.get(key);
       if (!entry) {
-        entry = { name, path: parts.slice(0, index + 1).join("/"), children: directory ? new Map() : undefined };
-        siblings.set(name, entry);
+        entry = { name: examples ? "Examples" : name, path: key, examples, children: directory ? new Map() : undefined };
+        siblings.set(key, entry);
       }
       if (entry.children) siblings = entry.children;
     }
@@ -25,17 +31,16 @@ function fileTree(paths: string[]) {
   return root;
 }
 
-export default function WorkspaceFiles({ paths, experiments, activePath, activeExperiment, drafts, onOpen, onExperiment, onNew, onClose, onImport }: {
+export default function WorkspaceFiles({ paths, activePath, drafts, onOpen, onNew, onClose, onImport, starter, tools }: {
   paths: string[];
-  experiments: RecipeItem[];
   activePath: string;
-  activeExperiment?: string;
   drafts: string[];
   onOpen: (path: string) => void;
-  onExperiment: (path: string) => void;
   onNew: () => void;
   onClose: () => void;
   onImport?: (file: File, folder: string) => void;
+  starter?: string;
+  tools?: ReactNode;
 }) {
   const [filter, setFilter] = useState("");
   const [folders, setFolders] = useState<Record<string, boolean>>({});
@@ -43,27 +48,35 @@ export default function WorkspaceFiles({ paths, experiments, activePath, activeE
   const [importError, setImportError] = useState("");
   const query = filter.trim().toLowerCase();
   const [tree, dataTree] = useMemo(() => {
-    const visible = paths.filter(path => path.toLowerCase().includes(query));
+    const words = query.split(/\s+/).filter(Boolean);
+    const visible = paths.filter(path => {
+      const title = starterExampleTitle(path, starter) ?? "";
+      const text = `${path} ${title} ${starter && isExamplePath(path) ? "examples" : ""}`.toLowerCase();
+      return words.every(word => text.includes(word));
+    });
+    const isData = (path: string) => projectData.test(path) && !(starter && isExamplePath(path) && path.endsWith(".pulse.json"));
     return [
-      fileTree(visible.filter(path => !projectData.test(path))),
-      fileTree(visible.filter(path => projectData.test(path))),
+      fileTree(visible.filter(path => !isData(path)), starter),
+      fileTree(visible.filter(isData), starter),
     ];
-  }, [paths, query]);
-  const matchingExperiments = experiments.filter(({ name, path }) =>
-    name.toLowerCase().includes(query) || path.toLowerCase().includes(query));
+  }, [paths, query, starter]);
   const draftPaths = new Set(drafts);
   const dropHint = drop ? `Drop to import into ${drop}/` : "";
 
   function folderAt(event: DragEvent<HTMLElement>) {
-    return (event.target instanceof Element ? event.target.closest<HTMLElement>("[data-import-folder]")?.dataset.importFolder : undefined) ?? "routines";
+    return (event.target instanceof Element ? event.target.closest<HTMLElement>("[data-import-folder]")?.dataset.importFolder : undefined) ?? (starter ? "examples" : "routines");
   }
 
-  function entries(nodes: Map<string, Entry>) {
+  function entries(nodes: Map<string, Entry>, examples = false) {
+    const title = (file: Entry) => starterExampleTitle(file.path, starter) ?? file.name;
+    const rank = (file: Entry) => file.children ? 0 : examples && file.path.endsWith(".py") ? 1 : 2;
     return <ul className="min-w-0 space-y-0.5">
-      {[...nodes.values()].sort((a, b) => Number(Boolean(b.children)) - Number(Boolean(a.children)) || a.name.localeCompare(b.name)).map(node => {
+      {[...nodes.values()].sort((a, b) => rank(a) - rank(b) || title(a).localeCompare(title(b))).map(node => {
         const children = node.children;
-        const expanded = query || (folders[node.path] ?? activePath.startsWith(`${node.path}/`));
+        const expanded = query || (folders[node.path] ?? (node.examples || activePath.startsWith(`${node.path}/`)));
         const selected = node.path === activePath;
+        const humanTitle = starterExampleTitle(node.path, starter);
+        const suffix = humanTitle && (node.name.endsWith(".pulse.json") ? "Pulse graph" : node.name.match(/\.[^.]+$/)?.[0]);
         return <li key={node.path} data-import-folder={children ? node.path : undefined} className="min-w-0">
           {children ? <>
             <button type="button" aria-expanded={Boolean(expanded)} disabled={Boolean(query)} title={node.path}
@@ -71,12 +84,13 @@ export default function WorkspaceFiles({ paths, experiments, activePath, activeE
               onClick={() => setFolders(previous => ({ ...previous, [node.path]: !expanded }))}>
               <span aria-hidden="true" className="w-2 shrink-0 text-[var(--muted)]">{expanded ? "▾" : "▸"}</span><span className="truncate">{node.name}</span>
             </button>
-            {expanded && <div className="ml-2 border-l border-[var(--border)] pl-1">{entries(children)}</div>}
+            {expanded && <div className="ml-2 border-l border-[var(--border)] pl-1">{entries(children, examples || node.examples)}</div>}
           </> : <button type="button" title={node.path} aria-current={selected ? "true" : undefined}
             className={`flex w-full min-w-0 items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-[var(--border)]/30 ${selected ? "bg-[var(--accent)]/10 text-[var(--accent)]" : "text-[var(--muted)]"}`}
             onClick={() => onOpen(node.path)}>
             <span aria-hidden="true" className="w-2 shrink-0">·</span>
-            <span className="truncate">{node.name}</span>
+            <span className="min-w-0 flex-1 truncate">{humanTitle ?? node.name}</span>
+            {suffix && <span className="shrink-0 font-mono text-[10px] text-[var(--pl-fg-muted)]">{suffix}</span>}
             {draftPaths.has(node.path) && <span className="ml-auto shrink-0" aria-label="Unsaved changes">●</span>}
           </button>}
         </li>;
@@ -122,33 +136,18 @@ export default function WorkspaceFiles({ paths, experiments, activePath, activeE
           {dropHint || "Drop a source file onto a folder."}
         </p>}
     </div>
-    <input type="search" aria-label="Filter workspace files" value={filter} onChange={event => setFilter(event.target.value)} placeholder="Filter files and experiments"
+    <input type="search" aria-label="Filter workspace files" value={filter} onChange={event => setFilter(event.target.value)} placeholder="Filter files"
       className="mx-2 my-2 min-w-0 shrink-0 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1.5" />
-    <div className="min-h-0 space-y-2 overflow-auto px-1 pb-2">
+    <div className="min-h-0 flex-1 space-y-2 overflow-auto px-1 pb-2">
       {tree.size > 0 && entries(tree)}
-      {matchingExperiments.length > 0 && <section aria-label="Experiments" className="border-t border-[var(--border)] pt-2">
-        <h2 className="px-2 pb-1 font-semibold">Experiments</h2>
-        <ul className="min-w-0 space-y-0.5">
-          {matchingExperiments.map(item => {
-            const selected = item.path === activeExperiment;
-            return <li key={item.path}>
-              <button type="button" title={item.path} aria-current={selected ? "true" : undefined}
-                className={`flex w-full min-w-0 items-start gap-2 rounded px-2 py-1.5 text-left hover:bg-[var(--border)]/30 ${selected ? "bg-[var(--accent)]/10 text-[var(--accent)]" : "text-[var(--muted)]"}`}
-                onClick={() => onExperiment(item.path)}>
-                <span aria-hidden="true" className="w-2 shrink-0">◇</span>
-                <span className="min-w-0 break-words">{item.name}</span>
-              </button>
-            </li>;
-          })}
-        </ul>
-      </section>}
       {dataTree.size > 0 && <details key={Boolean(query) ? "filtered" : "all"} open={query ? true : undefined} className="border-t border-[var(--border)] pt-1">
         <summary className="cursor-pointer rounded px-2 py-1.5 font-medium text-[var(--muted)] hover:text-[var(--text)]">Profiles, graphs and project files</summary>
         {entries(dataTree)}
       </details>}
-      {!tree.size && !dataTree.size && !matchingExperiments.length && (
-        <p className="px-2 text-[var(--muted)]">{query ? "No matching files or experiments." : "No project files found."}</p>
+      {!tree.size && !dataTree.size && (
+        <p className="px-2 text-[var(--muted)]">{query ? "No matching files." : "No project files found."}</p>
       )}
     </div>
+    {tools && <div className="max-h-[45%] shrink-0 overflow-auto border-t border-[var(--pl-line)] px-2 py-2">{tools}</div>}
   </aside>;
 }

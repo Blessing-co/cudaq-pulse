@@ -14,6 +14,7 @@ from pulselab.starters import (
     DEVICE_MODELS_MARKER,
     DEVICE_PROFILES_MARKER,
     MARKER,
+    PYTHON_EXAMPLES_MARKER,
     SOURCE_EXAMPLES_MARKER,
     STARTER_ROOT,
     TRANSPORT_MARKER,
@@ -64,6 +65,30 @@ PREVIOUS_SURFACE_RABI = (
 
 
 class StarterTests(unittest.TestCase):
+    def test_python_examples_upgrade_once_without_replacing_local_edits(self):
+        with TemporaryDirectory() as temp:
+            registry = WorkspaceRegistry(Path(temp))
+            try:
+                opened = registry.call("open_starter", {"id": "cat-qubits"}, None)
+                root = Path(opened["root"])
+                new_source = root / "examples" / "phase-space-loop.py"
+                new_recipe = root / "experiments" / "phase-space-loop-python.lab.json"
+                local_source = root / "examples" / "storage-spectroscopy.py"
+                local_source.write_text("# Edited in this workspace\n", encoding="utf-8")
+                (root / PYTHON_EXAMPLES_MARKER).unlink()
+                new_source.unlink()
+                new_recipe.unlink()
+
+                registry.call("open_starter", {"id": "cat-qubits"}, None)
+                self.assertTrue(new_source.is_file())
+                self.assertTrue(new_recipe.is_file())
+                self.assertEqual(local_source.read_text(encoding="utf-8"), "# Edited in this workspace\n")
+                new_source.unlink()
+                registry.call("open_starter", {"id": "cat-qubits"}, None)
+                self.assertFalse(new_source.exists())
+            finally:
+                registry.close()
+
     def test_transport_starter_is_compile_only_and_upgrades_existing_workspaces(self):
         with TemporaryDirectory() as temp:
             registry = WorkspaceRegistry(Path(temp))
@@ -115,6 +140,7 @@ class StarterTests(unittest.TestCase):
                 self.assertTrue(all(not item["opened"] for item in choices))
                 self.assertTrue(all(item["simulated"] for item in choices))
                 self.assertFalse((directory / "starters").exists())
+                python_counts = {"transmons": 3, "neutral-atoms": 4, "cat-qubits": 5}
                 opened = {}
                 for card in choices:
                     result = registry.call("open_starter", {"id": card["id"]}, None)
@@ -147,7 +173,10 @@ class StarterTests(unittest.TestCase):
                     recipes = project.call("list_recipes")
                     for language in ("python", "rust"):
                         source_recipes = [item for item in recipes if item["kind"] == language]
-                        self.assertEqual(len(source_recipes), 2)
+                        self.assertEqual(
+                            len(source_recipes),
+                            python_counts[card["id"]] if language == "python" else 2,
+                        )
                         for item in source_recipes:
                             self.assertTrue(project.workspace.read_file(item["source"])["text"])
                             self.assertEqual(

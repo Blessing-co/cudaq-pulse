@@ -234,7 +234,7 @@ export default function WorkspaceHardwareTab({ workspace, experiment, run, recor
               <div aria-hidden="true" className="pl-skeleton h-4 w-2/3" />
               <div aria-hidden="true" className="pl-skeleton h-4 w-1/2" />
             </div>}
-            {!recipe && <p className="pl-empty">{recorded ? "Open a recorded run to see its device profile." : "Select an experiment to see its device profile."}</p>}
+            {!recipe && !experimentPending && <p className="pl-empty">{recorded ? "Open a recorded run to see its device profile." : "No working device profile is open."}</p>}
             {recipe && <Facts values={{
               Run: runId?.slice(0, 8),
               Source: recipe.routine?.source,

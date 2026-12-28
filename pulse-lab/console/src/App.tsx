@@ -11,6 +11,7 @@ import WorkspacePicker, { WorkspaceDialog } from "./pulse/WorkspacePicker";
 import { rpc, scopedUrl } from "./pulse/rpc";
 import { usePulseWorkspace, workspaceUrl } from "./pulse/Workspace";
 import { browserRuntime } from "./pulse/runtimeMode";
+import { starterExampleTitle } from "./pulse/starterExampleTitles";
 import { showQecOverview } from "./pulse/qec/navigation";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { useExperimentStore, type FontScale } from "./stores/experimentStore";
@@ -273,10 +274,15 @@ const AppShell = () => {
       items.push({ id: "assistant", group: "Workspace", label: "Open experiment assistant", icon: "assistant", run: openAssistant });
       items.push({ id: "switch", group: "Workspace", label: "Switch workspace", icon: "folder", run: () => setWorkspaceDialogOpen(true) });
       if (!browserRuntime) items.push({ id: "environment", group: "Workspace", label: "Edit project environment", icon: "settings", run: () => openSettings("") });
-      for (const path of paletteFiles) items.push({
-        id: `file:${path}`, group: "Files", label: path.split("/").pop() ?? path, hint: path, icon: "compiler",
-        run: () => navigate({ pathname: "/", search: new URLSearchParams({ source: path }).toString() }),
-      });
+      for (const path of paletteFiles) {
+        const example = starterExampleTitle(path, starter);
+        const suffix = path.endsWith(".pulse.json") ? "Pulse graph" : path.match(/\.[^.]+$/)?.[0];
+        items.push({
+          id: `file:${path}`, group: example ? "Examples" : "Files", label: example ? `${example} · ${suffix}` : path.split("/").pop() ?? path,
+          hint: path, icon: "compiler",
+          run: () => navigate({ pathname: "/", search: new URLSearchParams({ source: path }).toString() }),
+        });
+      }
     }
     for (const entry of entries) if (entry.root !== workspace?.root) items.push({
       id: `workspace:${entry.id}`, group: "Workspaces", label: `Open ${entry.name}`, hint: entry.starter ? "Simulated" : entry.root,
@@ -306,7 +312,7 @@ const AppShell = () => {
     items.push({ id: "shortcuts", group: "Help", label: "Keyboard shortcuts", icon: "keyboard", shortcut: ["?"], run: () => setShortcutsOpen(true) });
     return items;
   }, [workspace, recipes, entries, pathname, navigate, workspaceRecipe, currentRecipe, openAssistant, openSettings, undoState, theme, setTheme, fontScale, setFontScale, motion, setMotion,
-    paletteFiles, learnTerms, setLearnTopic]);
+    paletteFiles, learnTerms, setLearnTopic, starter]);
 
   const assistantControl = <button ref={assistantToggle} type="button" className="pl-topbar__button"
     aria-label="Assistant" aria-haspopup="dialog" aria-controls="pulse-assistant" aria-expanded={copilotOpen}
@@ -422,7 +428,7 @@ const AppShell = () => {
           }
         >
           {(compilerOpened || compilerActive) && <div hidden={!compilerActive}>
-            <CompilerTab active={compilerActive} toolchain={toolchain} savedRevision={recipeRevision} />
+            <CompilerTab active={compilerActive} toolchain={toolchain} savedRevision={recipeRevision} starter={starter} />
           </div>}
           <ControlDraftProvider key={workspace.root}>
             <Routes>

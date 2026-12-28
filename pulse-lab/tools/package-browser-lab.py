@@ -327,6 +327,11 @@ def main():
         copy_npm_notices(console, site / "licenses" / "npm")
         shutil.copytree(APP / "tools" / "pages" / "LICENSES", site / "licenses" / "frontend")
         shutil.copytree(APP / "browser-starter", site / "starter")
+        shutil.copytree(
+            console / "src" / "pulse" / "browser" / "examples",
+            site / "starter" / "python-examples",
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
         for starter in ("transmons", "neutral-atoms", "cat-qubits"):
             native = APP / "examples" / "starters" / starter
             destination = site / "starter" / "sdk-sources" / starter
@@ -334,6 +339,11 @@ def main():
             for pattern in ("*.py", "*.rs"):
                 for source in (native / "routines").glob(pattern):
                     shutil.copy2(source, destination / source.name)
+            shutil.copytree(
+                native / "examples",
+                destination / "examples",
+                ignore=shutil.ignore_patterns("__pycache__"),
+            )
             devices = site / "starter" / "sdk-devices" / starter
             devices.mkdir(parents=True)
             for profile in (native / "devices").glob("*.json"):

@@ -4,17 +4,16 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-export async function smokePythonEnvelopes({ url, navigate, clickButton, until, rpc, editPythonValue, capturePython }) {
+export async function smokePythonEnvelopes({ url, navigate, until, rpc, editPythonValue, capturePython }) {
   const native = JSON.parse(await readFile(new URL("./native-python-envelopes.json", import.meta.url)));
   const build = await readFile(new URL("./build-browser-engine.sh", import.meta.url), "utf8");
   assert.equal(native.format, "cudaq-pulse.lab.native-python-envelopes/1");
   assert.equal(native.core_revision, build.match(/^pulse_revision=([0-9a-f]{40})$/m)[1]);
 
-  const workbench = new URL(url);
-  workbench.hash = "/?" + new URLSearchParams({ source: "routines/browser-python-drive.py" });
-  await navigate(workbench.href);
-  await clickButton("Waveform example");
   const path = "routines/browser-python-waveform-suite.py";
+  const workbench = new URL(url);
+  workbench.hash = "/?" + new URLSearchParams({ source: path });
+  await navigate(workbench.href);
   const draft = await editPythonValue(path, /\bbeta\s*:\s*float\s*=\s*(?<value>0\.25)(?=\s*[,)]\s*)/, String(native.beta));
   const { recipe, mlir } = await capturePython(draft);
   for (const op of ["drag", "cosine", "gaussian_square", "tanh_ramp", "custom_samples", "derivative", "scale", "add"]) {

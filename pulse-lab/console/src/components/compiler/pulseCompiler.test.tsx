@@ -9,6 +9,8 @@ import { rpc } from "../../pulse/rpc";
 import { type ProjectFile, usePulseCompiler } from "./pulseCompiler";
 
 vi.mock("../../pulse/rpc", () => ({ rpc: vi.fn() }));
+const runtime = vi.hoisted(() => ({ browser: false }));
+vi.mock("../../pulse/runtimeMode", () => ({ get browserRuntime() { return runtime.browser; } }));
 
 const source = "routines/pulse.py";
 const other = "routines/other.rs";
@@ -39,6 +41,8 @@ let workspaceFiles: string[];
 let workspaceRecipes: typeof recipe[];
 
 beforeEach(() => {
+  runtime.browser = false;
+  vi.mocked(rpc).mockClear();
   savedFile = { path: source, text: original, revision: "source1" };
   externalRecipe = undefined;
   workspaceDefault = recipePath;
@@ -66,6 +70,55 @@ it("opens the configured Python source in a fresh native workspace", async () =>
   expect(result.current.recipe?.path).toBe(recipePath);
   expect(result.current.explicitRecipe).toBeUndefined();
   expect(result.current.canCompile).toBe(true);
+});
+
+it("compiles captured Python into Output while leaving the working draft selected", async () => {
+  const reply = vi.mocked(rpc).getMockImplementation()!;
+  vi.mocked(rpc).mockImplementation(async (method, params) => {
+    if (method === "compile_python_capture") return {
+      id: "python-preview", action: "compile", status: "succeeded", recipe_path: "experiments/preview.lab.json",
+      schedule: { events: [] }, artifacts: { scheduled_mlir: { path: "scheduled.mlir" } },
+    };
+    return reply(method, params);
+  });
+  const { result } = start();
+  await waitFor(() => expect(result.current.path).toBe(source));
+  act(() => result.current.edit(changed));
+  const capture = vi.fn(async () => ({
+    payload: "captured experiment", captured_sources: [{ path: source, text: changed }], point_index: 3,
+  }));
+  await act(() => result.current.compile({ path: source, key: "", automatic: true, runningScript: false, capture }));
+  expect(capture).toHaveBeenCalledWith(changed, expect.any(AbortSignal));
+  expect(rpc).toHaveBeenCalledWith("compile_python_capture", {
+    payload: "captured experiment", captured_sources: [{ path: source, text: changed }], point_index: 3,
+    python_script: { path: source, text: changed },
+  });
+  expect(result.current.path).toBe(source);
+  expect(result.current.text).toBe(changed);
+  expect(result.current.result?.draftSource).toBe(source);
+  expect(result.current.result?.run.artifacts?.scheduled_mlir?.path).toBe("scheduled.mlir");
+  expect(rpc).not.toHaveBeenCalledWith("write_file", expect.anything());
+  act(() => result.current.edit(original));
+});
+
+it("restores the matching browser Python output when reopening a saved source", async () => {
+  runtime.browser = true;
+  const launch = {
+    id: "previous-python-preview", action: "compile", status: "succeeded", recipe_path: "experiments/preview.lab.json",
+    files: { [source]: { revision: savedFile.revision } },
+    schedule: { events: [] }, artifacts: { scheduled_mlir: { path: "scheduled.mlir" } },
+  };
+  const reply = vi.mocked(rpc).getMockImplementation()!;
+  vi.mocked(rpc).mockImplementation(async (method, params) => {
+    if (method === "list_runs") return [launch];
+    if (method === "get_run" && params?.id === launch.id) return launch;
+    return reply(method, params);
+  });
+  const { result } = start(`?source=${source}`);
+  await waitFor(() => expect(result.current.result?.run.id).toBe(launch.id));
+  expect(result.current.result?.draftSource).toBe(source);
+  expect(result.current.result?.draftText).toBe(savedFile.text);
+  expect(rpc).not.toHaveBeenCalledWith("compile_python_capture", expect.anything());
 });
 
 it("opens a registered source for an archived workspace with a visual default", async () => {

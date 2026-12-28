@@ -4,7 +4,6 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import WorkspaceHardwareTab from "../components/topology/WorkspaceHardwareTab";
-import ExperimentPicker from "../components/sweeps/ExperimentPicker";
 import type { RecipeFile, RecipeSummary, SweepRun } from "../components/sweeps/sweepData";
 import { useExperimentStore } from "../stores/experimentStore";
 import { rpc } from "./rpc";
@@ -23,7 +22,7 @@ function canAttachRack(routine?: Pick<ListedRecipe, "kind" | "options">, backend
 export default function DeviceWorkspace({ workspace, recipeRevision, refreshWorkspace }: {
   workspace: Workspace; recipeRevision?: number; refreshWorkspace: () => void;
 }) {
-  const [query, setQuery] = useSearchParams();
+  const [query] = useSearchParams();
   const requested = query.get("recipe");
   const requestedRun = query.get("run");
   const requestedPoint = query.get("point");
@@ -85,7 +84,7 @@ export default function DeviceWorkspace({ workspace, recipeRevision, refreshWork
         : experiment, run });
       if (experiment) setWorkspaceRecipe(experiment.path);
       if (requestedRun && !recorded) setError("This recorded run is unavailable for the selected experiment and workspace.");
-      else if (!recorded && candidate && !selected) setError(`Experiment unavailable: ${candidate}. Choose another experiment.`);
+      else if (!recorded && candidate && !selected) setError(`Experiment unavailable: ${candidate}.`);
     }
     void load().catch(reason => {
       if (current) {
@@ -101,7 +100,7 @@ export default function DeviceWorkspace({ workspace, recipeRevision, refreshWork
       <div className="min-w-0">
         <h1 className="pl-page-head__title">Device</h1>
         <p className="pl-page-head__lede">{pinned ? "Inspect the device configuration captured by this run." :
-          "Inspect topology and configure the controls for your experiment."}</p>
+          "Inspect the device topology and configure its control wiring."}</p>
       </div>
       <div className="flex flex-wrap gap-2">
         {pinned && <Link className="pl-button" to={{ pathname: "/device",
@@ -109,12 +108,10 @@ export default function DeviceWorkspace({ workspace, recipeRevision, refreshWork
         {(path || pinned) && <Link className="pl-button" to={runLink}>{pinned ? "Return to recorded run" : "Open in Run"}</Link>}
       </div>
     </header>
-    {pinned ? <p className="break-words text-xs text-[var(--pl-fg-muted)]">
-      Recorded experiment <strong className="text-[var(--pl-fg)]">{pinned.recipe.name}</strong>
-    </p> : recipes.length > 0 && (!requestedRun || error) && <div className="max-w-md">
-      <ExperimentPicker recipes={recipes} path={requested ?? path} busy={loading}
-        onChoose={recipe => setQuery({ recipe })} />
-    </div>}
+    {experiment && <p className="break-words text-xs text-[var(--pl-fg-muted)]">
+      {pinned ? "Recorded experiment" : "Working experiment"}{" "}
+      <strong className="text-[var(--pl-fg)]">{experiment.recipe.name}</strong>
+    </p>}
     {needsRackRecipe && <p className="text-xs text-[var(--pl-fg-muted)]">
       Attaching a rack needs an experiment that still runs the scheduler.{" "}
       {alternate ? <Link className="font-semibold text-[var(--pl-accent-fg)] hover:underline"
@@ -122,13 +119,17 @@ export default function DeviceWorkspace({ workspace, recipeRevision, refreshWork
         Open {alternate.name}
       </Link> : <Link className="font-semibold text-[var(--pl-accent-fg)] hover:underline" to="/">Create a visual experiment in Compiler</Link>}
     </p>}
-    {error && <p role="alert" className="text-xs text-[var(--pl-danger-fg)]">{error}</p>}
+    {error && <div className="space-y-2">
+      <p role="alert" className="text-xs text-[var(--pl-danger-fg)]">{error}</p>
+      <div className="flex flex-wrap gap-2">
+        {(requested !== null || requestedRun !== null) && <Link className="pl-button" to="/device">Open workspace device</Link>}
+        <Link className="pl-button" to="/run#run">Choose an experiment in Run</Link>
+      </div>
+    </div>}
+    {!loading && !error && !experiment && <Link className="pl-button" to="/">Create an experiment in Compiler</Link>}
     {loading && <div role="status" className="grid gap-3">
       <span className="sr-only">Loading device…</span>
-      {!current && <>
-        {!recipes.length && <div aria-hidden="true" className="pl-skeleton h-8 w-full max-w-md" />}
-        <div aria-hidden="true" className="pl-skeleton h-24" />
-      </>}
+      {!current && <div aria-hidden="true" className="pl-skeleton h-24" />}
     </div>}
     <WorkspaceHardwareTab workspace={workspace} experiment={experiment ?? null} run={run ?? null} recorded={Boolean(requestedRun)}
       experimentPending={loading || (!current && !error)}

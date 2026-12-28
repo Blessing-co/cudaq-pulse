@@ -614,7 +614,7 @@ export default function ControlComposer({ workspace, experiment, experimentPendi
         {eligible && attached !== destination && <button type="button" className={controlButton} disabled={!isSaved} onClick={attach}>Attach to experiment</button>}
       </div>
       {browserRuntime && experiment && !eligible && <p className={controlMuted}>
-        Choose a browser simulator experiment with a visual Pulse graph or Pulse MLIR that still needs scheduling to attach this composition.
+        Attaching this wiring requires a browser simulator experiment with a Pulse graph or Pulse MLIR that still needs scheduling.
       </p>}
       {rustNeedsSystem && <p className={controlMuted}>Select a quantum system file for this Rust experiment to attach a composition.</p>}
       {isSaved && attached === destination && !notice && <p className={controlMuted}>Attached to {experiment?.recipe.name}.</p>}
