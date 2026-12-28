@@ -215,6 +215,14 @@ using ValueTimes = llvm::DenseMap<mlir::Value, int64_t, ValueTimeKey>;
 /// Test only (Scheduler::testWalk): read once, as the library loads.
 static const bool testWalkLoops =
     std::getenv("CUDAQ_PULSE_TEST_WALK_LOOPS") != nullptr;
+static const bool testWalkForwardRequests =
+    std::getenv("CUDAQ_PULSE_TEST_WALK_FORWARD_REQUESTS") != nullptr;
+static const bool testWalkBackwardRequests =
+    std::getenv("CUDAQ_PULSE_TEST_WALK_BACKWARD_REQUESTS") != nullptr;
+static const bool testNoForwardRequestJumps =
+    std::getenv("CUDAQ_PULSE_TEST_NO_FORWARD_REQUEST_JUMPS") != nullptr;
+static const bool testTracePinnedRequests =
+    std::getenv("CUDAQ_PULSE_TEST_TRACE_PINNED_REQUESTS") != nullptr;
 
 /// The attribute on an scf.for that states its period (StatedPeriods.cpp).
 constexpr llvm::StringLiteral kStatedPeriodAttr = "pulse.period_cycles";
@@ -2422,6 +2430,35 @@ public:
     forwardExtrapolations = extrapolations;
     forwardExtrapolationsByLoop = ExtrapolationsByLoop(extrapolations);
     noteForwardCovers();
+    if (testTracePinnedRequests) [[unlikely]]
+      traceForwardRequests();
+  }
+
+  [[gnu::cold, gnu::noinline]] void traceForwardRequests() const {
+    llvm::errs() << "PIN_TRACE forward snapshot\n";
+    for (auto &[op, starts] : forwardStarts) {
+      if (!mlir::isa<classical::SubmitOp>(op))
+        continue;
+      auto loops = pulse::enclosingLoops(op, region->getParentOp());
+      if (loops.empty() || loops.size() > 2)
+        continue;
+      int64_t outer = pulse::constantTripCount(loops[0]).value_or(0);
+      int64_t inner = loops.size() == 2
+                          ? pulse::constantTripCount(loops[1]).value_or(0)
+                          : 1;
+      for (int64_t i = 0; i < std::min<int64_t>(outer, 10); ++i)
+        for (int64_t j = 0; j < std::min<int64_t>(inner, 10); ++j) {
+          llvm::SmallVector<int64_t, 2> at{i};
+          if (loops.size() == 2)
+            at.push_back(j);
+          auto sample = forwardSampleAtOrAfter(starts, at);
+          bool direct = sample != starts.end() &&
+                        llvm::ArrayRef(sample->iteration) == llvm::ArrayRef(at);
+          llvm::errs() << "PIN_TRACE forward trips=" << outer << '/' << inner
+                       << " at=" << i << '/' << j << " direct=" << direct
+                       << " start=" << forwardStartAt(op, at, loops) << '\n';
+        }
+    }
   }
 
   /// The iterations the forward pass left out (its covers), by loop, for
@@ -2525,6 +2562,11 @@ public:
   /// that states its period runs its rounds other than one period apart
   /// (roundsApart): the forward schedule keeps them so.
   LLVM_ATTRIBUTE_NOINLINE bool backwardFits() {
+    if (testTracePinnedRequests) [[unlikely]]
+      llvm::errs() << "PIN_TRACE fits slotsOverrun=" << slotsOverrun
+                   << " heldTooMany=" << (slotsOverrun && heldTooMany())
+                   << " extrapolations=" << extrapolations.size()
+                   << " covers=" << covers.size() << '\n';
     return !skippedNegative && !answeredEarly && !linkOverrun && !roundsApart &&
            !(slotsOverrun && heldTooMany()) &&
            llvm::all_of(samples, [](const auto &entry) {
@@ -11634,7 +11676,8 @@ private:
              : looseStated ? forwardLooseLoop(loop)
                            : forwardStatedLoop(loop);
     // Test only: every iteration simulated (testWalk).
-    const bool walkAll = testWalk();
+    const bool walkAll =
+        testWalk() || (classical && testWalkForwardRequests);
     int64_t count;
     if (mlir::failed(tripCount(loop, count)))
       return mlir::failure();
@@ -12349,7 +12392,8 @@ private:
   [[gnu::always_inline]] inline mlir::LogicalResult
   forwardLoopOf(mlir::scf::ForOp loop) {
     // Test only: every iteration simulated (testWalk).
-    const bool walkAll = testWalk();
+    const bool walkAll =
+        testWalk() || (classical && testWalkForwardRequests);
     // One per question, so a refusal of one does not hold back the other.
     CapsRetry capsRetry, cycleRetry;
     std::conditional_t<Stated, std::optional<StatedRounds>, NoRounds> stated;
@@ -13621,7 +13665,17 @@ private:
           break;
         iteration.assign(at.begin(), at.end());
         iteration[depth] = k;
-        if (it->start != forwardStartOf(op) + (k - at[depth]) * shiftOf(op)) {
+        int64_t expected = forwardStartOf(op) + (k - at[depth]) * shiftOf(op);
+        if (testTracePinnedRequests && at[depth] < 3 &&
+            mlir::isa<classical::SubmitOp>(op)) [[unlikely]] {
+          llvm::errs() << "PIN_TRACE backward-proof depth=" << depth
+                       << " at=" << at[depth] << " anchor=" << k
+                       << " reached=" << it->start << " expected=" << expected;
+          if (at.size() > depth + 1)
+            llvm::errs() << " inner=" << at[depth + 1];
+          llvm::errs() << '\n';
+        }
+        if (it->start != expected) {
           head = std::max(head, at[depth] + 1);
           if (any) {
             iteration = std::move(saved);
@@ -13664,6 +13718,12 @@ private:
     }
     if (kept) {
       start = forwardStartOf(op);
+      if (testTracePinnedRequests) [[unlikely]] {
+        llvm::errs() << "PIN_TRACE backward-visit at=";
+        for (int64_t value : iteration)
+          llvm::errs() << '/' << value;
+        llvm::errs() << " start=" << start << '\n';
+      }
       pinned.insert(op);
       noteLinkOrder(submit, start + duration);
     } else {
@@ -14166,7 +14226,8 @@ private:
 
   mlir::LogicalResult backwardLoop(mlir::scf::ForOp loop) {
     // Test only: every iteration simulated (testWalk).
-    const bool walkAll = testWalk();
+    const bool walkAll =
+        testWalk() || (classical && testWalkBackwardRequests);
     // One per question, so a refusal of one does not hold back the other.
     CapsRetry capsRetry, cycleRetry;
     int64_t count;
@@ -17857,7 +17918,7 @@ scheduleRounds(mlir::Region &region, mlir::Operation *root, Resources resources,
       next.mayRegroup = regroups < kRegroupRounds;
       next.mayPeelHead = headPeels < kRegroupRounds;
       next.mayJump = jumpSplits < kJumpSplitRounds;
-      next.mayJumpForwardLinks = isAlap && !Stated;
+      next.mayJumpForwardLinks = isAlap && !Stated && !testNoForwardRequestJumps;
       next.unjumped = &unjumped;
       next.runsUnjumped = &runsUnjumped;
       next.splitAfterJump = &splitAfterJump;
