@@ -937,6 +937,7 @@ impl Error {
     }
 
     /// The first attached problem with source coordinates.
+    #[doc = include_str!("python_links/Error/located_problem.md")]
     pub fn located_problem(&self) -> Option<&DiagnosticProblem> {
         self.diagnostic()
             .and_then(FrontendDiagnostic::located_problem)

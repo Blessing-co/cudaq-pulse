@@ -201,6 +201,7 @@ fn parity_value_symbols() {
     let _ = cudaq_pulse::Detail::events;
     let _ = cudaq_pulse::Error::ClassicalNotReady;
     let _ = cudaq_pulse::Error::error_code;
+    let _ = cudaq_pulse::Error::located_problem;
     let _ = cudaq_pulse::Error::location;
     let _ = cudaq_pulse::Error::problems;
     let _ = cudaq_pulse::Error::timing_problems;
