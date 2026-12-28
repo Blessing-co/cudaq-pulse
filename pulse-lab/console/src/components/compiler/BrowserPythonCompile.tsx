@@ -114,7 +114,7 @@ const BrowserPythonCompile = forwardRef<PythonCompiler, BrowserPythonProps>(func
       {error && <p className="text-xs text-[var(--pl-danger-fg)]" role="alert">{error}</p>}
     </div>, reportHost)}
     {toolsHost && createPortal(<details className="border-t border-[var(--pl-line)] px-2 py-1.5 text-xs">
-      <summary className="cursor-pointer">Python settings</summary>
+      <summary className="cursor-pointer" data-command="python-settings">Python settings</summary>
       <div className="mt-2 grid min-w-0 gap-2">
         <label className="grid min-w-0 gap-1">Python device profile
           <select aria-label="Python device profile" className="pl-input min-w-0" value={devicePath} disabled={isBusy} onChange={event => {

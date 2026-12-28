@@ -85,6 +85,7 @@ const CompilerTab = ({ active = true, toolchain, savedRevision, starter }: {
   const [pulseControlsOpen, showPulseControls] = useState(false);
   const [pythonCompiler, setPythonCompiler] = useState<PythonCompiler | null>(null);
   const [pythonToolsHost, setPythonToolsHost] = useState<HTMLDivElement | null>(null);
+  const [rustToolsHost, setRustToolsHost] = useState<HTMLDivElement | null>(null);
   const [pythonReportHost, setPythonReportHost] = useState<HTMLDivElement | null>(null);
   const [paneView, setPaneView] = useState<{ key: string; view: PaneView; timelineOpened: boolean }>();
   const [openFiles, setOpenFiles] = useState<string[]>([]);
@@ -317,6 +318,11 @@ const CompilerTab = ({ active = true, toolchain, savedRevision, starter }: {
           onSaved={(recipe) => { closeAuthoring(); compiler.openSavedRecipe(recipe); }}
         />
       )}
+      {browserRuntime && BrowserRustSourceBuild && <Suspense fallback={null}>
+        <BrowserRustSourceBuild path={compiler.path} paths={compiler.paths} drafts={compiler.draftPaths}
+          visible={active && isPulse && !compiler.snapshot} editorSource={sourceText} loading={compiler.loading}
+          onCreated={compiler.openCreatedSource} toolsHost={rustToolsHost} />
+      </Suspense>}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="pl-page-head__title">Compiler Explorer</h1>
         {isPulse && <div className="flex flex-wrap gap-2">
@@ -369,11 +375,7 @@ const CompilerTab = ({ active = true, toolchain, savedRevision, starter }: {
             <div className="flex flex-wrap gap-1">
               {!browserRuntime && <RustRecorderBuild path={compiler.path} paths={compiler.paths}
                 drafts={compiler.draftPaths} onCreated={compiler.openCreatedSource} onOpen={compiler.selectPath} />}
-              {browserRuntime && BrowserRustSourceBuild && <Suspense fallback={null}>
-                <BrowserRustSourceBuild path={compiler.path} paths={compiler.paths} drafts={compiler.draftPaths}
-                  visible={active && !compiler.snapshot} editorSource={sourceText} loading={compiler.loading}
-                  onCreated={compiler.openCreatedSource} />
-              </Suspense>}
+              {browserRuntime && BrowserRustSourceBuild && <div className="contents" ref={setRustToolsHost} />}
               {hasPulseControls && <button type="button" className="pl-button pl-button--sm" aria-expanded={pulseControlsOpen}
                 aria-controls="browser-pulse-controls" disabled={compiler.loading}
                 onClick={() => showPulseControls(open => !open)}>Pulse controls</button>}

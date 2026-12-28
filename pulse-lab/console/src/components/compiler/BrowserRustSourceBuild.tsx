@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { PulseRpcError, rpc } from "../../pulse/rpc";
 import { captureRustRecorder } from "../../pulse/browser/rustRecorder";
@@ -88,7 +89,7 @@ async function readRustFiles(plan: Awaited<ReturnType<typeof planRustBuild>>, kn
   return files;
 }
 
-export default function BrowserRustSourceBuild({ path, paths, drafts, visible, editorSource, loading, onCreated }: {
+export default function BrowserRustSourceBuild({ path, paths, drafts, visible, editorSource, loading, onCreated, toolsHost }: {
   path: string;
   paths: string[];
   drafts: string[];
@@ -96,6 +97,7 @@ export default function BrowserRustSourceBuild({ path, paths, drafts, visible, e
   editorSource: string;
   loading: boolean;
   onCreated: (file: ProjectFile) => void;
+  toolsHost: HTMLElement | null;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const worker = useRef<Worker>();
@@ -265,10 +267,10 @@ export default function BrowserRustSourceBuild({ path, paths, drafts, visible, e
     }
   }
 
-  if (!visible) return null;
+  if (!visible || !toolsHost) return null;
 
-  return <>
-    <button type="button" className={button} aria-haspopup="dialog" onClick={open}>Rust source</button>
+  return createPortal(<>
+    <button type="button" className={button} aria-haspopup="dialog" data-command="rust-source" onClick={open}>Rust source</button>
     <dialog ref={dialog} aria-label="Build Rust source"
       onCancel={event => { event.preventDefault(); if (phase !== "opening" && phase !== "saving") cancel(); }}
       className="m-auto w-[calc(100%-2rem)] max-w-lg space-y-4 rounded-lg border border-[var(--border)] bg-[var(--panel)] p-4 text-[var(--text)] backdrop:bg-black/60">
@@ -308,5 +310,5 @@ export default function BrowserRustSourceBuild({ path, paths, drafts, visible, e
       {phase && <p role="status" className="text-xs">{phase === "opening" ? "Opening the editable example…" : status}</p>}
       {error && <pre role="alert" className="max-h-40 overflow-auto whitespace-pre-wrap break-words text-xs text-[var(--danger)]">{error}</pre>}
     </dialog>
-  </>;
+  </>, toolsHost);
 }
