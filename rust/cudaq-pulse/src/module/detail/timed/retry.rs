@@ -123,6 +123,24 @@ fn refuse_past_budget(copies: BigUint) -> Result<(), RetryError> {
     Ok(())
 }
 
+pub(super) fn sliding_replay_budget(repeats: &[TimedRepeat]) -> Result<(), Error> {
+    let copies = walked_copies(repeats).all;
+    if copies <= BigUint::from(MAX_WALKED_COPIES) {
+        return Ok(());
+    }
+    Err(Error::Diagnostic {
+        kind: ErrorKind::Unsupported,
+        message: format!(
+            "the controller check would count {copies} copies of rolled loops one by one, more \
+             than the {MAX_WALKED_COPIES} it plays: what follows a wait whose length is computed at \
+             run time starts later in a run than it is placed, and the control system limits what \
+             plays at once; sync the lines that play after such a wait, or give the loops fewer \
+             iterations"
+        ),
+        problems: Vec::new(),
+    })
+}
+
 fn retry_shared_lines<T, F>(
     scope: CheckScope,
     mut walk: impl FnMut(TimedSummary) -> Result<TimedDetail, Error>,

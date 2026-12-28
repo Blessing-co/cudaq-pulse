@@ -567,6 +567,84 @@ fn three_million_shared_readout_waits_match_python_without_replay() {
     assert!(error.to_string().contains(violation), "{error}");
 }
 
+#[kernel]
+fn many_rolled_drive_waits(next_tau: &ClassicalFunction) -> BuildResult<()> {
+    let mut first = drive_line(&qudit(0)?)?;
+    let mut other = drive_line(&qudit(1)?)?;
+    repeat(0..3_000_000, LoopMode::Recorded, {
+        drive(&mut first, square(40, 0.1)?)?;
+        let mut request =
+            submit_classical(next_tau, &[ClassicalArgument::Numbers(&[10.0.into()])])?;
+        let answer = wait_classical(&mut request, None)?;
+        let [ClassicalAnswer::Number(delay)] = answer.answers.as_slice() else {
+            unreachable!("next_tau returns one number");
+        };
+        variable_wait(&mut first, delay.clone(), 16, Some(4000))?;
+    })?;
+    wait(&mut other, 9000)?;
+    drive(&mut other, square(40, 0.1)?)?;
+    Ok(())
+}
+
+#[test]
+fn three_million_waits_check_global_drive_and_readout_limits_without_replay() {
+    let mut data: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/fixtures/sliding_order_system.json"
+    ))
+    .unwrap();
+    let control = &mut data["control_system"];
+    control["controllers"][0]["readout_lines"] = json!([0, 1]);
+    control["max_concurrent_drives"] = Value::Null;
+    let options = CompileOptions {
+        schedule: Schedule::Asap,
+        passes: &[],
+        ..CompileOptions::default()
+    };
+    let mut next_tau = ClassicalFunction::new("next_tau", 50.0);
+    next_tau.args = vec![ClassicalType::F64];
+    next_tau.results = vec![ClassicalType::F64];
+    next_tau.nominal_ns = 0.0;
+
+    for (readout, label, field) in [
+        (false, "drives", "max_concurrent_drives"),
+        (true, "readouts", "max_concurrent_readouts"),
+    ] {
+        let mut lower = |limit| {
+            data["control_system"][field] = json!(limit);
+            let target = QuantumSystem::from_dict(&data).unwrap().target().unwrap();
+            let kernel = if readout {
+                many_rolled_waits(&target, &next_tau)
+            } else {
+                many_rolled_drive_waits(&target, &next_tau)
+            }
+            .unwrap();
+            compile(&kernel, &options).and_then(|compiled| compiled.lower(&[]))
+        };
+        let refused = lower(1).unwrap_err();
+        assert_eq!(refused.kind(), ErrorKind::ControllerLimit, "{refused}");
+        let diagnostic = refused.to_string();
+        assert!(
+            diagnostic.contains(&format!("2 {label} can play at once from cycle 9000")),
+            "{diagnostic}"
+        );
+        assert!(
+            diagnostic.contains("2999996 more such waits"),
+            "{diagnostic}"
+        );
+        assert!(
+            diagnostic.contains(&format!("at most 1 ({field})")),
+            "{diagnostic}"
+        );
+        assert!(
+            check(&lower(2).unwrap(), None)
+                .unwrap()
+                .violations
+                .is_empty()
+        );
+        data["control_system"][field] = Value::Null;
+    }
+}
+
 #[test]
 fn the_full_walk_gives_each_iteration_its_own_branch_identity() {
     let target = cudaq_pulse::Target::from_json(include_str!(

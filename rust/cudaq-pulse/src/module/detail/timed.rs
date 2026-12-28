@@ -1,14 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::{cmp::Reverse, collections::BTreeSet, mem, ops::Range};
+use std::{collections::BTreeSet, mem, ops::Range};
 
 use super::{
     DetailCondition, DetailLine, copy_condition, independent_timelines, invalid, optional_index,
     section,
 };
 use crate::{
-    Error,
+    Detail, Error, Segment,
     module::{Buffer, Module},
 };
 use cudaq_pulse_sys as sys;
@@ -112,26 +112,17 @@ impl TimedRepeat {
 }
 
 impl Module {
-    pub(in crate::module) fn shared_sliding_preview(&self) -> Result<TimedDetail, Error> {
+    pub(crate) fn sliding_preview(&self) -> Result<TimedDetail, Error> {
         self.timed_detail_with_segments(TimedSummary::LinePeriods, true)
     }
 
-    pub(crate) fn has_bounded_sliding_lanes(
+    pub(crate) fn replay_sliding_lanes(
         &self,
-        limits: [Option<i64>; 2],
-    ) -> Result<bool, Error> {
-        let summary = self.timed_detail(TimedSummary::LinePeriods)?;
-        let include = limits.map(|limit| limit.is_some());
-        for (included, kind) in include.into_iter().zip(["drive", "readout"]) {
-            if included
-                && summary.events.iter().any(|event| {
-                    event.kind == kind && (event.timing.end.is_none() || event.line.is_none())
-                })
-            {
-                return Ok(false);
-            }
-        }
-        Ok(summary.sliding_lanes(include) && fits_sliding_budget(&summary.repeats))
+        preview: TimedDetail,
+    ) -> Result<(Detail, Vec<Segment>), Error> {
+        retry::sliding_replay_budget(&preview.repeats)?;
+        drop(preview);
+        self.bounded_timing_replay()
     }
 
     pub(crate) fn has_sliding_lane_timing(&self) -> Result<bool, Error> {
@@ -167,7 +158,7 @@ impl Module {
 }
 
 impl TimedDetail {
-    fn sliding_lanes(&self, include: [bool; 2]) -> bool {
+    pub(crate) fn sliding_lanes(&self, include: [bool; 2]) -> bool {
         include
             .into_iter()
             .zip(["drive", "readout"])
@@ -185,35 +176,6 @@ impl TimedDetail {
                     )
             })
     }
-}
-
-fn fits_sliding_budget(repeats: &[TimedRepeat]) -> bool {
-    const MAX_WALKED_COPIES: u64 = 1 << 20;
-    let mut ordered: Vec<_> = repeats
-        .iter()
-        .filter(|repeat| !repeat.range.is_empty())
-        .collect();
-    ordered.sort_by_key(|repeat| (repeat.range.start, Reverse(repeat.range.end)));
-    let mut ancestors: Vec<(usize, u64)> = Vec::new();
-    let mut total = 0_u64;
-    for repeat in ordered {
-        while ancestors
-            .last()
-            .is_some_and(|&(end, _)| end <= repeat.range.start)
-        {
-            ancestors.pop();
-        }
-        let copies = ancestors
-            .last()
-            .map_or(1, |&(_, copies)| copies)
-            .saturating_mul(repeat.copies as u64);
-        total = total.saturating_add(copies);
-        if total > MAX_WALKED_COPIES {
-            return false;
-        }
-        ancestors.push((repeat.range.end, copies));
-    }
-    true
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -575,7 +537,7 @@ mod tests {
 
     #[test]
     fn three_million_rolled_waits_keep_compact_native_segments() {
-        use crate::compiler::{RolledSharedTones, rolled_shared_tone_violation};
+        use crate::compiler::{RolledSliding, rolled_shared_tone_violation};
 
         let module = Module::read(
             include_bytes!(
@@ -584,10 +546,17 @@ mod tests {
             &ReadOptions::default(),
         )
         .unwrap();
-        let preview = module.shared_sliding_preview().unwrap();
+        let preview = module.sliding_preview().unwrap();
         drop(module);
         assert_eq!(preview.events.len(), 14);
-        assert!(!fits_sliding_budget(&preview.repeats));
+        let replay = retry::sliding_replay_budget(&preview.repeats).unwrap_err();
+        assert_eq!(replay.kind(), crate::ErrorKind::Unsupported);
+        assert!(
+            replay
+                .to_string()
+                .contains("would count 2999998 copies of rolled loops"),
+            "{replay}"
+        );
         let metadata = preview.segments.as_ref().unwrap();
         assert_eq!(
             metadata.boundaries.keys().copied().collect::<Vec<_>>(),
@@ -605,7 +574,7 @@ mod tests {
             .filter_map(|(index, event)| (event.kind == "readout").then_some(index))
             .collect();
         let label = "the readout line of qudits 0..1 (controllers[0].readout_lines[0])";
-        let RolledSharedTones::Counted(Some(violation)) =
+        let RolledSliding::Counted(Some(violation)) =
             rolled_shared_tone_violation(&preview, &pulses, label, 1).unwrap()
         else {
             panic!("the summary should report the violation without replay");
@@ -617,7 +586,7 @@ mod tests {
         assert!(violation.contains("2999996 more such waits"), "{violation}");
         assert!(matches!(
             rolled_shared_tone_violation(&preview, &pulses, label, 2).unwrap(),
-            RolledSharedTones::Counted(None)
+            RolledSliding::Counted(None)
         ));
     }
 
@@ -632,7 +601,7 @@ mod tests {
         .unwrap();
         for scope in [retry::CheckScope::Explicit, retry::CheckScope::Configured] {
             for different_periods in [false, true] {
-                let mut first = module.shared_sliding_preview().unwrap();
+                let mut first = module.sliding_preview().unwrap();
                 if different_periods {
                     first.repeats[0].period_cycles = None;
                 }

@@ -4,13 +4,13 @@
 use crate::module::TimedDetail;
 
 use super::{
-    BTreeMap, BTreeSet, Error, REPLAY_WORK, Slide, Steps, Window, add_shift, describe_wait,
-    describe_waits, local, shared_message, sweep_projected,
+    BTreeMap, BTreeSet, Error, LaneWitness, REPLAY_WORK, Slide, Steps, Window, add_shift,
+    describe_wait, describe_waits, local, shared_message, sweep_projected,
 };
 
 const MAX_ROWS: i128 = 64;
 
-pub(crate) enum RolledSharedTones {
+pub(crate) enum RolledSliding {
     Counted(Option<String>),
     NeedsReplay,
 }
@@ -59,16 +59,35 @@ pub(crate) fn rolled_shared_tone_violation(
     indices: &[usize],
     label: &str,
     limit: usize,
-) -> Result<RolledSharedTones, Error> {
+) -> Result<RolledSliding, Error> {
     let Ok(limit) = i64::try_from(limit) else {
-        return Ok(RolledSharedTones::Counted(None));
+        return Ok(RolledSliding::Counted(None));
     };
-    let Some((played, repeats, blocks)) = identify_blocks(preview, indices) else {
-        return Ok(RolledSharedTones::NeedsReplay);
+    rolled_violation(
+        preview,
+        indices,
+        limit,
+        |index| {
+            let event = preview.events.get(index)?;
+            Some((event.timing.start?, event.timing.end?))
+        },
+        |found, cause| shared_message(found, label, limit, cause),
+    )
+}
+
+pub(super) fn rolled_violation(
+    preview: &TimedDetail,
+    indices: &[usize],
+    limit: i64,
+    span: impl Fn(usize) -> Option<(i64, i64)>,
+    message: impl FnOnce(&LaneWitness, &str) -> String,
+) -> Result<RolledSliding, Error> {
+    let Some((played, repeats, blocks)) = identify_blocks(preview, indices, span) else {
+        return Ok(RolledSliding::NeedsReplay);
     };
     for precise in [false, true] {
         let Some(graph) = project(preview, &played, &repeats, &blocks, precise) else {
-            return Ok(RolledSharedTones::NeedsReplay);
+            return Ok(RolledSliding::NeedsReplay);
         };
         let Some(found) = sweep_projected(
             &graph.windows,
@@ -78,15 +97,13 @@ pub(crate) fn rolled_shared_tone_violation(
             REPLAY_WORK,
         )?
         else {
-            return Ok(RolledSharedTones::Counted(None));
+            return Ok(RolledSliding::Counted(None));
         };
         if precise {
             let Some(cause) = rolled_cause(preview, &played, &repeats) else {
-                return Ok(RolledSharedTones::NeedsReplay);
+                return Ok(RolledSliding::NeedsReplay);
             };
-            return Ok(RolledSharedTones::Counted(Some(shared_message(
-                &found, label, limit, &cause,
-            ))));
+            return Ok(RolledSliding::Counted(Some(message(&found, &cause))));
         }
     }
     unreachable!("the second sweep returns a decision");
@@ -95,7 +112,11 @@ pub(crate) fn rolled_shared_tone_violation(
 type Blocks<'a> = BTreeMap<(usize, i64), Block<'a>>;
 type CompactInput<'a> = (Vec<Window<'a>>, Vec<Repeated<'a>>, Blocks<'a>);
 
-fn identify_blocks<'a>(preview: &'a TimedDetail, indices: &[usize]) -> Option<CompactInput<'a>> {
+fn identify_blocks<'a>(
+    preview: &'a TimedDetail,
+    indices: &[usize],
+    span: impl Fn(usize) -> Option<(i64, i64)>,
+) -> Option<CompactInput<'a>> {
     let metadata = preview.segments.as_ref()?;
     if preview.repeats.len() != metadata.skips.len()
         || preview
@@ -109,10 +130,11 @@ fn identify_blocks<'a>(preview: &'a TimedDetail, indices: &[usize]) -> Option<Co
         .iter()
         .map(|&index| {
             let event = preview.events.get(index)?;
+            let (start, end) = span(index)?;
             Some(Window {
                 segment: usize::try_from(event.segment).ok()?,
-                start: event.timing.start?,
-                end: event.timing.end?,
+                start,
+                end,
                 conditions: &event.conditions,
             })
         })

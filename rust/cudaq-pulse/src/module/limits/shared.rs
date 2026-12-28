@@ -13,7 +13,7 @@ use super::{ControllerLimitReport, Module, WaveformMemoryScope, ratio};
 use crate::{
     Detail, DetailCondition, Error, ErrorKind, Pulse, PulseKind,
     compiler::{
-        RolledSharedTones, rolled_shared_tone_violation, sliding_shared_tone_violation,
+        RolledSliding, rolled_shared_tone_violation, sliding_shared_tone_violation,
         waveform_samples,
     },
     export::LineRole,
@@ -409,7 +409,7 @@ impl SharedGroups {
                         .any(|pulse| !pulse.iteration.is_empty()))
         });
         let preview = if has_rolled_or_sliding && !module.classical_declarations()?.is_empty() {
-            match module.shared_sliding_preview() {
+            match module.sliding_preview() {
                 Ok(preview) => Some(preview),
                 Err(error) if error.kind() == ErrorKind::Unsupported => None,
                 Err(error) => return Err(error),
@@ -467,11 +467,11 @@ impl SharedGroups {
                     &output.label,
                     output.tones,
                 ) {
-                    Ok(RolledSharedTones::Counted(violation)) => {
+                    Ok(RolledSliding::Counted(violation)) => {
                         *outcome = ToneCheck::Sliding(violation);
                         continue;
                     }
-                    Ok(RolledSharedTones::NeedsReplay) => (),
+                    Ok(RolledSliding::NeedsReplay) => (),
                     Err(error) if error.kind() == ErrorKind::Unsupported => (),
                     Err(error) => return Err(error),
                 }

@@ -8,8 +8,8 @@ use std::{
 
 use super::{LaneActivity, lane_span};
 use crate::{
-    Detail, DetailCondition, DetailLine, Error, Pulse, PulseKind, Segment, Target,
-    module::{ControlAttributes, Module},
+    Detail, DetailCondition, DetailLine, Error, ErrorKind, Pulse, PulseKind, Segment, Target,
+    module::{ControlAttributes, Module, TimedDetail},
 };
 
 type Steps = Vec<(i128, i64)>;
@@ -17,13 +17,17 @@ type Changes = BTreeMap<i128, i64>;
 
 mod branches;
 mod rolled;
-pub(crate) use rolled::{RolledSharedTones, rolled_shared_tone_violation};
+pub(crate) use rolled::{RolledSliding, rolled_shared_tone_violation};
 
 const UNSUPPORTED: Error =
     Error::UnsupportedControllerReport("sliding lane timing cannot be resolved");
 const BUDGET: Error =
     Error::UnsupportedControllerReport("sliding lane replay exceeds its work budget");
 const REPLAY_WORK: usize = 1 << 22;
+const LANE_KINDS: [(PulseKind, &str, &str); 2] = [
+    (PulseKind::Drive, "drive", "max_concurrent_drives"),
+    (PulseKind::Readout, "readout", "max_concurrent_readouts"),
+];
 
 #[derive(Debug)]
 pub(crate) struct SlidingLaneLimits {
@@ -45,12 +49,30 @@ impl SlidingLaneLimits {
     }
 
     pub(crate) fn violations(&self, module: &Module) -> Result<Vec<String>, Error> {
-        if module.classical_declarations()?.is_empty()
-            || !module.has_bounded_sliding_lanes(self.limits)?
+        if module.classical_declarations()?.is_empty() {
+            return Ok(Vec::new());
+        }
+        let preview = module.sliding_preview()?;
+        if !preview.sliding_lanes(self.limits.map(|limit| limit.is_some()))
+            || LANE_KINDS
+                .into_iter()
+                .zip(self.limits)
+                .any(|((_, name, _), limit)| {
+                    limit.is_some()
+                        && preview.events.iter().any(|event| {
+                            event.kind == name
+                                && (event.timing.end.is_none() || event.line.is_none())
+                        })
+                })
         {
             return Ok(Vec::new());
         }
-        let (detail, segments) = module.bounded_timing_replay()?;
+        if !preview.repeats.is_empty()
+            && let Some(violations) = self.rolled_violations(&preview)?
+        {
+            return Ok(violations);
+        }
+        let (detail, segments) = module.replay_sliding_lanes(preview)?;
         if detail.pulses.iter().any(|pulse| {
             let constrained = match pulse.kind {
                 PulseKind::Drive => self.limits[0].is_some(),
@@ -65,32 +87,61 @@ impl SlidingLaneLimits {
             return Ok(Vec::new());
         }
         let mut violations = Vec::new();
-        for ((kind, label, field), limit) in [
-            (PulseKind::Drive, "drives", "max_concurrent_drives"),
-            (PulseKind::Readout, "readouts", "max_concurrent_readouts"),
-        ]
-        .into_iter()
-        .zip(self.limits)
-        {
+        for ((kind, name, field), limit) in LANE_KINDS.into_iter().zip(self.limits) {
             if let Some(limit) = limit
                 && let Some(found) =
                     first_over(&detail, &segments, &self.control, kind, limit, REPLAY_WORK)?
             {
-                violations.push(message(found, &detail, &segments, label, field, limit));
+                let waits = wait_cause(&found, &detail, &segments);
+                violations.push(message(&found, &waits, name, field, limit));
             }
         }
         Ok(violations)
     }
+
+    fn rolled_violations(&self, preview: &TimedDetail) -> Result<Option<Vec<String>>, Error> {
+        let mut violations = Vec::new();
+        for ((kind, name, field), limit) in LANE_KINDS.into_iter().zip(self.limits) {
+            let Some(limit) = limit else {
+                continue;
+            };
+            let indices = preview
+                .events
+                .iter()
+                .enumerate()
+                .filter_map(|(index, event)| (event.kind == name).then_some(index))
+                .collect::<Vec<_>>();
+            let counted = rolled::rolled_violation(
+                preview,
+                &indices,
+                limit,
+                |index| {
+                    let event = &preview.events[index];
+                    let line = preview.lines.get(usize::try_from(event.line?).ok()?)?;
+                    // Global limits count schedule time before each line's delay.
+                    let delay = line.qudit.map_or(0, |qudit| {
+                        self.control
+                            .line_delay_cycles(kind == PulseKind::Readout, qudit)
+                    });
+                    Some((
+                        event.timing.start?.checked_sub(delay)?,
+                        event.timing.end?.checked_sub(delay)?,
+                    ))
+                },
+                |found, waits| message(found, waits, name, field, limit),
+            );
+            match counted {
+                Ok(RolledSliding::Counted(violation)) => violations.extend(violation),
+                Ok(RolledSliding::NeedsReplay) => return Ok(None),
+                Err(error) if error.kind() == ErrorKind::Unsupported => return Ok(None),
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(Some(violations))
+    }
 }
 
-fn message(
-    found: LaneWitness,
-    detail: &Detail,
-    segments: &[Segment],
-    label: &str,
-    field: &str,
-    limit: i64,
-) -> String {
+fn message(found: &LaneWitness, waits: &str, kind: &str, field: &str, limit: i64) -> String {
     let first = found.first;
     let count = found.at_first;
     let more = if found.most > count {
@@ -98,9 +149,8 @@ fn message(
     } else {
         String::new()
     };
-    let waits = wait_cause(&found, detail, segments);
     format!(
-        "{count} {label} can play at once from cycle {first}{more}: {waits}; the control system plays at most {limit} ({field}): sync the lines after the wait, so that they wait together, or give the wait bounds that keep them apart"
+        "{count} {kind}s can play at once from cycle {first}{more}: {waits}; the control system plays at most {limit} ({field}): sync the lines after the wait, so that they wait together, or give the wait bounds that keep them apart"
     )
 }
 
@@ -632,8 +682,9 @@ mod tests {
         assert!(
             program
                 .module
-                .has_bounded_sliding_lanes([Some(3), None])
+                .sliding_preview()
                 .unwrap()
+                .sliding_lanes([true, false])
         );
         assert!(program.module.has_sliding_lane_timing().unwrap());
         assert!(
