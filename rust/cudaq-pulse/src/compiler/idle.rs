@@ -520,6 +520,7 @@ pub enum IdleWindowStatus {
     /// A reading fill would change authored timing or violate a controller limit.
     ResetRefused,
     /// A drive fill would exceed the available lanes under a resource-constrained policy.
+    #[doc = include_str!("../python_links/compiler/IdleWindowStatus/DriveLaneConflict.md")]
     DriveLaneConflict,
     /// Another carrier used by the fill is busy during part of the window.
     OtherCarrierBusy(i64),

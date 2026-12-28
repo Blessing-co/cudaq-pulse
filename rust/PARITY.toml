@@ -631,7 +631,8 @@ tracking_issue = "https://github.com/NVIDIA/cudaq-pulse/issues/1367"
 # The wait-only fill takes Python's caught empty-fill path and retains the same window report.
 # Hosted comparison: https://github.com/NVIDIA/cudaq-pulse/actions/runs/52216387809/job/161471863524
 "cudaq_pulse._idle._EmptyFillError" = { status = "done", rust = "cudaq_pulse::compiler::IdleWindowStatus::EmptyFill", test = "rust/cudaq-pulse/tests/exposure.rs::idle_sync_windows_and_statuses_match_python", rust_kind = "value" }
-"cudaq_pulse._idle._LaneGapError" = { status = "pending" }
+# Hosted comparison: https://github.com/NVIDIA/cudaq-pulse/actions/runs/52315314782/job/161799704293
+"cudaq_pulse._idle._LaneGapError" = { status = "done", rust = "cudaq_pulse::compiler::IdleWindowStatus::DriveLaneConflict", rust_kind = "value", test = "rust/cudaq-pulse/tests/exposure.rs::plain_idle_fill_respects_resource_constrained_drive_lanes_like_python", reason = "The plain fill leaves a one-lane window intact and fills the same window when a second lane is available." }
 # Hosted comparison: https://github.com/NVIDIA/cudaq-pulse/actions/runs/52315314782/job/161799704293
 "cudaq_pulse._idle_fills.LeftAloneError" = { status = "done", rust = "cudaq_pulse::compiler::IdleWindowStatus::ReadoutDoesNotFit", rust_kind = "value", test = "rust/cudaq-pulse/tests/exposure.rs::active_reset_leaves_short_windows_and_unavailable_readout_lines_alone", reason = "A short or busy reading fill leaves the schedule intact with the Python window status and explanation." }
 "cudaq_pulse._idle_fills._LaneGapError" = { status = "pending" }

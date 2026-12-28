@@ -213,7 +213,13 @@
     ]
   },
   "cudaq_pulse._idle._LaneGapError": {
-    "status": "pending"
+    "status": "done",
+    "rust": [
+      {
+        "path": "cudaq_pulse::compiler::IdleWindowStatus::DriveLaneConflict",
+        "test": "rust/cudaq-pulse/tests/exposure.rs::plain_idle_fill_respects_resource_constrained_drive_lanes_like_python"
+      }
+    ]
   },
   "cudaq_pulse._idle_fills.LeftAloneError": {
     "status": "done",

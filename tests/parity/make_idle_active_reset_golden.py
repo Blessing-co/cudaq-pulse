@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 import cudaq_pulse as pulse
-from cudaq_pulse._idle_fills import LeftAloneError, _LaneGapError
+from cudaq_pulse._idle_fills import LeftAloneError
 from cudaq_pulse._idle_reads import NotPlainError
 from cudaq_pulse.controller import DriveLine, ReadoutLine
 from cudaq_pulse.quantum_systems import MicrowaveDrive, OscillatorModel, PhysicalQudit
@@ -174,15 +174,17 @@ def _controller_budget_case(system):
     )
     compiled = pulse.compile(host, quantum_system=limited, schedule="asap")
     plain = compiled.lower(*limited.qudits, 2000, False)
-    checked, gap = lower_with_idle_diagnostic(
-        compiled.replace_idle(rule), _LaneGapError, *limited.qudits, 2000, False
+    checked, refused = lower_with_idle_diagnostic(
+        compiled.replace_idle(rule), LeftAloneError, *limited.qudits, 2000, False
     )
     (window,) = checked.idle_windows
     assert not window.filled
     assert list(checked.schedule) == list(plain.schedule)
-    assert gap.moves
-    assert gap.reason == window.result
-    assert window.result.endswith("the program does not fit the control system")
+    assert refused.windows == {(window.qudit, window.start, window.end): window.result}
+    assert window.result == (
+        "left alone: with active_reset() at the window's start, where its length is read, "
+        "the program does not fit the control system"
+    )
     data = limited.as_dict()
     data.pop("written_by", None)
     return {"system": data, "window": _window(window)}
