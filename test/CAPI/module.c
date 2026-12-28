@@ -1582,6 +1582,91 @@ static void check_idle_pump_carrier_and_line_identity(void) {
   cqp_module_free(source);
 }
 
+static void check_source_idle_drive_splice(void) {
+  const char ir[] =
+      "module attributes {pulse.qudit_count = 1 : i64, "
+      "pulse.control_system = "
+      "#pulse.control_system<clock_period_fs = 500000>} {"
+      "  func.func @main() {"
+      "    %q = pulse.qudit_alloc {qudit = 0 : i64} : !pulse.qudit"
+      "    %line, %tone = pulse.get_drive_line %q"
+      "        {frequency_hz = 5.0e9 : f64}"
+      "        : (!pulse.qudit) -> (!pulse.drive_line, !pulse.tone)"
+      "    %cycles = arith.constant 8 : i64"
+      "    %amp = arith.constant 0.5 : f64"
+      "    %zero = arith.constant 0.0 : f64"
+      "    %wave = pulse.square %cycles, %amp, %zero"
+      "        : i64, f64, f64 -> !pulse.waveform"
+      "    %next, %updated = pulse.drive %line, %wave, %tone"
+      "        : !pulse.drive_line, !pulse.waveform, !pulse.tone"
+      "        -> !pulse.drive_line, !pulse.tone loc(\"pulse.site\":17:0)"
+      "    return"
+      "  }"
+      "}";
+  const cqp_schedule_options schedule = {.size = sizeof(schedule),
+                                         .policy = "asap",
+                                         .max_drives = 1,
+                                         .max_readouts = 1};
+  cqp_module source = NULL, donor = NULL, candidate = NULL;
+  assert(cqp_module_read(ir, sizeof(ir) - 1, NULL, &source) == CQP_OK);
+  assert(cqp_module_read(ir, sizeof(ir) - 1, NULL, &donor) == CQP_OK);
+  assert(cqp_module_schedule(donor, &schedule) == CQP_OK);
+  cqp_buffer bytecode = {0};
+  assert(cqp_module_serialize(donor, &bytecode) == CQP_OK);
+  cqp_module_free(donor);
+
+  cqp_idle_source_drive drive = {.size = sizeof(drive) - 1,
+                                 .bytecode = bytecode.data,
+                                 .bytecode_size = bytecode.size,
+                                 .qudit = 0,
+                                 .site = 17,
+                                 .marker = 5,
+                                 .wait_before_cycles = 3,
+                                 .wait_after_cycles = 5};
+  assert(cqp_module_splice_idle_drives(source, &drive, 1, &candidate) ==
+         CQP_ERR_ABI);
+  assert(candidate == NULL);
+  drive.size = sizeof(drive);
+  drive.occurrence = 1;
+  assert(cqp_module_splice_idle_drives(source, &drive, 1, &candidate) ==
+         CQP_ERR_UNSUPPORTED);
+  assert(candidate == NULL);
+  drive.occurrence = 0;
+  assert(cqp_module_splice_idle_drives(source, &drive, 1, &candidate) ==
+         CQP_OK);
+  cqp_buffer_free(bytecode);
+
+  // The source and the new clone can be scheduled independently.
+  assert(cqp_module_schedule(source, &schedule) == CQP_OK);
+  int64_t duration = -1;
+  assert(cqp_module_duration_cycles(source, &duration) == CQP_OK);
+  assert(duration == 8);
+  cqp_module_free(source);
+  assert(cqp_module_schedule(candidate, &schedule) == CQP_OK);
+  assert(cqp_module_duration_cycles(candidate, &duration) == CQP_OK);
+  assert(duration == 24);
+
+  cqp_site_table sites = {.size = sizeof(sites)};
+  assert(cqp_module_site_tree(candidate, &sites) == CQP_OK);
+  size_t original_drives = 0, inserted_drives = 0;
+  for (size_t i = 0; i < sites.row_count; ++i) {
+    const cqp_site_row *row = &sites.rows[i];
+    if (row->kind != CQP_SITE_TIMED || row->tone < 0)
+      continue;
+    assert(row->flags == 7 && row->duration == 8);
+    if (row->site == 17) {
+      assert(row->start == 16);
+      ++original_drives;
+    } else {
+      assert(row->site == -6 && row->start == 3);
+      ++inserted_drives;
+    }
+  }
+  assert(original_drives == 1 && inserted_drives == 1);
+  cqp_buffer_free(sites.storage);
+  cqp_module_free(candidate);
+}
+
 int main(void) {
   check_modules();
   check_concurrent_builds();
@@ -1601,6 +1686,7 @@ int main(void) {
   check_waveform_sample_offset();
   check_wire();
   check_idle_pump_carrier_and_line_identity();
+  check_source_idle_drive_splice();
   puts("Module and classical wire checks passed");
   // CHECK: Module and classical wire checks passed
   return 0;
