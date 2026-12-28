@@ -215,6 +215,12 @@ using ValueTimes = llvm::DenseMap<mlir::Value, int64_t, ValueTimeKey>;
 /// Test only (Scheduler::testWalk): read once, as the library loads.
 static const bool testWalkLoops =
     std::getenv("CUDAQ_PULSE_TEST_WALK_LOOPS") != nullptr;
+static const bool testWalkForwardRequests =
+    std::getenv("CUDAQ_PULSE_TEST_WALK_FORWARD_REQUESTS") != nullptr;
+static const bool testWalkBackwardRequests =
+    std::getenv("CUDAQ_PULSE_TEST_WALK_BACKWARD_REQUESTS") != nullptr;
+static const bool testNoForwardRequestJumps =
+    std::getenv("CUDAQ_PULSE_TEST_NO_FORWARD_REQUEST_JUMPS") != nullptr;
 
 /// The attribute on an scf.for that states its period (StatedPeriods.cpp).
 constexpr llvm::StringLiteral kStatedPeriodAttr = "pulse.period_cycles";
@@ -11634,7 +11640,8 @@ private:
              : looseStated ? forwardLooseLoop(loop)
                            : forwardStatedLoop(loop);
     // Test only: every iteration simulated (testWalk).
-    const bool walkAll = testWalk();
+    const bool walkAll =
+        testWalk() || (classical && testWalkForwardRequests);
     int64_t count;
     if (mlir::failed(tripCount(loop, count)))
       return mlir::failure();
@@ -12349,7 +12356,8 @@ private:
   [[gnu::always_inline]] inline mlir::LogicalResult
   forwardLoopOf(mlir::scf::ForOp loop) {
     // Test only: every iteration simulated (testWalk).
-    const bool walkAll = testWalk();
+    const bool walkAll =
+        testWalk() || (classical && testWalkForwardRequests);
     // One per question, so a refusal of one does not hold back the other.
     CapsRetry capsRetry, cycleRetry;
     std::conditional_t<Stated, std::optional<StatedRounds>, NoRounds> stated;
@@ -14166,7 +14174,8 @@ private:
 
   mlir::LogicalResult backwardLoop(mlir::scf::ForOp loop) {
     // Test only: every iteration simulated (testWalk).
-    const bool walkAll = testWalk();
+    const bool walkAll =
+        testWalk() || (classical && testWalkBackwardRequests);
     // One per question, so a refusal of one does not hold back the other.
     CapsRetry capsRetry, cycleRetry;
     int64_t count;
@@ -17857,7 +17866,7 @@ scheduleRounds(mlir::Region &region, mlir::Operation *root, Resources resources,
       next.mayRegroup = regroups < kRegroupRounds;
       next.mayPeelHead = headPeels < kRegroupRounds;
       next.mayJump = jumpSplits < kJumpSplitRounds;
-      next.mayJumpForwardLinks = isAlap && !Stated;
+      next.mayJumpForwardLinks = isAlap && !Stated && !testNoForwardRequestJumps;
       next.unjumped = &unjumped;
       next.runsUnjumped = &runsUnjumped;
       next.splitAfterJump = &splitAfterJump;
