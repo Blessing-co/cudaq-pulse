@@ -350,7 +350,8 @@ fn block_steps(
         }
         upto = upto.max(pulse.end);
     }
-    let highest = local(samples.iter().map(|(_, pulse)| pulse).collect())
+    let highest = local(samples.iter().map(|(_, pulse)| pulse).collect(), budget)
+        .ok()?
         .into_iter()
         .map(|(_, count)| count)
         .max()
@@ -438,7 +439,7 @@ fn copy_steps(
             windows.push(shifted(pulse, period, copy)?);
         }
     }
-    Some(local(windows.iter().collect()))
+    local(windows.iter().collect(), budget).ok()
 }
 
 fn rolled_cause(

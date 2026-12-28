@@ -15,6 +15,7 @@ use crate::{
 type Steps = Vec<(i128, i64)>;
 type Changes = BTreeMap<i128, i64>;
 
+mod branches;
 mod rolled;
 pub(crate) use rolled::{RolledSharedTones, rolled_shared_tone_violation};
 
@@ -351,7 +352,7 @@ fn sweep_projected(
     while let Some(segment) = remaining.pop_last() {
         let mut changes = descendant.remove(&segment).unwrap_or_default();
         if let Some(pulses) = by_segment.remove(&segment) {
-            add(&mut changes, local(pulses));
+            add(&mut changes, local(pulses, &mut budget)?);
         }
         if let Some(steps) = counted.remove(&segment) {
             add(&mut changes, steps);
@@ -476,7 +477,10 @@ fn record(steps: &mut Steps, cycle: i128, count: i64) {
     }
 }
 
-fn local(pulses: Vec<&Window<'_>>) -> Steps {
+fn local(pulses: Vec<&Window<'_>>, budget: &mut usize) -> Result<Steps, Error> {
+    if !branches::forms_tree(&pulses) {
+        return branches::count(&pulses, budget);
+    }
     let mut edges = Vec::with_capacity(2 * pulses.len());
     for pulse in pulses {
         edges.push((pulse.start, 1, pulse.conditions));
@@ -491,7 +495,7 @@ fn local(pulses: Vec<&Window<'_>>) -> Steps {
         }
         record(&mut steps, i128::from(at_cycle[0].0), active.simultaneous);
     }
-    steps
+    Ok(steps)
 }
 
 fn add(changes: &mut Changes, steps: Steps) {
@@ -564,6 +568,47 @@ fn delayed(steps: Steps, range: Option<i128>) -> Steps {
 mod tests {
     use super::*;
     use crate::{LoadOptions, LoadValue, compiler::load, system::QuantumSystem};
+
+    #[test]
+    fn sliding_windows_match_python_for_non_nested_branch_paths() {
+        let condition = |branch, arm| DetailCondition {
+            branch,
+            arm,
+            test: "test".into(),
+            readouts: vec![],
+            answers: vec![],
+            result: None,
+            expression: None,
+            measurements: None,
+        };
+        let first = [condition(1, true), condition(7, true)];
+        let second = [condition(2, true), condition(7, false)];
+        let other = [condition(9, true)];
+        let windows = [
+            Window {
+                start: 0,
+                end: 20,
+                segment: 0,
+                conditions: &first,
+            },
+            Window {
+                start: 10,
+                end: 30,
+                segment: 0,
+                conditions: &second,
+            },
+            Window {
+                start: 15,
+                end: 25,
+                segment: 0,
+                conditions: &other,
+            },
+        ];
+        let mut budget = REPLAY_WORK;
+        let steps = local(windows.iter().collect(), &mut budget).unwrap();
+        assert_eq!(steps, [(0, 1), (15, 2), (25, 1), (30, 0)]);
+        assert_eq!(local(windows.iter().collect(), &mut 0), Err(BUDGET));
+    }
 
     #[test]
     fn the_native_replay_uses_the_same_witness_as_python() {
