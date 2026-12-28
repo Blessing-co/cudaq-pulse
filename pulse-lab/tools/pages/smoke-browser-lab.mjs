@@ -1242,16 +1242,18 @@ try {
     "return to the default Compiler Explorer workspace");
 
   if (python) {
-    async function editPythonValue(path, prefix, before, after, suffix = ")") {
+    async function editPythonValue(path, pattern, replacement) {
       await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(sourceEditor)})) &&
         new URLSearchParams(location.hash.split("?")[1]).get("source") === ${JSON.stringify(path)} &&
         [...document.querySelectorAll(".pulse-compiler button")].some(button => button.textContent.trim() === "Compile Python" && !button.disabled)`),
         "the editable Python source and its ready compiler action");
       const original = (await rpc("read_file", { path })).text;
-      const needle = `${prefix}${before}${suffix}`;
-      const draft = original.replace(needle, `${prefix}${after}${suffix}`);
+      const matches = [...original.matchAll(new RegExp(pattern, "dg"))];
+      assert.equal(matches.length, 1, `${path} must contain exactly one source edit matching ${pattern}`);
+      const [start, end] = matches[0].indices.groups.value;
+      const draft = original.slice(0, start) + replacement + original.slice(end);
       assert.notEqual(original, draft);
-      // Select only the value so editor indentation is irrelevant to the test.
+      // Select the matched value by offset so reflowing a call or signature preserves the edit.
       await until(() => evaluate(`(() => {
         const root = document.querySelector('.pulse-compiler-source .monaco-editor');
         for (let node = root; node; node = node.parentElement) {
@@ -1260,11 +1262,12 @@ try {
             for (let hook = fiber.memoizedState; hook && typeof hook === 'object'; hook = hook.next) {
               const editor = hook.memoizedState?.current;
               if (!root || editor?.getDomNode?.() !== root) continue;
-              const lines = editor.getModel().getLinesContent();
-              const row = lines.findIndex(line => line.includes(${JSON.stringify(needle)}));
-              if (row < 0) return false;
-              const column = lines[row].indexOf(${JSON.stringify(needle)}) + ${prefix.length + 1};
-              editor.setSelection({ startLineNumber: row + 1, endLineNumber: row + 1, startColumn: column, endColumn: column + ${before.length} });
+              const model = editor.getModel();
+              if (model.getValue() !== ${JSON.stringify(original)}) return false;
+              const start = model.getPositionAt(${start});
+              const end = model.getPositionAt(${end});
+              editor.setSelection({ startLineNumber: start.lineNumber, endLineNumber: end.lineNumber,
+                startColumn: start.column, endColumn: end.column });
               editor.focus();
               return editor.hasTextFocus();
             }
@@ -1272,7 +1275,7 @@ try {
         }
         return false;
       })()`), "the Python value selected in Monaco");
-      await page("Input.insertText", { text: after });
+      await page("Input.insertText", { text: replacement });
       await until(() => evaluate('document.querySelector(".pulse-compiler-source")?.textContent.includes("Draft")'), "the edited Python draft");
       assert.equal((await rpc("read_file", { path })).text, original, "The Python edit is still a draft");
       return draft;
@@ -1323,8 +1326,10 @@ try {
 
     const driveRanges = point => point.schedule.events.filter(event => event.operation === "drive")
       .map(event => [event.start_cycles, event.duration_cycles]);
+    const repeatCount = /\brange\s*\(\s*(?<value>3)\s*,?\s*\)/;
+    const readoutCycles = /\bsquare\s*\(\s*(?<value>32)\s*,\s*0\.05\s*,?\s*\)/;
     await clickButton("Python example");
-    const draft = await editPythonValue("routines/browser-python-drive.py", "range(", "3", "4");
+    const draft = await editPythonValue("routines/browser-python-drive.py", repeatCount, "4");
     assert.deepEqual(pythonRequests(), [], "Editing Python fetched the runtime before compile");
     const capturedSquare = await capturePython(draft);
     assert.deepEqual(capturedSquare.recipe.parameters, { amplitude: 0.125 });
@@ -1367,7 +1372,7 @@ def ramsey(q: pulse.Qudit, amplitude: float = 0.125, detuning_hz: float = 0.0, p
 ` });
     pythonRoute.hash = "/?" + new URLSearchParams({ source: ramseySource });
     await navigate(pythonRoute.href);
-    const editedRamsey = await editPythonValue(ramseySource, "wait(port, ", "10", "11");
+    const editedRamsey = await editPythonValue(ramseySource, /\bwait\s*\(\s*port\s*,\s*(?<value>10)\s*,?\s*\)/, "11");
     const capturedRamsey = await capturePython(editedRamsey);
     assert.deepEqual(capturedRamsey.recipe.parameters, { amplitude: 0.125, detuning_hz: 0, phase_rad: 0.125 });
     // Native CPU reference at the browser's Pulse pin, two levels, a 2 GHz clock,
@@ -1392,7 +1397,7 @@ def ramsey(q: pulse.Qudit, amplitude: float = 0.125, detuning_hz: float = 0.0, p
     await clickButton("Two-carrier example");
     const pairPath = "routines/browser-python-independent-pair.py";
     const devicePath = "devices/browser-python-independent-pair.json";
-    const editedPair = await editPythonValue(pairPath, "wait(right_port, ", "3", "4");
+    const editedPair = await editPythonValue(pairPath, /\bwait\s*\(\s*right_port\s*,\s*(?<value>3)\s*,?\s*\)/, "4");
     const select = '[aria-label="Python device profile"]';
     assert.equal(await evaluate(`document.querySelector(${JSON.stringify(select)})?.value`), devicePath);
     const chooseDevice = path => evaluate(`(() => {
@@ -1443,7 +1448,7 @@ def ramsey(q: pulse.Qudit, amplitude: float = 0.125, detuning_hz: float = 0.0, p
     assert.equal(sha256((await rpc("read_file", { path: syncPath })).text), syncFixture.source_sha256);
     pythonRoute.hash = "/?" + new URLSearchParams({ source: syncPath });
     await navigate(pythonRoute.href);
-    const editedSync = await editPythonValue(syncPath, "phase_rad: float = ", "0.25", "0.5");
+    const editedSync = await editPythonValue(syncPath, /\bphase_rad\s*:\s*float\s*=\s*(?<value>0\.25)(?=\s*[,)]\s*)/, "0.5");
     const syncCapture = await capturePython(editedSync);
     assert.equal(syncCapture.recipe.parameters.phase_rad, 0.5);
     for (const [index, expected] of syncFixture.points.entries()) {
@@ -1467,7 +1472,7 @@ def ramsey(q: pulse.Qudit, amplitude: float = 0.125, detuning_hz: float = 0.0, p
     const savedReadoutProfile = "devices/browser-python-readout.json";
     const readoutPath = "routines/browser-python-readout.py";
     const probePath = "routines/browser-python-probe.py";
-    const editedReadout = await editPythonValue(readoutPath, "square(", "32", "36", ", 0.05)");
+    const editedReadout = await editPythonValue(readoutPath, readoutCycles, "36");
     const readoutCapture = await capturePython(editedReadout);
     const profileText = (await rpc("read_file", { path: savedReadoutProfile })).text;
     assert(readoutCapture.mlir.includes(`Python device SHA-256 ${sha256(profileText)}`));
@@ -1481,7 +1486,7 @@ def ramsey(q: pulse.Qudit, amplitude: float = 0.125, detuning_hz: float = 0.0, p
 
     pythonRoute.hash = "/?" + new URLSearchParams({ source: probePath });
     await navigate(pythonRoute.href);
-    const editedProbe = await editPythonValue(probePath, "acquire(probe_pulse, ", "4", "6", ",");
+    const editedProbe = await editPythonValue(probePath, /\bacquire\s*\(\s*probe_pulse\s*,\s*(?<value>4)\s*,/, "6");
     const probeCapture = await capturePython(editedProbe);
     assert(probeCapture.mlir.includes(`Python device SHA-256 ${sha256(profileText)}`));
     assert.match(probeCapture.mlir, /pulse\.probe /);
@@ -1513,15 +1518,15 @@ def ramsey(q: pulse.Qudit, amplitude: float = 0.125, detuning_hz: float = 0.0, p
     const savedReset = (await rpc("read_file", { path: resetPath })).text;
     await rpc("create_file", { path: negativePath, text: savedReset });
     const resetPoints = [
-      { sourcePath: resetPath, name: "Python active reset", before: ["square(", "32", "36", ", 0.05)"],
+      { sourcePath: resetPath, name: "Python active reset", edit: [readoutCycles, "36"],
         positive: true, end: 26, population: 0.0670989882377177 },
-      { sourcePath: negativePath, name: "Python ground-conditioned drive", before: ["if ", "measured", "not measured", ":"],
+      { sourcePath: negativePath, name: "Python ground-conditioned drive", edit: [/\bif\s+(?<value>measured)\s*:/, "not measured"],
         positive: false, end: 24, population: 0.7751724065112888 },
     ];
-    for (const { sourcePath, name, before, positive, end, population } of resetPoints) {
+    for (const { sourcePath, name, edit, positive, end, population } of resetPoints) {
       pythonRoute.hash = "/?" + new URLSearchParams({ source: sourcePath });
       await navigate(pythonRoute.href);
-      const resetDraft = await editPythonValue(sourcePath, ...before);
+      const resetDraft = await editPythonValue(sourcePath, ...edit);
       await until(() => evaluate(`[...document.querySelector(${JSON.stringify(select)})?.options ?? []]
         .some(option => option.value === ${JSON.stringify(savedReadoutProfile)})`), "the dispersive device profile available to Python");
       await chooseDevice(savedReadoutProfile);
@@ -1547,7 +1552,7 @@ def ramsey(q: pulse.Qudit, amplitude: float = 0.125, detuning_hz: float = 0.0, p
     const replyPath = "routines/browser-python-inverted-reply.py";
     pythonRoute.hash = "/?" + new URLSearchParams({ source: replyPath });
     await navigate(pythonRoute.href);
-    const replyDraft = await editPythonValue(replyPath, "square(", "32", "34", ", 0.05)");
+    const replyDraft = await editPythonValue(replyPath, readoutCycles, "34");
     const replyCapture = await capturePython(replyDraft);
     assert.match(replyCapture.mlir, /classical\.callable @invert__1 /);
     assert.match(replyCapture.mlir, /classical\.submit /);
@@ -1573,10 +1578,10 @@ def ramsey(q: pulse.Qudit, amplitude: float = 0.125, detuning_hz: float = 0.0, p
     const readoutLoopPath = "routines/browser-python-retained-reset.py";
     const probeLoopPath = "routines/browser-python-retained-probe.py";
     const loopCases = [
-      { source: readoutLoopPath, label: "Retained Python readout reset", edit: ["range(", "3", "4"],
+      { source: readoutLoopPath, label: "Retained Python readout reset", edit: [repeatCount, "4"],
         times: [[8, 24], [40, 56], [72, 88], [104, 120]], levels: "0101",
         branchProbability: 0.04048387473636557, population: 0.054641598523981115, count: 4, acquisition: false },
-      { source: probeLoopPath, label: "Retained Python probe reset", edit: ["acquire(signal, ", "4", "6", ","],
+      { source: probeLoopPath, label: "Retained Python probe reset", edit: [/\bacquire\s*\(\s*signal\s*,\s*(?<value>4)\s*,/, "6"],
         times: [[11, 19], [43, 51], [75, 83]], levels: "101",
         branchProbability: 0.05256614183090273, population: 0.05540432044314822, count: 3, acquisition: true },
     ];
@@ -1642,7 +1647,8 @@ def calibrated_ramsey(
 ` });
     pythonRoute.hash = "/?" + new URLSearchParams({ source: calibratedSource });
     await navigate(pythonRoute.href);
-    const calibratedDraft = await editPythonValue(calibratedSource, "gain * (amplitude + bias) - ", "0.01", "0.015", ", 4)");
+    const calibratedDraft = await editPythonValue(calibratedSource,
+      /\bgain\s*\*\s*\(\s*amplitude\s*\+\s*bias\s*\)\s*-\s*(?<value>0\.01)\s*,\s*4\s*,?\s*\)/, "0.015");
     const calibrated = await capturePython(calibratedDraft);
     assert.deepEqual(calibrated.recipe.parameters, { amplitude: 0.125, gain: 1.25, bias: -0.02, detuning_hz: 0, phase_rad: 0.125 });
     for (const op of ["mulf", "addf", "subf", "negf"]) assert(calibrated.mlir.includes(`arith.${op} `));
@@ -1733,7 +1739,7 @@ def independent_register(
 ` });
     pythonRoute.hash = "/?" + new URLSearchParams({ source: registerFile });
     await navigate(pythonRoute.href);
-    const registerDraft = await editPythonValue(registerFile, "wait(b_port, ", "2", "4");
+    const registerDraft = await editPythonValue(registerFile, /\bwait\s*\(\s*b_port\s*,\s*(?<value>2)\s*,?\s*\)/, "4");
     await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(select)})?.querySelector(
       'option[value="devices/browser-python-four-carrier.json"]'))`), "the four-carrier Python device");
     await chooseDevice(fourCarrierDevice);
