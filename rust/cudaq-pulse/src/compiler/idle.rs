@@ -65,9 +65,10 @@ pub fn compile_for_idle(
                 ..*options
             },
             Some(recorded),
+            None,
         )?);
     }
-    Ok(compile_recorded(kernel, options, Some(recorded))?)
+    Ok(compile_recorded(kernel, options, Some(recorded), None)?)
 }
 
 pub(super) struct IdleRecording {

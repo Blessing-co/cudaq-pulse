@@ -278,7 +278,7 @@ impl<'a> BuildInputs<'a> {
     }
 }
 
-/// A lease on the native compiler's context pool.
+/// A lease on a native compiler context.
 #[derive(Debug)]
 pub struct Context {
     raw: ptr::NonNull<sys::cqp_context_s>,
@@ -298,17 +298,29 @@ pub(crate) struct SourceIdleDrive<'a> {
 // SAFETY: The C API permits moving handles between threads. Rust ownership
 // transfers the responsibility for releasing this lease exactly once.
 unsafe impl Send for Context {}
-// SAFETY: Native pooled contexts enable MLIR's shared uniquers before a
+// SAFETY: Native contexts enable MLIR's shared uniquers before a
 // handle can access them. Releasing the lease requires exclusive ownership.
 unsafe impl Sync for Context {}
 
 impl Context {
-    /// Verify the linked C ABI and acquire a context lease.
+    /// Verify the linked C ABI and acquire a context lease from the shared pool.
     pub fn acquire() -> Result<Self, Error> {
+        Self::acquire_with(sys::cqp_context_acquire)
+    }
+
+    /// Acquire a private context whose compiler passes run on the calling thread.
+    /// Acquire one context per worker to compile kernels in parallel.
+    pub fn private() -> Result<Self, Error> {
+        Self::acquire_with(sys::cqp_context_acquire_private)
+    }
+
+    fn acquire_with(
+        acquire: unsafe extern "C" fn(*mut sys::cqp_context) -> sys::cqp_status,
+    ) -> Result<Self, Error> {
         check_abi()?;
         let mut raw = ptr::null_mut();
         // SAFETY: The ABI was checked and `raw` is a writable handle slot.
-        let status = unsafe { sys::cqp_context_acquire(&mut raw) };
+        let status = unsafe { acquire(&mut raw) };
         check_status(status)?;
         let raw = ptr::NonNull::new(raw).ok_or(Error::InvalidNativeOutput {
             operation: "acquire context",
@@ -786,8 +798,16 @@ impl Module {
         words: &[i64],
         inputs: &BuildInputs<'_>,
         name: Result<&CStr, &std::ffi::NulError>,
+        context: Option<&Context>,
     ) -> Result<Self, Error> {
-        let context = Context::acquire()?;
+        let pooled;
+        let context = match context {
+            Some(context) => context,
+            None => {
+                pooled = Context::acquire()?;
+                &pooled
+            }
+        };
         let name = name.map_err(|error| Error::InteriorNul {
             argument: "name",
             position: error.nul_position(),
