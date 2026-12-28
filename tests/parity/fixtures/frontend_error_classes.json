@@ -354,7 +354,13 @@
     ]
   },
   "cudaq_pulse.classical._infer._GiveUpError": {
-    "status": "pending"
+    "status": "done",
+    "rust": [
+      {
+        "path": "cudaq_pulse::classical::HostFunction::fixed_bits",
+        "test": "rust/cudaq-pulse/tests/fixed_bit_host.rs::fixed_width_recovers_when_python_inference_cannot_follow_the_loop; tests/parity/test_fixed_bit_host.py::test_fixed_width_recovers_when_inference_cannot_follow_the_loop"
+      }
+    ]
   },
   "cudaq_pulse.classical._infer._NoLengthError": {
     "status": "pending"

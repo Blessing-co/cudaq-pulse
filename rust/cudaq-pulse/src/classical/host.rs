@@ -37,6 +37,7 @@ impl<F> HostFunction<F> {
     /// let declaration = ClassicalFunction::new("decode", 20.0);
     /// let _ = HostFunction::fixed_bits::<2, 3>(declaration, wrong_width);
     /// ```
+    #[doc = include_str!("../python_links/classical/HostFunction/fixed_bits.md")]
     pub fn fixed_bits<const INPUT: usize, const OUTPUT: usize>(
         mut declaration: ClassicalFunction,
         implementation: F,
