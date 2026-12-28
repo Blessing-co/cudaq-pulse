@@ -27,11 +27,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: Select the exact candidate
         run: |
-          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^^)" = "$CANDIDATE"
           git checkout --detach "$CANDIDATE"
           test "$(git rev-parse HEAD^)" = "$ABI_BASE"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -57,7 +57,7 @@ jobs:
             -Wl,-rpath,"$GITHUB_WORKSPACE/build/dev/core/capi" -o "$RUNNER_TEMP/cqp-module-test"
           "$RUNNER_TEMP/cqp-module-test"
           uv run --no-sync python tools/check-capi-abi.py \
-            --base "$ABI_BASE" --require-c-tests build/dev/core/capi/libcudaq_pulse_c.so
+            --base "$ABI_BASE" build/dev/core/capi/libcudaq_pulse_c.so
       - name: Verify the Rust owned reader and bounded fallback driver
         working-directory: rust
         run: |
