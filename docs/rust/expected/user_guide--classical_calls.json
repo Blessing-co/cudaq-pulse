@@ -32,6 +32,10 @@
       "gpu": false,
       "print_comments": []
     },
+    "native_handler": {
+      "gpu": false,
+      "print_comments": []
+    },
     "nested_drift": {
       "gpu": false,
       "print_comments": []

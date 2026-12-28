@@ -1,0 +1,112 @@
+[
+  {
+    "spec": "transmon_surface17",
+    "name": "small surface",
+    "layout": [
+      4,
+      1
+    ],
+    "source": "transmon_surface17.replace()",
+    "original_layout": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+    ],
+    "original_calibrated": true,
+    "frequencies_hz": [
+      3895000000.0,
+      3994000000.0
+    ],
+    "drives": [
+      [
+        1,
+        60
+      ],
+      [
+        4,
+        40
+      ]
+    ],
+    "layout_problems": [
+      [
+        [
+          "layout[1]",
+          4
+        ],
+        [
+          "layout[2]",
+          999
+        ]
+      ],
+      [
+        [
+          "layout",
+          []
+        ]
+      ]
+    ],
+    "empty_name": "QuantumSystem.replace(): name must not be empty"
+  },
+  {
+    "spec": "transmon_lattice:3",
+    "name": "small lattice",
+    "layout": [
+      2,
+      0
+    ],
+    "source": "transmon_lattice:3.replace()",
+    "original_layout": [
+      0,
+      1,
+      2
+    ],
+    "original_calibrated": false,
+    "frequencies_hz": [
+      5100000000.0,
+      5000000000.0
+    ],
+    "drives": [
+      [
+        0,
+        60
+      ],
+      [
+        2,
+        40
+      ]
+    ],
+    "layout_problems": [
+      [
+        [
+          "layout[1]",
+          2
+        ],
+        [
+          "layout[2]",
+          999
+        ]
+      ],
+      [
+        [
+          "layout",
+          []
+        ]
+      ]
+    ],
+    "empty_name": "QuantumSystem.replace(): name must not be empty"
+  }
+]

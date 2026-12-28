@@ -10,8 +10,8 @@ from cudaq_pulse.controller import OpClass, OpCounts, OpCycles
 
 
 def case(counts, cycles):
-    counts = OpCounts().replace(**counts)
-    cycles = OpCycles().replace(**cycles)
+    counts = OpCounts(**counts)
+    cycles = OpCycles(**cycles)
     return {
         "counts": dict(counts._given()),
         "cycles": dict(cycles._given()),

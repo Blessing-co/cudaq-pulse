@@ -40,6 +40,9 @@ int main(void) {
   assert(error->code == CQP_CODE_NONE);
   assert(error->packed_word == -1);
   assert(error->message == NULL);
+  assert(strcmp(cqp_error_code_name(CQP_CODE_WRONG_ARGUMENT),
+                "wrong_argument") == 0);
+  assert(cqp_error_code_name(UINT32_MAX) == NULL);
 
   pthread_t thread;
   assert(pthread_create(&thread, NULL, check_thread, &error) == 0);

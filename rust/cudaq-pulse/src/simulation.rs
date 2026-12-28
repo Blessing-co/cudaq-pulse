@@ -13,16 +13,23 @@ use crate::{
     system::{Coupling, ResidualZZ},
 };
 
+mod alternate_system;
 mod cat;
 mod classical;
 mod coarse_step;
 mod code_state;
+mod coupling_operator;
 mod crosstalk;
+mod defaults;
+mod dressed_layout;
 mod ensemble;
 mod gate_frames;
 mod gate_result;
 mod iq;
+mod pair_control;
 mod qubit_gate;
+mod readout_model;
+mod transition_decay;
 mod two_qubit_gate;
 
 pub use cat::{TwoPhotonCoupling, eliminated_cat_jump};
@@ -32,27 +39,34 @@ pub use classical::{
 };
 pub use coarse_step::CoarseStepWarning;
 pub use code_state::CodeState;
+pub(crate) use code_state::{coherent_code_vectors, fock_code_vectors};
 pub use crosstalk::ReadoutCrosstalk;
 pub(crate) use crosstalk::SystemReadoutCrosstalk;
 pub(crate) use crosstalk::readout_crosstalk_attributes;
+pub use dressed_layout::DressedLayoutWarning;
 pub(crate) use ensemble::Sampler;
 
 pub use ensemble::{
-    Branch, BranchCoverage, CallRecord, CallbackIqSample, CallbackIqShot, ExpectationStatistics,
-    ExpectationWeight, Measurement, ReadoutAssignment, SimOptions, SimulationBackend,
-    SimulationResult, SweepResult, simulate, simulate_sweep,
+    Branch, BranchCoverage, CallRecord, CallbackIqSample, CallbackIqShot, Dephasing,
+    ExpectationStatistics, ExpectationWeight, Measurement, ReadoutAssignment, ReadoutMode,
+    SimOptions, SimulationBackend, SimulationIntegrator, SimulationResult, SweepResult, simulate,
+    simulate_sweep,
 };
 pub use gate_frames::gate_reference_turns;
 pub use gate_result::{
     GateMetricsResult, GateMetricsSweep, GateUnitary, simulate_for_gate_metrics,
     simulate_sweep_for_gate_metrics,
 };
+pub(crate) use iq::SystemReceiver;
 pub use iq::{
     IqAmplifier, IqCallbackModel, IqReceiver, IqRelaxation, IqResonator, IqTrace, IqTransition,
     IqTransitionRelaxation, IqWindow, ReadoutIq, SquareIq, SquareIqModel,
 };
+pub(crate) use pair_control::PreparedPairControls;
 pub use qubit_gate::{QubitGateMetrics, qubit_gate_metrics};
+pub(crate) use readout_model::SystemReadout;
 pub use two_qubit_gate::{TwoQubitGateMetrics, two_qubit_gate_metrics};
+pub(crate) use two_qubit_gate::{conjugate, multiply};
 
 /// A complex-valued element of a density matrix or operator.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -201,8 +215,10 @@ pub struct CpuProgramOptions<'a> {
     /// Optional per-carrier anharmonicities indexed by physical ID.
     pub anharmonicity_hz: &'a [f64],
     /// Optional energy relaxation times in nanoseconds, indexed by physical ID.
+    /// Specify zero to disable a carrier's target relaxation.
     pub t1_ns: &'a [f64],
     /// Optional transverse coherence times in nanoseconds, indexed by physical ID.
+    /// Specify zero to disable a carrier's target pure dephasing.
     pub t2_ns: &'a [f64],
     /// Optional equilibrium excited-state probabilities indexed by physical ID.
     pub thermal_populations: &'a [f64],
@@ -252,14 +268,29 @@ impl DensityResult {
         self.dimension
     }
 
-    /// Borrow the propagated density matrix in row-major order.
+    /// Borrow the matrix in row-major order. A population-only trajectory
+    /// result has an empty slice.
     pub fn density(&self) -> &[Complex64] {
         &self.density
     }
 
-    /// Return the diagonal probability for a register basis state, if in range.
+    /// Borrow the matrix or report a population-only trajectory result.
+    pub fn try_density(&self) -> Result<&[Complex64], Error> {
+        if self.density.is_empty() {
+            return Err(Error::InvalidSimulationInput(format!(
+                "this {0}-level trajectory result holds level populations without a density matrix",
+                self.dimension
+            )));
+        }
+        Ok(&self.density)
+    }
+
+    /// Return the diagonal probability when the matrix contains that basis state.
     pub fn probability(&self, level: usize) -> Option<f64> {
-        (level < self.dimension).then(|| self.density[level * (self.dimension + 1)].real)
+        if self.density.is_empty() || level >= self.dimension {
+            return None;
+        }
+        Some(self.density[level * (self.dimension + 1)].real)
     }
 }
 
@@ -271,7 +302,37 @@ fn matrix(values: &[sys::cqp_complex_f64]) -> sys::cqp_span_complex_f64 {
 }
 
 const MAX_MATRIX_SIZE: usize = (sys::CQP_CPU_MAX_DIMENSION as usize).pow(2);
-const MAX_PROGRAM_DIMENSION: usize = sys::CQP_CPU_PROGRAM_MAX_DIMENSION as usize;
+pub(crate) const MAX_PROGRAM_DIMENSION: usize = sys::CQP_CPU_PROGRAM_MAX_DIMENSION as usize;
+const MAX_TRAJECTORY_DIMENSION: usize = sys::CQP_CPU_TRAJECTORY_MAX_DIMENSION as usize;
+
+pub(crate) unsafe fn evolve_cpu_trajectory(
+    module: sys::cqp_module,
+    options: &CpuProgramOptions<'_>,
+    state: &mut [Complex64],
+    threshold: &mut f64,
+    random: &mut u64,
+    controls: Option<&PreparedPairControls>,
+) -> Result<(), Error> {
+    let mut input: Vec<_> = state.iter().copied().map(Into::into).collect();
+    with_program_control_options(options, false, controls, |inputs| {
+        // SAFETY: The caller keeps the module alive. The remaining pointers
+        // borrow live, writable values through the call.
+        unsafe {
+            sys::cqp_module_evolve_cpu_trajectory(
+                module,
+                inputs,
+                input.as_mut_ptr(),
+                input.len(),
+                threshold,
+                random,
+            )
+        }
+    })?;
+    for (entry, value) in state.iter_mut().zip(input) {
+        *entry = value.into();
+    }
+    Ok(())
+}
 
 fn density_result(
     dimension: usize,
@@ -328,6 +389,7 @@ pub fn simulate_cpu(simulation: &CpuSimulation<'_>) -> Result<CpuSimulationResul
 pub(crate) fn with_program_options<T>(
     options: &CpuProgramOptions<'_>,
     bounded_classical_window: bool,
+    controls: &[sys::cqp_pair_control_callback],
     call: impl FnOnce(&sys::cqp_cpu_program_options) -> T,
 ) -> T {
     let integers = |values: &[i64]| sys::cqp_span_i64 {
@@ -468,8 +530,30 @@ pub(crate) fn with_program_options<T>(
         bounded_classical_window: u8::from(bounded_classical_window),
         two_photon_couplings: two_photon_couplings.as_ptr(),
         two_photon_coupling_count: two_photon_couplings.len(),
+        pair_control_callbacks: controls.as_ptr(),
+        pair_control_callback_count: controls.len(),
     };
     call(&inputs)
+}
+
+pub(crate) fn with_program_control_options(
+    options: &CpuProgramOptions<'_>,
+    bounded_classical_window: bool,
+    controls: Option<&PreparedPairControls>,
+    call: impl FnOnce(&sys::cqp_cpu_program_options) -> sys::cqp_status,
+) -> Result<(), Error> {
+    if let Some(controls) = controls {
+        controls.with_descriptors(|descriptors| {
+            with_program_options(options, bounded_classical_window, descriptors, call)
+        })
+    } else {
+        check_status(with_program_options(
+            options,
+            bounded_classical_window,
+            &[],
+            call,
+        ))
+    }
 }
 
 /// The caller holds a live module handle throughout this call.
@@ -477,6 +561,7 @@ pub(crate) unsafe fn propagate_cpu(
     module: sys::cqp_module,
     options: &CpuProgramOptions<'_>,
     bounded_classical_window: bool,
+    controls: Option<&PreparedPairControls>,
 ) -> Result<CpuSimulationResult, Error> {
     let mut dimension = 0;
     let known_dimension = (!options.modes.is_empty())
@@ -496,7 +581,7 @@ pub(crate) unsafe fn propagate_cpu(
     let mut small = [Complex64::default().into(); MAX_MATRIX_SIZE];
     let mut large = (capacity > small.len()).then(|| vec![Complex64::default().into(); capacity]);
     let result = large.as_deref_mut().unwrap_or(&mut small);
-    let status = with_program_options(options, bounded_classical_window, |inputs| {
+    with_program_control_options(options, bounded_classical_window, controls, |inputs| {
         // SAFETY: The caller borrows the module, the marshaller keeps all
         // buffers live for this call, and the outputs are writable.
         unsafe {
@@ -508,8 +593,7 @@ pub(crate) unsafe fn propagate_cpu(
                 &mut dimension,
             )
         }
-    });
-    check_status(status)?;
+    })?;
     density_result(dimension, result)
 }
 

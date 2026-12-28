@@ -98,6 +98,7 @@ fn static_cache_distinguishes_python_capture_changes_and_keeps_totals()
 
 #[derive(Deserialize)]
 struct CaptureFixture {
+    cache_capacity: CacheCapacity,
     projected: Vec<CaptureRun>,
     missing_item: String,
     whole: Vec<CaptureRun>,
@@ -105,6 +106,36 @@ struct CaptureFixture {
     signed_zero: Vec<CaptureRun>,
     rebound: Vec<CaptureRun>,
     captured_qudit: Vec<CaptureRun>,
+}
+
+#[derive(Deserialize)]
+struct CacheCapacity {
+    before_clear: [CacheRun; 4],
+    cleared: CacheCounts,
+    after_clear: CacheRun,
+}
+
+#[derive(Deserialize)]
+struct CacheRun {
+    cycles: i64,
+    info: CacheCounts,
+}
+
+#[derive(Deserialize)]
+struct CacheCounts {
+    size: usize,
+    compiled: usize,
+    evicted: usize,
+    capacity: usize,
+}
+
+impl CacheCounts {
+    fn assert_matches(&self, actual: CacheInfo) {
+        assert_eq!(actual.size, self.size);
+        assert_eq!(actual.misses, self.compiled);
+        assert_eq!(actual.evictions, self.evicted);
+        assert_eq!(actual.capacity, self.capacity);
+    }
 }
 
 #[derive(Deserialize)]
@@ -154,6 +185,32 @@ fn check_drives(
 fn capture_pulse(duration: i64, amplitude: f64) {
     let mut line = drive_line(&qudit(0)?)?;
     drive(&mut line, square(duration, amplitude)?)?;
+}
+
+#[test]
+fn static_cache_capacity_eviction_and_clear_match_python() -> Result<(), Box<dyn Error>> {
+    let fixture = captures()?.cache_capacity;
+    let target = Target::from_json(include_str!(
+        "../../../tests/parity/targets/transmon_surface17.json"
+    ))?;
+    let capacity = NonZeroUsize::new(fixture.cleared.capacity).unwrap();
+    let mut cache = StaticKernelCache::new(
+        &target,
+        CompileOptions::default(),
+        capacity,
+        |target, &cycles| capture_pulse(target, cycles, 0.125),
+    );
+    for (cycles, expected) in [40, 48, 40, 56].into_iter().zip(fixture.before_clear) {
+        let schedule = cache.compile(Static::new(cycles))?.lower(&[])?;
+        assert_eq!(schedule.duration_cycles()?, expected.cycles);
+        expected.info.assert_matches(cache.cache_info());
+    }
+    cache.cache_clear();
+    fixture.cleared.assert_matches(cache.cache_info());
+    let schedule = cache.compile(Static::new(48))?.lower(&[])?;
+    assert_eq!(schedule.duration_cycles()?, fixture.after_clear.cycles);
+    fixture.after_clear.info.assert_matches(cache.cache_info());
+    Ok(())
 }
 
 #[kernel]

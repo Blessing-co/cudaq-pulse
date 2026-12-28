@@ -54,7 +54,7 @@ def fixture():
         }
     )
     scheduled = pulse.compile(feed_forward, control_system=control).lower(qs.qudits[0])
-    [timing] = scheduled.export_to_controller(version=2)["calls"]
+    [timing] = scheduled.classical_report()
     result = pulse.simulate(
         scheduled, levels=2, initial_state=[2**-0.5] * 2, latency_branching=True
     )
@@ -89,7 +89,8 @@ def fixture():
             lambda branch: not branch.calls[0].in_time
         ).level_population(1),
         "timing": {
-            field: timing[field] for field in ("submit_cycles", "due_cycles", "taken_cycles")
+            field: getattr(timing, field)
+            for field in ("submit_cycles", "due_cycles", "taken_cycles")
         },
         "timeout_ns": scheduled._concrete().next_call([[0, 1]])[-1],
         "branches": branches,

@@ -57,6 +57,7 @@ fn new_delays_reuse_the_trace_with_the_same_schedule_as_a_fresh_compile() {
             .reschedule_for_line_delays(&updated, &options)
             .unwrap()
             .unwrap();
+        assert_eq!(retimed.compile_timings().trace_ms(), 0.0);
         let call = retimed.lower(&[Argument::Float(30.0)]).unwrap();
         let fresh = compile(&waited(&updated).unwrap(), &options)
             .unwrap()

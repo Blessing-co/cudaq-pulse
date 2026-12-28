@@ -182,6 +182,7 @@ fn check_processor(processor: &mut Map<String, Value>) -> Result<(), InvalidFiel
 pub(crate) fn processors(
     input: &Value,
     links: Option<&Map<String, Value>>,
+    resolve_links: bool,
 ) -> Result<Value, InvalidField> {
     let path = "processors";
     let entries = input
@@ -189,6 +190,7 @@ pub(crate) fn processors(
         .ok_or_else(|| invalid(path, "must be a list of processors"))?;
     let names: Vec<_> = links.into_iter().flat_map(|links| links.keys()).collect();
     let mut claimed = BTreeSet::new();
+    let mut claimed_names = BTreeSet::new();
     let mut processors = Vec::new();
     for (index, item) in entries.iter().enumerate() {
         let item_path = format!("{path}[{index}]");
@@ -196,6 +198,15 @@ pub(crate) fn processors(
         for (position, link) in processor["links"].as_array().unwrap().iter().enumerate() {
             let link_path = format!("{item_path}.links[{position}]");
             let id = if let Some(name) = link.as_str() {
+                if !resolve_links {
+                    if !claimed_names.insert(name.to_owned()) {
+                        return Err(invalid(
+                            link_path,
+                            "the link is on another processor already",
+                        ));
+                    }
+                    continue;
+                }
                 names
                     .iter()
                     .position(|given| given.as_str() == name)

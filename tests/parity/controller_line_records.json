@@ -101,5 +101,242 @@
       "ReadoutLine([3, 2], delay_ns=2.5, max_concurrent_tones=2, name='feed', transition=(0, 2), max_instructions=16, return_delay_ns={3: 0.0, 2: 15.0})",
       "ReadoutLine([4, 5], return_delay_ns=8.0)"
     ]
+  },
+  "readout_role": {
+    "explicit": {
+      "qudits": [
+        1,
+        0
+      ],
+      "name": "feed",
+      "max_concurrent_tones": 2,
+      "broadcast": false,
+      "frequency_hz": null,
+      "max_slew_per_ns": null,
+      "max_frequency_offset_hz": null,
+      "feedback_from": null,
+      "reaches_moving": false
+    },
+    "record": {
+      "qudits": [
+        1,
+        0
+      ],
+      "max_concurrent_tones": 2,
+      "name": "feed"
+    },
+    "properties": {
+      "broadcast": false,
+      "frequency_hz": null,
+      "amplitude_scale_rad_per_ns": null,
+      "max_slew_per_ns": null,
+      "max_frequency_offset_hz": null,
+      "feedback_from": null,
+      "reaches_moving": false
+    },
+    "rejected": [
+      {
+        "broadcast": true
+      },
+      {
+        "frequency_hz": 5100000000.0
+      },
+      {
+        "amplitude_scale_rad_per_ns": 0.15
+      },
+      {
+        "max_slew_per_ns": 0.3
+      },
+      {
+        "max_frequency_offset_hz": 20000000.0
+      },
+      {
+        "feedback_from": [
+          "feed"
+        ]
+      },
+      {
+        "reaches_moving": true
+      }
+    ]
+  },
+  "missing_names": [
+    {
+      "control": {
+        "controllers": [
+          {
+            "drive_lines": [
+              0,
+              1
+            ],
+            "readout_lines": [
+              0,
+              1
+            ]
+          }
+        ]
+      },
+      "carrier": 0,
+      "role": "drive",
+      "name": "absent",
+      "kind": "CompilationError",
+      "code": "control_system",
+      "message": "get_drive_line(): qudit 0 has no drive line named 'absent'; its drive line has no name (get_drive_line(q) takes it); a drive line is named where it is declared, as DriveLine(0, name='absent')"
+    },
+    {
+      "control": {
+        "controllers": [
+          {
+            "drive_lines": [
+              0,
+              1
+            ],
+            "readout_lines": [
+              0,
+              1
+            ]
+          }
+        ]
+      },
+      "carrier": 1,
+      "role": "readout",
+      "name": "absent",
+      "kind": "CompilationError",
+      "code": "control_system",
+      "message": "get_readout_line(): qudit 1 has no readout line named 'absent'; its readout line has no name (get_readout_line(q) takes it); a readout line is named where it is declared, as ReadoutLine(1, name='absent')"
+    },
+    {
+      "control": {
+        "controllers": [
+          {
+            "drive_lines": [
+              {
+                "qudit": 0,
+                "name": "main"
+              },
+              {
+                "qudit": 1,
+                "name": "other"
+              }
+            ],
+            "readout_lines": [
+              0,
+              {
+                "qudit": 1,
+                "name": "feed"
+              }
+            ]
+          }
+        ]
+      },
+      "carrier": 0,
+      "role": "drive",
+      "name": "clock's pulse",
+      "kind": "CompilationError",
+      "code": "control_system",
+      "message": "get_drive_line(): qudit 0 has no drive line named \"clock's pulse\"; its drive lines are named 'main'; the control system's drive lines are named 'main', 'other'"
+    },
+    {
+      "control": {
+        "controllers": [
+          {
+            "drive_lines": [
+              {
+                "qudit": 0,
+                "name": "main"
+              },
+              {
+                "qudit": 1,
+                "name": "other"
+              }
+            ],
+            "readout_lines": [
+              0,
+              {
+                "qudit": 1,
+                "name": "feed"
+              }
+            ]
+          }
+        ]
+      },
+      "carrier": 0,
+      "role": "readout",
+      "name": "missing",
+      "kind": "CompilationError",
+      "code": "control_system",
+      "message": "get_readout_line(): qudit 0 has no readout line named 'missing'; its readout line has no name (get_readout_line(q) takes it); the control system's readout lines are named 'feed'"
+    }
+  ],
+  "unnamed_binding": {
+    "drive": {
+      "kind": "LineKeywordError",
+      "code": "control_system"
+    },
+    "readout": {
+      "kind": "LineKeywordError",
+      "code": "control_system"
+    }
+  },
+  "authored_move_lines": {
+    "controllers": [
+      {
+        "clock_ghz": 1.0,
+        "drive_lines": [
+          0,
+          1
+        ],
+        "readout_lines": [
+          0,
+          1
+        ]
+      },
+      {
+        "clock_ghz": 1.0,
+        "drive_lines": [
+          2,
+          3
+        ],
+        "readout_lines": [
+          2,
+          3
+        ]
+      }
+    ],
+    "extra_site": [
+      20.0,
+      0.0
+    ],
+    "target_rows": [
+      {
+        "index": 0,
+        "name": "park",
+        "controller": 0,
+        "requires_python_rules": true
+      },
+      {
+        "index": 1,
+        "name": null,
+        "controller": 1,
+        "requires_python_rules": true
+      },
+      {
+        "index": 2,
+        "name": "tweezers",
+        "controller": 1,
+        "requires_python_rules": true
+      }
+    ],
+    "moves": [
+      [
+        0,
+        14
+      ],
+      [
+        14,
+        2
+      ]
+    ],
+    "file_rejection": "control_system.controllers[1].move_lines[0]"
   }
 }

@@ -14,6 +14,7 @@ fn system_definition_diagnostic_display_matches_python() {
         path: "controllers[0].drives".into(),
         kind: ProblemKind::Invalid,
         message: "no drives are assigned".into(),
+        value: None,
         fix: Some("assign a drive line".into()),
     };
     let many = (0..13)
@@ -25,6 +26,7 @@ fn system_definition_diagnostic_display_matches_python() {
             },
             kind: ProblemKind::Invalid,
             message: format!("invalid line Ω{index}"),
+            value: None,
             fix: None,
         })
         .collect();

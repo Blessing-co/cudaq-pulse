@@ -7,10 +7,10 @@ use std::{
     fmt,
 };
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de};
 use serde_json::{Value, json};
 
-use super::{Condition, ControllerEvent, ControllerProgram, EventKind};
+use super::{Condition, ControllerLine, EventKind, Tone};
 use crate::backends::{FORMAT, STRUCTURED_FORMAT};
 
 mod lines;
@@ -26,7 +26,7 @@ pub enum UnrollError {
     Invalid(&'static str),
     /// This kind of structured program is outside the standalone converter's scope.
     Unsupported(&'static str),
-    /// The typed controller reader rejected the input.
+    /// A controller document field could not be decoded.
     Decode(serde_json::Error),
     /// Expansion would exceed the requested number of output events.
     EventLimit(usize),
@@ -55,13 +55,17 @@ impl std::error::Error for UnrollError {
 }
 
 /// Expand a concrete /2 program with fixed-period loops on drive and readout lines.
+/// Event times and loop periods can include fractional cycles.
 /// Shared lines expand into separate flat handles for the carriers used by the
 /// program. Sample tables use whole samples per program cycle.
 /// Measurement and classical answer references are renumbered for each
 /// iteration in branches, waveforms, and frame changes. Variable waits keep
 /// their segment placement and phase steps are applied in program order.
+/// Only the concrete event tree is expanded. Embedded definitions and bindings
+/// are omitted from the flat result, which retains symbolic provenance.
 ///
 /// `max_events` bounds expansion. A /1 input is returned as a copy.
+#[doc = include_str!("../python_links/export/unroll.md")]
 pub fn unroll(program: &Value, max_events: usize) -> Result<Value, UnrollError> {
     match program["format"].as_str() {
         Some(FORMAT) => return Ok(program.clone()),
@@ -75,33 +79,36 @@ pub fn unroll(program: &Value, max_events: usize) -> Result<Value, UnrollError> 
     let source = program
         .as_object()
         .ok_or(UnrollError::Invalid("expected a controller document"))?;
-    let decoded: ControllerProgram =
-        ControllerProgram::deserialize(program).map_err(UnrollError::Decode)?;
+    let decoded = Program::deserialize(program).map_err(UnrollError::Decode)?;
     let lines = FlatLines::new(&decoded, program)?;
-    if !decoded.programs.is_empty() || !decoded.bindings.is_empty() {
-        return Err(UnrollError::Unsupported(
-            "embedded program definitions or bindings",
-        ));
-    }
-    let sample_rate = if program.get("samples").is_some() {
-        if !matches!(
-            crate::system::controller_ratio(decoded.sample_rate_ghz, decoded.clock_ghz),
-            Some([_, 1])
-        ) {
+    let sample_rate = if source.contains_key("samples") {
+        source
+            .get("sample_rate_ghz")
+            .cloned()
+            .ok_or(UnrollError::Invalid("missing sample rate"))?
+    } else {
+        Value::Null
+    };
+    if !sample_rate.is_null() {
+        let rate = sample_rate
+            .as_f64()
+            .ok_or(UnrollError::Invalid("invalid sample rate"))?;
+        let clock = program["clock_ghz"]
+            .as_f64()
+            .ok_or(UnrollError::Invalid("invalid program clock"))?;
+        if !matches!(crate::system::controller_ratio(rate, clock), Some([_, 1])) {
             return Err(UnrollError::Invalid(
                 "format /1 samples at a whole multiple of the program clock",
             ));
         }
-        program["sample_rate_ghz"].clone()
-    } else {
-        Value::Null
-    };
+    }
     let samples = program
         .get("samples")
         .filter(|samples| !samples.is_null())
         .map(array)
         .transpose()?;
-    if samples.is_some_and(|samples| samples.len() != decoded.waveforms.len()) {
+    let raw_waveforms = array(&program["waveforms"])?;
+    if samples.is_some_and(|samples| samples.len() != raw_waveforms.len()) {
         return Err(UnrollError::Invalid(
             "sample table does not match the waveform table",
         ));
@@ -112,13 +119,11 @@ pub fn unroll(program: &Value, max_events: usize) -> Result<Value, UnrollError> 
     if count > max_events {
         return Err(UnrollError::EventLimit(max_events));
     }
-    let waveforms = array(&program["waveforms"])?
+    let waveforms = raw_waveforms
         .iter()
-        .zip(&decoded.waveforms)
         .enumerate()
-        .map(|(index, (raw, waveform))| {
+        .map(|(index, waveform)| {
             FlatWaveform::new(
-                raw,
                 waveform,
                 samples
                     .map(|table| &table[index])
@@ -131,7 +136,7 @@ pub fn unroll(program: &Value, max_events: usize) -> Result<Value, UnrollError> 
         lines,
         stack: Vec::new(),
         latest: vec![None; next_id],
-        segment_count: decoded.segments.len().max(1),
+        segment_count: program["segments"].as_array().map(|rows| rows.len().max(1)),
         branches: BTreeMap::new(),
         events: Vec::new(),
     };
@@ -139,7 +144,7 @@ pub fn unroll(program: &Value, max_events: usize) -> Result<Value, UnrollError> 
         .events
         .try_reserve_exact(count)
         .map_err(|_| UnrollError::EventLimit(max_events))?;
-    state.expand(&nodes, 0)?;
+    state.expand(&nodes, Shift::Whole(0))?;
 
     let mut flat: serde_json::Map<String, Value> = source
         .iter()
@@ -151,6 +156,7 @@ pub fn unroll(program: &Value, max_events: usize) -> Result<Value, UnrollError> 
                     | "bindings"
                     | "waveforms"
                     | "samples"
+                    | "sample_rate_ghz"
                     | "parameters"
                     | "lines"
                     | "events"
@@ -163,10 +169,9 @@ pub fn unroll(program: &Value, max_events: usize) -> Result<Value, UnrollError> 
         .cloned()
         .ok_or(UnrollError::Invalid("missing controller"))?;
     if let Some(limits) = controller.as_object_mut()
-        && limits
-            .get("processors")
-            .and_then(Value::as_array)
-            .is_some_and(Vec::is_empty)
+        && limits.get("processors").is_some_and(|processors| {
+            processors.is_null() || processors.as_array().is_some_and(Vec::is_empty)
+        })
     {
         limits.remove("processors");
     }
@@ -206,7 +211,9 @@ pub fn unroll(program: &Value, max_events: usize) -> Result<Value, UnrollError> 
     }
     flat.insert("format".into(), json!(FORMAT));
     flat.insert("limits".into(), controller);
-    flat.insert("sample_rate_ghz".into(), sample_rate);
+    if source.contains_key("schedule") {
+        flat.insert("sample_rate_ghz".into(), sample_rate);
+    }
     flat.insert("lines".into(), Value::Array(state.lines.rows));
     flat.insert("events".into(), Value::Array(state.events));
     Ok(Value::Object(flat))
@@ -219,9 +226,45 @@ fn array(value: &Value) -> Result<&[Value], UnrollError> {
         .ok_or(UnrollError::Invalid("expected an array"))
 }
 
+// Decode only the fields the standalone converter uses. The rest of the
+// controller document is forwarded or dropped according to the flat format.
+#[derive(Deserialize)]
+struct Program {
+    lines: Vec<ControllerLine>,
+    events: Vec<Event>,
+}
+
+#[derive(Deserialize)]
+struct Event {
+    kind: EventKind,
+    line: Option<usize>,
+    tone_slot: Option<usize>,
+    #[serde(default)]
+    lines: Vec<usize>,
+    #[serde(default)]
+    qudits: Vec<i64>,
+    start_cycles: Option<Cycle>,
+    duration_cycles: Option<Cycle>,
+    segment: Option<usize>,
+    period_cycles: Option<Cycle>,
+    trips: Option<i64>,
+    waveform: Option<usize>,
+    function: Option<String>,
+    link: Option<i64>,
+    wait: Option<String>,
+    #[serde(default)]
+    iteration: Vec<Option<i64>>,
+    #[serde(default)]
+    body: Vec<Self>,
+    #[serde(default)]
+    tones: Vec<Tone>,
+    #[serde(default)]
+    conditions: Vec<Condition>,
+}
+
 struct Node<'a> {
     id: usize,
-    event: &'a ControllerEvent,
+    event: &'a Event,
     wire: &'a Value,
     body: Vec<Self>,
     count: usize,
@@ -229,7 +272,7 @@ struct Node<'a> {
 }
 
 fn number<'a>(
-    decoded: &'a [ControllerEvent],
+    decoded: &'a [Event],
     wire: &'a [Value],
     next_id: &mut usize,
 ) -> Result<Vec<Node<'a>>, UnrollError> {
@@ -283,23 +326,122 @@ struct Round<'a> {
     conditions: &'a [Condition],
 }
 
+#[derive(Clone, Copy)]
+enum Cycle {
+    Whole(i64),
+    Fractional(f64),
+}
+
+impl<'de> Deserialize<'de> for Cycle {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let number = serde_json::Number::deserialize(deserializer)?;
+        if let Some(whole) = number.as_i64() {
+            Ok(Self::Whole(whole))
+        } else if number.is_f64()
+            && let Some(fractional) = number.as_f64().filter(|value| value.is_finite())
+        {
+            Ok(Self::Fractional(fractional))
+        } else {
+            Err(de::Error::custom(
+                "cycle coordinate is outside the supported range",
+            ))
+        }
+    }
+}
+
+impl Cycle {
+    fn add(self, cycles: Self) -> Result<Self, UnrollError> {
+        match (self, cycles) {
+            (Self::Whole(start), Self::Whole(cycles)) => start
+                .checked_add(cycles)
+                .map(Self::Whole)
+                .ok_or_else(invalid_time),
+            (start, cycles) => Ok(Self::Fractional(start.as_f64() + cycles.as_f64())),
+        }
+    }
+
+    fn as_f64(self) -> f64 {
+        match self {
+            Self::Whole(cycles) => cycles as f64,
+            Self::Fractional(cycles) => cycles,
+        }
+    }
+
+    fn json(self) -> Result<Value, UnrollError> {
+        let number = match self {
+            Self::Whole(cycles) => cycles.into(),
+            Self::Fractional(cycles) => {
+                serde_json::Number::from_f64(cycles).ok_or_else(invalid_time)?
+            }
+        };
+        Ok(Value::Number(number))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Shift {
+    Whole(i64),
+    Fractional { high: f64, low: f64 },
+}
+
+impl Shift {
+    fn advance(self, period: Cycle, offset: i64) -> Result<Self, UnrollError> {
+        let increment = match period {
+            Cycle::Whole(period) => {
+                let cycles = period.checked_mul(offset).ok_or_else(invalid_time)?;
+                if let Self::Whole(start) = self {
+                    return start
+                        .checked_add(cycles)
+                        .map(Self::Whole)
+                        .ok_or_else(invalid_time);
+                }
+                cycles as f64
+            }
+            Cycle::Fractional(period) => period * offset as f64,
+        };
+        let (high, low) = match self {
+            Self::Whole(start) => (start as f64, 0.0),
+            Self::Fractional { high, low } => (high, low),
+        };
+        let total = high + increment;
+        // Accumulate each loop's offset with the same compensation as Python's sum.
+        let residual = if high.abs() >= increment.abs() {
+            (high - total) + increment
+        } else {
+            (increment - total) + high
+        };
+        Ok(Self::Fractional {
+            high: total,
+            low: low + residual,
+        })
+    }
+
+    fn place(self, start: Cycle) -> Result<Cycle, UnrollError> {
+        match self {
+            Self::Whole(shift) => start.add(Cycle::Whole(shift)),
+            Self::Fractional { high, low } => start.add(Cycle::Fractional(high + low)),
+        }
+    }
+}
+
 struct Expansion<'a> {
     waveforms: Vec<FlatWaveform<'a>>,
     lines: FlatLines,
     stack: Vec<Round<'a>>,
     latest: Vec<Option<(EventKind, usize)>>,
-    segment_count: usize,
+    segment_count: Option<usize>,
     branches: BTreeMap<(usize, Vec<usize>), usize>,
     events: Vec<Value>,
 }
 
 impl<'a> Expansion<'a> {
-    fn expand(&mut self, nodes: &[Node<'a>], shift: i64) -> Result<(), UnrollError> {
+    fn expand(&mut self, nodes: &[Node<'a>], shift: Shift) -> Result<(), UnrollError> {
         for node in nodes.iter().filter(|node| node.count != 0) {
             if node.event.kind == EventKind::Loop {
-                let period = node.event.period_cycles.ok_or(UnrollError::Unsupported(
-                    "loops without a fixed integer period",
-                ))?;
+                let period = node
+                    .event
+                    .period_cycles
+                    .ok_or(UnrollError::Unsupported("loops without a fixed period"))?;
                 let first = node
                     .wire
                     .get("first_iteration")
@@ -307,10 +449,7 @@ impl<'a> Expansion<'a> {
                     .ok_or(UnrollError::Invalid("invalid first loop iteration"))?;
                 for offset in 0..node.trips {
                     let count = i64::try_from(offset).map_err(|_| invalid_time())?;
-                    let at = period
-                        .checked_mul(count)
-                        .and_then(|by| shift.checked_add(by))
-                        .ok_or_else(invalid_time)?;
+                    let at = shift.advance(period, count)?;
                     let iteration = first.checked_add(count).ok_or_else(invalid_time)?;
                     self.stack.push(Round {
                         depth: node.event.iteration.len(),
@@ -378,7 +517,7 @@ impl<'a> Expansion<'a> {
             .collect()
     }
 
-    fn frame_updates(&mut self, wire: &Value, shift: i64) -> Result<Value, UnrollError> {
+    fn frame_updates(&mut self, wire: &Value, shift: Shift) -> Result<Value, UnrollError> {
         let updates = array(wire)?
             .iter()
             .map(|update| {
@@ -388,16 +527,10 @@ impl<'a> Expansion<'a> {
                 } else {
                     Vec::<Condition>::deserialize(raw_conditions).map_err(UnrollError::Decode)?
                 };
-                let start = &update["start_cycles"];
-                let start = if start.is_null() {
-                    Value::Null
-                } else {
-                    let at = start
-                        .as_i64()
-                        .and_then(|start| start.checked_add(shift))
-                        .ok_or_else(invalid_time)?;
-                    json!(at)
-                };
+                let start = Option::<Cycle>::deserialize(&update["start_cycles"])
+                    .map_err(UnrollError::Decode)?
+                    .map(|start| shift.place(start)?.json())
+                    .transpose()?;
                 let mut flat = json!({
                     "id": update["id"], "op": update["op"], "start_cycles": start,
                     "value": self.expression(&update["value"])?,
@@ -418,7 +551,7 @@ impl<'a> Expansion<'a> {
             .map(|entry| {
                 let mut frame = entry.clone();
                 if let Some(updates) = entry.get("frame_updates") {
-                    frame["frame_updates"] = self.frame_updates(updates, 0)?;
+                    frame["frame_updates"] = self.frame_updates(updates, Shift::Whole(0))?;
                 }
                 Ok(frame)
             })
@@ -491,13 +624,13 @@ impl<'a> Expansion<'a> {
         }
         usize::try_from(segment)
             .ok()
-            .filter(|&segment| segment < self.segment_count)
+            .filter(|&segment| self.segment_count.is_none_or(|count| segment < count))
             .ok_or(UnrollError::Invalid(
                 "event refers to an unknown timing segment",
             ))
     }
 
-    fn event(&mut self, node: &Node<'_>, shift: i64) -> Result<(), UnrollError> {
+    fn event(&mut self, node: &Node<'_>, shift: Shift) -> Result<(), UnrollError> {
         let event = node.event;
         let wire = node.wire;
         let kind = match event.kind {
@@ -512,12 +645,15 @@ impl<'a> Expansion<'a> {
         };
         let start = event
             .start_cycles
-            .map(|start| start.checked_add(shift).ok_or_else(invalid_time))
+            .map(|start| shift.place(start))
             .transpose()?;
         let end = start
             .zip(event.duration_cycles)
-            .map(|(start, duration)| start.checked_add(duration).ok_or_else(invalid_time))
+            .map(|(start, duration)| start.add(duration))
             .transpose()?;
+        let start = start.map(Cycle::json).transpose()?;
+        let end = end.map(Cycle::json).transpose()?;
+        let duration = event.duration_cycles.map(Cycle::json).transpose()?;
         let mut iteration = event.iteration.clone();
         for round in &self.stack {
             *iteration.get_mut(round.depth).ok_or(UnrollError::Invalid(
@@ -548,14 +684,14 @@ impl<'a> Expansion<'a> {
         };
         let mut flat = json!({
             "index": self.events.len(), "kind": kind, "line": line, "qudit": qudit,
-            "start_cycles": start, "duration_cycles": event.duration_cycles,
+            "start_cycles": start, "duration_cycles": duration,
             "end_cycles": end, "iteration": iteration, "segment": self.segment(node)?,
             "conditions": self.conditions(&event.conditions, &wire["conditions"])?,
         });
         if let Some(length) = wire.get("length") {
             flat["length"] = self.expression(length)?;
-            flat["min_cycles"] = json!(event.min_cycles);
-            flat["max_cycles"] = json!(event.max_cycles);
+            flat["min_cycles"] = wire["min_cycles"].clone();
+            flat["max_cycles"] = wire["max_cycles"].clone();
         }
         if let Some(operands) = wire.get("operands") {
             let operands = array(operands)?
@@ -586,7 +722,7 @@ impl<'a> Expansion<'a> {
                     .as_deref()
                     .ok_or(UnrollError::Invalid("classical answer has no wait mode"))?;
                 flat["wait"] = json!(wait);
-                flat["timeout_ns"] = json!(event.timeout_ns);
+                flat["timeout_ns"] = wire["timeout_ns"].clone();
             }
         }
         if let Some(tone) = wire.get("tone") {
@@ -621,12 +757,12 @@ impl<'a> Expansion<'a> {
                 .zip(&tone.phase_step_rad)
                 .filter_map(|(round, step)| step.map(|step| round.offset as f64 * step))
                 .sum::<f64>();
-            let phase = tone
-                .phase_rad
-                .map(|phase| stepped_phase(phase, steps))
-                .transpose()?;
-            flat["frequency_hz"] = json!(tone.frequency_hz);
-            flat["phase_rad"] = json!(phase);
+            let raw_tone = &wire["tones"][0];
+            flat["frequency_hz"] = raw_tone["frequency_hz"].clone();
+            flat["phase_rad"] = match tone.phase_rad {
+                Some(phase) if steps != 0.0 => json!(stepped_phase(phase, steps)?),
+                _ => raw_tone["phase_rad"].clone(),
+            };
             if event.kind == EventKind::ToneUpdate {
                 flat["op"] = wire["op"].clone();
                 flat["value"] = self.expression(&wire["value"])?;

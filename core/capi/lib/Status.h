@@ -6,6 +6,7 @@
 
 #include "Errors.h"
 #include "cudaq-pulse-c/types.h"
+#include "cudaq-pulse/Analysis/DiagnosticCode.h"
 
 #include <stdexcept>
 #include <utility>
@@ -34,6 +35,22 @@ cqp_status protect(F &&call) noexcept {
   } catch (const PackedValueError &error) {
     return setError(CQP_ERR_PACKED, error.what(), packedCode(error.failure),
                     static_cast<int64_t>(error.word));
+  } catch (const PassError &error) {
+    switch (error.failure) {
+    case PassFailure::Other:
+      return setError(CQP_ERR_INTERNAL, error.what(), CQP_CODE_OTHER,
+                      error.word);
+    case PassFailure::Timing:
+      return setError(CQP_ERR_TIMING, error.what(), CQP_CODE_TIMING,
+                      error.word);
+    case PassFailure::ScheduleBlock:
+      return setError(CQP_ERR_COMPILATION, error.what(),
+                      CQP_CODE_SCHEDULE_BLOCK, error.word);
+    case PassFailure::ControlSystem:
+      return setError(CQP_ERR_COMPILATION, error.what(),
+                      CQP_CODE_CONTROL_SYSTEM, error.word);
+    }
+    return setError(CQP_ERR_INTERNAL, error.what(), CQP_CODE_OTHER, error.word);
   } catch (const InvalidValue &error) {
     return setError(CQP_ERR_INVALID_VALUE, error.what(),
                     CQP_CODE_WRONG_ARGUMENT);
@@ -45,9 +62,12 @@ cqp_status protect(F &&call) noexcept {
                     CQP_CODE_WRONG_ARGUMENT);
   } catch (const ProgramLimitError &error) {
     return setError(CQP_ERR_COMPILATION, error.what(), CQP_CODE_LIMIT_EXCEEDED);
+  } catch (const ControlSystemAlignmentError &error) {
+    return setError(CQP_ERR_CONTROLLER_LIMIT, error.what(),
+                    CQP_CODE_CONTROL_SYSTEM);
   } catch (const ControllerLimitError &error) {
     return setError(CQP_ERR_CONTROLLER_LIMIT, error.what(),
-                    CQP_CODE_LIMIT_EXCEEDED);
+                    CQP_CODE_CONTROLLER_LIMIT);
   } catch (const KernelRefused &error) {
     return setError(CQP_ERR_COMPILATION, error.what());
   } catch (const Refused &error) {

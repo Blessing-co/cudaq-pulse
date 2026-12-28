@@ -22,6 +22,13 @@ inline bool hasFluxTunings(const cqp_cpu_program_options &options) {
   return options.size >= fluxSize && options.flux_tuning_count;
 }
 
+inline bool hasPairControlCallbacks(const cqp_cpu_program_options &options) {
+  constexpr auto size =
+      offsetof(cqp_cpu_program_options, pair_control_callback_count) +
+      sizeof(options.pair_control_callback_count);
+  return options.size >= size && options.pair_control_callback_count;
+}
+
 void applySimulationOptions(mlir::ModuleOp module,
                             const cqp_cpu_program_options &options);
 

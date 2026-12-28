@@ -10,6 +10,7 @@ import math
 import re
 import struct
 import time
+from contextlib import closing
 from pathlib import Path
 
 import cudaq_pulse as pulse
@@ -531,10 +532,32 @@ def test_serve_udp_matches_the_shared_loopback_packets_and_stops():
         return float(sum(bits))
 
     handlers = {one.name: exact, next_wait.name: by_base}
+    exchange = next(case for case in fixture["exchanges"] if case["case"] == "compiled_name")
+    request = bytes.fromhex(exchange["request"])
+    answer = bytes.fromhex(exchange["response"])
+    assert keys[one.name] != classical.dispatch_key(one.name)
+    in_process = emulation.InProcess([one, wide], handlers, dispatch_keys=keys)
+    reply, service_ns = in_process.call(function=one, request=request)
+    assert reply == answer
+    assert service_ns >= 0.0
+    in_process.close()
+    in_process.close()
+    assert in_process.call(function=one, request=request)[0] == answer
+
     thread, address, stop = emulation.serve_udp(
         [one, wide], handlers, slot_bytes=128, dispatch_keys=keys
     )
     try:
+        with closing(emulation.UdpChannel(address, slot_bytes=128)) as channel:
+            reply, service_ns = channel.call(function=one, request=request)
+            assert reply == answer
+            assert service_ns >= 0.0
+            local = channel._sock.getsockname()
+            channel.close()
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as released:
+                released.bind(local)
+            with pytest.raises(OSError):
+                channel.call(function=one, request=request)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
             client.settimeout(2.0)
             for case in fixture["exchanges"]:
@@ -556,6 +579,19 @@ def test_serve_udp_matches_the_shared_loopback_packets_and_stops():
     assert not thread.is_alive()
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as released:
         released.bind(address)
+
+
+def test_emulation_result_uses_the_shared_explicit_wall_times():
+    reference = Path(__file__).parents[1] / "parity" / "emulation_udp.json"
+    fixture = json.loads(reference.read_bytes())
+    call = emulation.CallTrace("next_wait__1", 0.0, 10.0, 20.0, True, ([1],), 400.0)
+    for case in fixture["wall_times"]:
+        result = emulation.EmulationResult(
+            calls=[[call] * count for count in case["call_counts"]], wall_s=case["wall_s"]
+        )
+        assert result.wall_s == case["wall_s"]
+        expected = case["calls_per_second"]
+        assert result.calls_per_second == (math.inf if expected is None else expected)
 
 
 def _slot_server(function, handler, slot_bytes=256, service_ns=None):

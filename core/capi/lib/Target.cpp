@@ -3,6 +3,7 @@
 
 #include "cudaq-pulse-c/capabilities.h"
 
+#include "AbiSize.h"
 #include "ControlSystemAttributes.h"
 #include "Handle.h"
 #include "Status.h"
@@ -57,6 +58,8 @@ ControlControllerInput controller(const cqp_control_controller_input &row) {
 ControlSystemInputs options(const cqp_control_system_input &input) {
   constexpr size_t baseSize =
       offsetof(cqp_control_system_input, unclocked_alignment_tolerances);
+  constexpr size_t alignmentSize =
+      baseSize + sizeof(input.unclocked_alignment_tolerances);
   if (input.size < baseSize ||
       input.version != CQP_CONTROL_SYSTEM_INPUT_VERSION)
     throw capi::AbiError("unsupported control-system input size or version");
@@ -92,7 +95,7 @@ ControlSystemInputs options(const cqp_control_system_input &input) {
          row.start_uncertainty_ns, row.slots, row.slot_bytes,
          (row.flags & CQP_CONTROL_PER_CONTROLLER_LINK) != 0, text(row.name)});
   }
-  if (input.size >= sizeof(input)) {
+  if (input.size >= alignmentSize) {
     auto alignment = input.unclocked_alignment_tolerances;
     auto values = array(alignment.data, alignment.size, "alignment tolerances");
     out.unclockedAlignmentTolerances.emplace();
@@ -125,7 +128,9 @@ cqp_status cqp_control_system_attributes_with_capabilities(
     if (!module || !control || !capabilities)
       throw std::invalid_argument(
           "module, control-system input and capabilities must be provided");
-    if (capabilities->size < sizeof(*capabilities))
+    if (capabilities->size <
+        CQP_ABI_SIZE_THROUGH(cqp_control_capabilities_input,
+                             outcome_forwarding_refusal_count))
       throw capi::AbiError("unsupported control capability input size");
     auto facts = options(*control);
     auto &refusals = facts.outcomeForwardingRefusals.emplace();

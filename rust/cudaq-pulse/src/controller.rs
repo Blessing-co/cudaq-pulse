@@ -5,6 +5,7 @@
 
 pub(crate) mod acquisition;
 mod coupling;
+mod description;
 pub(crate) mod file;
 mod function_cost;
 mod line_display;
@@ -21,27 +22,109 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::{ControllerLimits, Error, Scheduled, compiler::ConfiguredControllerLimitReport};
+
 pub use coupling::{CouplingLine, CouplingLineOptions};
+pub use description::{
+    ControllerDescription, ControllerDescriptionError, ControllerDescriptionProblem,
+    ControllerWiring, installed_descriptions, load_controller,
+};
 pub use function_cost::FunctionCost;
+pub(crate) use lines::readout_drive_field_default;
 pub use lines::{
     DriveLine, DriveLineOptions, LineError, LineOptions, ReadoutLine, ReadoutReturnDelay,
     ReadoutSource,
 };
 pub use motion::MoveLine;
 pub use operation_cost::{OpClass, OpCounts, OpCycles};
-pub use processor::{Processor, ProcessorError, ProcessorLink};
+pub use processor::{Processor, ProcessorError, ProcessorLink, StandaloneFunctionUsage};
 pub use settings::{Capability, ControllerSettings, PeerLatency};
 pub use update_bus::{UpdateBus, UpdateBusError};
 pub(crate) use usage::report_usage;
 pub use usage::{
     ControllerProcessors, ControllerUsage, FunctionUsage, LimitExceeded, LinkUsage,
     ObservedFunctionCost, OperationObservations, ProcessorStaticLimits, ProcessorTrafficLimits,
-    ProcessorUsage, StaticFunctionCost, StaticProcessorCost,
+    ProcessorUsage, StaticFunctionCost, StaticProcessorCost, UsageReport,
 };
 mod pulse_length;
 mod shot_display;
-pub(crate) use pulse_length::{MinimumPulseLimit, check_pulse_lengths, minimum_pulse_events};
-pub use pulse_length::{MinimumPulseReport, MinimumPulseViolation, minimum_pulse_report};
+pub(crate) use pulse_length::{
+    IndexedPulseLengths, PULSE_LENGTH_SAMPLE_LIMIT, PulseLengthLimits, check_pulse_lengths,
+    pulse_length_events,
+};
+pub use pulse_length::{
+    MinimumPulseReport, MinimumPulseViolation, PulseLengthBound, PulseLengthReport,
+    PulseLengthViolation, minimum_pulse_report,
+};
+
+pub(crate) fn limit_error(violations: Vec<String>, system: bool) -> Error {
+    if system {
+        Error::ControlSystemLimit { violations }
+    } else {
+        Error::ControllerLimit { violations }
+    }
+}
+
+pub(crate) fn write_limit_error<'a>(
+    f: &mut fmt::Formatter<'_>,
+    system: bool,
+    violations: impl IntoIterator<Item = &'a String>,
+    count: u64,
+) -> fmt::Result {
+    const SHOWN: u64 = 10;
+    f.write_str(if system {
+        "the program does not fit the control system:\n  "
+    } else {
+        "the program exceeds the controller's limits:\n  "
+    })?;
+    for (index, message) in violations.into_iter().take(SHOWN as usize).enumerate() {
+        if index != 0 {
+            f.write_str("\n  ")?;
+        }
+        f.write_str(message)?;
+    }
+    if count > SHOWN {
+        write!(f, "\n  ... and {} more", count - SHOWN)?;
+    }
+    Ok(())
+}
+
+/// Check an already placed schedule against the target or explicit controller limits.
+///
+/// `None` uses the schedule's target configuration. Passing [`ControllerLimits`]
+/// instead checks its supplied limits across the placed schedule, including
+/// the total instruction count when limited. For a split shot, each piece is
+/// checked at its existing placement and its diagnostics are prefixed with its
+/// program index. Pulse-length checks list every detected occurrence through
+/// 10,000 violations and keep a bounded sample above that count. Use
+/// [`ConfiguredControllerLimitReport::violation`] to read any occurrence.
+/// Only violations known for the given placement are reported.
+#[doc = include_str!("python_links/controller/check.md")]
+pub fn check(
+    lowered: &Scheduled,
+    limits: Option<&ControllerLimits<'_>>,
+) -> Result<ConfiguredControllerLimitReport, Error> {
+    let Some(limits) = limits else {
+        return lowered.check_configured_limits_with_pulse_diagnostics(
+            pulse_length::eager_pulse_length_diagnostics,
+        );
+    };
+
+    let programs = lowered.programs();
+    let mut report = ConfiguredControllerLimitReport::default();
+    for (index, program) in programs.iter().enumerate() {
+        let mut pulses = None;
+        let diagnosed = program.check_limits_with_pulse_diagnostics(
+            limits,
+            pulse_length::eager_pulse_length_diagnostics,
+            Some(&mut pulses),
+        )?;
+        let part = (programs.len() > 1).then_some(index);
+        report.index_pulse_lengths(pulses, part);
+        report.add(diagnosed.violations, diagnosed.violation_count, part);
+    }
+    Ok(report)
+}
 
 pub(crate) fn nonnegative_count(value: &Value) -> Option<u64> {
     value.as_u64().or_else(|| {

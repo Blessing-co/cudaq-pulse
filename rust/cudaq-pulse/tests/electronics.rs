@@ -180,11 +180,17 @@ fn a_fractional_sample_clock_uses_whole_cycles_and_whole_samples() {
 
 #[test]
 fn analog_ports_and_digital_wire_ends_keep_their_distinct_roles() {
-    use cudaq_pulse::electronics::{Amplifier, Cable, LineEnd, PortPart, QuantumElement};
+    use cudaq_pulse::electronics::{
+        Amplifier, Attenuator, Cable, LineEnd, Port, PortPart, QuantumElement, WireSource,
+        WireTarget,
+    };
 
     let mut rack = rack();
     let element = QuantumElement::new(0).unwrap();
+    assert_eq!(element.index, 0);
+    assert!(matches!(element.drive(), Port::Drive(0)));
     let readout = element.readout();
+    assert!(matches!(readout, Port::Readout(0)));
     let probe = readout.probe().unwrap();
     assert_eq!(
         MeasurementPoint::try_from(&probe).unwrap(),
@@ -199,6 +205,7 @@ fn analog_ports_and_digital_wire_ends_keep_their_distinct_roles() {
     let read = rack.lines[2].input().unwrap().clone();
     assert!(Line::connect(element.drive(), vec![], read.clone()).is_err());
     let bank = &drive.tones;
+    assert_eq!(bank.count, 4);
     assert_eq!(bank.tone(0).unwrap(), bank.tone(0).unwrap());
     let tone = bank.tone(1).unwrap();
     assert_eq!(tone.index(), Some(1));
@@ -219,21 +226,44 @@ fn analog_ports_and_digital_wire_ends_keep_their_distinct_roles() {
         .unwrap()
     );
     assert!(bank.tone(4).is_err());
-    let stages = vec![
-        Cable {
-            delay_ns: 0.1,
-            loss_db: 3.0,
-            band_hz: Some([0.0, 10e9]),
-        }
-        .into(),
-        Stage::cable(0.2, 4.0),
-        Amplifier {
-            gain_db: 7.0,
-            delay_ns: 0.3,
-            band_hz: None,
-        }
-        .into(),
-    ];
+    let cable = Cable {
+        delay_ns: 0.1,
+        loss_db: 3.0,
+        band_hz: Some([0.0, 10e9]),
+    };
+    assert_eq!(cable.delay_ns, 0.1);
+    assert_eq!(cable.loss_db, 3.0);
+    assert_eq!(cable.band_hz, Some([0.0, 10e9]));
+    let cable_stage = Stage::from(cable);
+    assert_eq!(cable_stage.delay_ns(), 0.1);
+    assert_eq!(cable_stage.gain_db(), -3.0);
+    assert_eq!(cable_stage.band_hz(), cable.band_hz);
+
+    let attenuator = Attenuator {
+        db: 5.0,
+        band_hz: Some([1e9, 6e9]),
+    };
+    assert_eq!(attenuator.db, 5.0);
+    assert_eq!(attenuator.band_hz, Some([1e9, 6e9]));
+    let attenuation = Stage::from(attenuator);
+    assert_eq!(attenuation.delay_ns(), 0.0);
+    assert_eq!(attenuation.gain_db(), -5.0);
+    assert_eq!(attenuation.band_hz(), attenuator.band_hz);
+
+    let amplifier = Amplifier {
+        gain_db: 7.0,
+        delay_ns: 0.3,
+        band_hz: Some([2e9, 8e9]),
+    };
+    assert_eq!(amplifier.gain_db, 7.0);
+    assert_eq!(amplifier.delay_ns, 0.3);
+    assert_eq!(amplifier.band_hz, Some([2e9, 8e9]));
+    let amplification = Stage::from(amplifier);
+    assert_eq!(amplification.gain_db(), amplifier.gain_db);
+    assert_eq!(amplification.delay_ns(), amplifier.delay_ns);
+    assert_eq!(amplification.band_hz(), amplifier.band_hz);
+
+    let stages = vec![cable_stage, Stage::cable(0.2, 4.0), amplification];
     let forward = Line::connect(drive.clone(), stages.clone(), element.drive()).unwrap();
     let reverse = Line::connect(
         drive.clone(),
@@ -246,12 +276,23 @@ fn analog_ports_and_digital_wire_ends_keep_their_distinct_roles() {
     assert_eq!(forward.gain_db(), 0.0);
     assert_eq!(forward.kind(), "drive");
     assert_eq!(forward.element(), 0);
+    assert_eq!(forward.stages().len(), 3);
     assert_eq!(forward.stages()[0].band_hz(), Some([0.0, 10e9]));
     assert!(matches!(forward.source(), LineEnd::Output(found) if Rc::ptr_eq(&found, &drive)));
     assert!(matches!(forward.target(), LineEnd::Element(port) if port == element.drive()));
     assert!(matches!(forward.hardware(), LineEnd::Output(found) if Rc::ptr_eq(&found, &drive)));
-    rack.wires[0].source = read.discriminator.clone().into();
-    rack.wires[0].target = drive.into();
+    let wire = &mut rack.wires[0];
+    assert!(matches!(&wire.source, WireSource::Input(found) if Rc::ptr_eq(found, &read)));
+    assert!(
+        matches!(&wire.target, WireTarget::Sequencer(found) if Rc::ptr_eq(found, &drive.sequencer))
+    );
+    assert_eq!(wire.via.as_deref().unwrap().latency_ns, 10.0);
+    wire.source = read.discriminator.clone().into();
+    wire.target = drive.clone().into();
+    assert!(
+        matches!(&wire.source, WireSource::Discriminator(found) if Rc::ptr_eq(found, &read.discriminator))
+    );
+    assert!(matches!(&wire.target, WireTarget::Output(found) if Rc::ptr_eq(found, &drive)));
     let system = rack.derive().unwrap();
     assert!(
         system

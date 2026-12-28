@@ -68,6 +68,67 @@ pub enum CalibrationPulse {
     FluxCZ(FluxCZ),
 }
 
+/// Replace or remove one calibration in a physical qudit or coupling.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CalibrationEdit {
+    /// Gate whose calibration changes.
+    pub gate: Gate,
+    /// The transition of the calibration. Use `[0, 1]` for the default.
+    pub transition: [usize; 2],
+    /// New pulse settings, or `None` to remove the exact calibration.
+    pub pulse: Option<CalibrationPulse>,
+}
+
+pub(super) fn edit_calibrations(
+    rows: &mut Vec<Calibration>,
+    edits: &[CalibrationEdit],
+    coupling: bool,
+) -> Result<(), SystemError> {
+    const ORDER: [&str; 9] = ["x", "x90", "y", "y90", "z", "s", "t", "readout", "cz"];
+    let rank = |gate: &str, transition| {
+        let position = ORDER
+            .iter()
+            .position(|&name| name == gate)
+            .unwrap_or(ORDER.len());
+        (position, transition)
+    };
+    for &CalibrationEdit {
+        gate,
+        transition: [a, b],
+        pulse,
+    } in edits
+    {
+        if coupling != (gate == Gate::Cz) {
+            return Err(pulse_problem(".gate", "is not a gate of this component"));
+        }
+        if a >= b || i64::try_from(b).is_err() {
+            return Err(pulse_problem(".transition", "invalid transition"));
+        }
+        let name = json!(gate);
+        let name = name.as_str().expect("gates serialize to names");
+        let transition = [a, b];
+        let found = rows
+            .iter()
+            .position(|row| row.gate == name && row.transition.unwrap_or([0, 1]) == transition);
+        if let Some(pulse) = pulse {
+            let updated = Calibration::from_pulse(gate, Some(transition), pulse)?;
+            if let Some(index) = found {
+                rows[index] = updated;
+            } else {
+                let key = rank(name, transition);
+                let index = rows
+                    .iter()
+                    .position(|row| rank(&row.gate, row.transition.unwrap_or([0, 1])) > key)
+                    .unwrap_or(rows.len());
+                rows.insert(index, updated);
+            }
+        } else if let Some(index) = found {
+            rows.remove(index);
+        }
+    }
+    Ok(())
+}
+
 impl Calibration {
     /// Get the published pulse as a typed value. Required fields that are
     /// null in an older system file return `None`.
@@ -165,6 +226,7 @@ fn pulse_problem(suffix: &str, message: &str) -> SystemError {
         path: format!("calibrations[0]{suffix}"),
         kind: ProblemKind::Invalid,
         message: message.into(),
+        value: None,
         fix: None,
     }])
 }

@@ -8,11 +8,15 @@ use std::sync::{
 
 use cudaq_pulse::{
     backends::{
-        Backend, BackendError, BackendRegistry, FORMAT, FlatProgram, GROUP, STRUCTURED_FORMAT,
+        Backend, BackendError, BackendProblem, BackendRegistry, BackendValidator, FORMAT,
+        FlatProgram, GROUP, MissingBackend, STRUCTURED_FORMAT,
     },
-    system::QuantumSystem,
+    system::{Problem, ProblemKind, QuantumSystem},
 };
-use serde_json::Value;
+use serde_json::{Value, json};
+
+const ORACLE: &str =
+    include_str!("../../../tests/parity/fixtures/backend_registry_diagnostics.json");
 
 #[derive(Clone)]
 struct FixtureBackend(&'static str);
@@ -53,15 +57,11 @@ impl Backend for FixtureBackend {
 
 #[test]
 fn backend_registry_diagnostics_match_python() -> Result<(), BackendError> {
-    let oracle: Value = serde_json::from_str(include_str!(
-        "../../../tests/parity/fixtures/backend_registry_diagnostics.json"
-    ))
-    .unwrap();
+    let oracle: Value = serde_json::from_str(ORACLE).unwrap();
     let failure = &oracle["execution"];
-    assert_eq!(
-        BackendError::Execution(failure["message"].as_str().unwrap().into()).to_string(),
-        failure["display"].as_str().unwrap()
-    );
+    let error = BackendError::Execution(failure["message"].as_str().unwrap().into());
+    assert_eq!(error.to_string(), failure["display"].as_str().unwrap());
+    assert_unlocated(&error, failure);
 
     let registry = BackendRegistry::default();
     for case in oracle["invalid_names"].as_array().unwrap() {
@@ -86,6 +86,7 @@ fn backend_registry_diagnostics_match_python() -> Result<(), BackendError> {
             .expect("incompatible backend formats");
         assert!(matches!(error, BackendError::Incompatible(_)));
         assert_eq!(error.to_string(), case["message"].as_str().unwrap());
+        assert_unlocated(&error, case);
     }
     for case in oracle["missing"].as_array().unwrap() {
         let wanted = case["name"].as_str().unwrap();
@@ -102,7 +103,97 @@ fn backend_registry_diagnostics_match_python() -> Result<(), BackendError> {
         assert_eq!(missing.name, wanted);
         assert_eq!(missing.available, registry.available());
         assert_eq!(error.to_string(), case["message"].as_str().unwrap());
+        assert_unlocated(&error, case);
     }
+    Ok(())
+}
+
+fn assert_unlocated(error: &BackendError, case: &Value) {
+    assert_eq!(
+        error.problems().len(),
+        case["problems"].as_array().unwrap().len()
+    );
+    assert_eq!(error.location().is_none(), case["location"].is_null());
+}
+
+fn backend_problem(row: &Value) -> BackendProblem {
+    let mut detail = BackendProblem::from(Problem {
+        kind: ProblemKind::Invalid,
+        message: row["message"].as_str().unwrap().to_owned(),
+        path: row["path"].as_str().unwrap().to_owned(),
+        value: row.get("value").cloned(),
+        fix: row["fix"].as_str().map(str::to_owned),
+    });
+    detail.file = row["file"].as_str().map(Into::into);
+    detail.line = row["line"].as_u64().map(|line| line as usize);
+    detail.column = row["column"].as_u64().map(|column| column as usize);
+    detail.source = row["source"].as_str().map(str::to_owned);
+    detail
+}
+
+#[test]
+fn backend_factory_problems_and_validation_refusals_match_python() -> Result<(), BackendError> {
+    let oracle: Value = serde_json::from_str(ORACLE).unwrap();
+    let reference = &oracle["supplied"];
+    let problems: Vec<_> = reference["metadata"]["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(backend_problem)
+        .collect();
+    let location = backend_problem(&reference["metadata"]["location"]);
+    let registry = BackendRegistry::<FixtureBackend>::default();
+
+    for case in reference["cases"].as_array().unwrap() {
+        let kind = case["kind"].as_str().unwrap().to_owned();
+        let header = case["header"].as_str().unwrap().to_owned();
+        let missing = reference["missing"].as_str().unwrap().to_owned();
+        let reported = problems.clone();
+        let incompatible = kind == "IncompatibleBackendError";
+        registry.register("annotated", move || {
+            let error = match kind.as_str() {
+                "BackendNotFoundError" => BackendError::NotFound(MissingBackend {
+                    name: missing.clone(),
+                    available: Vec::new(),
+                }),
+                "IncompatibleBackendError" => BackendError::Incompatible(header.clone()),
+                "BackendError" => BackendError::Execution(header.clone()),
+                _ => unreachable!("unknown fixture error kind"),
+            };
+            Err(error.with_problems(reported.clone()))
+        })?;
+        let error = registry.get("annotated").err().unwrap();
+        assert_eq!(error.problems(), problems.as_slice());
+        assert_eq!(error.location(), Some(&location));
+        assert_eq!(error.to_string(), case["display"]);
+        assert_eq!(error.is_incompatible(), incompatible);
+
+        if incompatible {
+            let mut validator = BackendValidator::new("fixture");
+            let program = FlatProgram::from_value(json!({
+                "format": FORMAT, "clock_ghz": 2.0, "lines": [], "events": [],
+            }))?;
+            let artifact = validator.check_program::<()>("annotated", &program, Err(error), |_| {
+                panic!("an annotated refusal cannot produce readback")
+            });
+            assert!(artifact.is_none());
+            validator.check_probe("probe", "unsupported format", registry.get("annotated"));
+            let report = validator.finish();
+            let row = &report.rows()[0];
+            assert_eq!(
+                json!([row.status.to_string(), row.name, row.detail]),
+                reference["validation_row"]
+            );
+            assert_eq!(report.rows()[1].status.to_string(), "PASS");
+        }
+    }
+
+    let capped =
+        BackendError::Execution("too many problems".into())
+            .with_problems(vec![problems[0].clone(); 11]);
+    assert_eq!(capped.problems().len(), 11);
+    assert!(capped.location().is_none());
+    assert_eq!(capped.to_string(), reference["capped"]);
     Ok(())
 }
 

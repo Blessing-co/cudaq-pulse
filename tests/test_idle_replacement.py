@@ -61,6 +61,40 @@ def test_replace_idle_takes_only_a_rule():
         pulse.compile(two_lines).replace_idle(echo)
 
 
+@pytest.mark.parametrize("trips", [3, 1_000])
+def test_a_retained_idle_window_reports_its_round_count(trips):
+    @pulse.kernel
+    def handed(a, b, n: int):
+        line = get_drive_line(a)
+        other = get_drive_line(b)
+        for _ in range(n):
+            drive(line, square(40, 0.1))
+            sync(line, other)
+            drive(other, square(80, 0.2))
+            sync(line, other)
+        drive(line, square(40, 0.2))
+
+    rule = pulse.IdleReplacement(None, threshold=80, qudits=[Q[0]])
+    lowered = pulse.compile(handed, unroll_threshold=0).replace_idle(rule).lower(Q[0], Q[1], trips)
+    (window,) = lowered.idle_windows
+    assert (window.start, window.end, window.rounds) == (40, 120, trips)
+    assert window.before.startswith("sync() at line ")
+    assert window.result == "not filled: the rule has no fill"
+
+
+def test_an_authored_drive_wait_is_not_a_replacement_window():
+    @pulse.kernel
+    def held(q):
+        line = get_drive_line(q)
+        drive(line, square(20, 0.25))
+        wait(line, 40)
+
+    rule = pulse.IdleReplacement(None, threshold=40, leading=True, trailing=True)
+    lowered = pulse.compile(held).replace_idle(rule).lower(Q[0])
+    assert not lowered.idle_windows
+    assert str(lowered.idle_windows) == "no idle windows"
+
+
 def test_replace_idle_leaves_the_compiled_kernel_as_it_is():
     compiled = pulse.compile(two_lines)
     idled = compiled.replace_idle(_rule())

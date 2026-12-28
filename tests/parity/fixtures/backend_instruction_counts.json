@@ -1,6 +1,6 @@
 {
   "kind": "ControllerLimitError",
   "code": "controller_limit",
-  "line_diagnostic": "drive line of qudit 0: 8 instructions, as backend 'station' counts them; the line holds at most 7",
+  "diagnostic": "the program does not fit the control system:\n  drive line of qudit 0: 8 instructions, as backend 'station' counts them; the line holds at most 7\n  the program is not split into programs that fit: the controller does not state how many programs one shot runs (Shot.programs_per_shot); nor the time between programs (Shot.program_gap); nor whether a line's tone keeps its phase from one program to the next (Shot.tones_across_programs is not stated), where a tone plays on both sides of a cut",
   "invalid_line": "backend 'station': count_instructions() counts line 9, and the program has 1 lines"
 }

@@ -39,6 +39,7 @@
 // enclosing schedule. Once that is placed, the block's ops are moved to
 // their place in it and the block is inlined.
 
+#include "cudaq-pulse/Analysis/DiagnosticCode.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/Support/CheckedArithmetic.h"
@@ -8941,8 +8942,8 @@ private:
   readyTimes(mlir::OperandRange values,
              llvm::SmallVectorImpl<int64_t> &times) const {
     times.resize_for_overwrite(values.size());
-    for (auto [time, value] : llvm::zip_equal(times, values))
-      time = ready(value);
+    std::transform(values.begin(), values.end(), times.begin(),
+                   [this](mlir::Value value) { return ready(value); });
   }
 
   // ── Outcomes: when the readouts a value comes from are ready ─────────
@@ -9729,9 +9730,8 @@ private:
   /// for the link it is threaded through.
   int64_t operandsReady(mlir::Operation *op) const {
     int64_t time = 0;
-    bool own = ownOrder(op);
     for (mlir::Value operand : op->getOperands())
-      if (!own || !mlir::isa<classical::LinkType>(operand.getType()))
+      if (!mlir::isa<classical::LinkType>(operand.getType()) || !ownOrder(op))
         time = std::max(time, ready(operand));
     return time;
   }
@@ -10553,8 +10553,8 @@ private:
       if (mlir::failed(duration))
         return mlir::failure();
       int64_t t = timelineOf(op);
-      int64_t start =
-          std::max(ready(op->getOperand(0)) + heldFor(op), floorOf(t));
+      const int64_t lineReady = ready(op->getOperand(0));
+      int64_t start = std::max(lineReady + heldFor(op), floorOf(t));
       if constexpr (InRound)
         start = std::max(start, roundFloorOf(op));
       int64_t owner = several() ? controllerOf(op) : kAnyOwner;
@@ -10567,11 +10567,21 @@ private:
       }
       if (holding())
         start = std::max(start, heldFloorOf(op));
-      if (mlir::Value tone = toneOperand(op))
-        start =
-            std::max(start, ready(tone) - lineDelayOf(op, resources, trace));
+      mlir::Value tone = toneOperand(op);
+      int64_t toneReady = 0;
+      if (tone) {
+        toneReady = ready(tone);
+        start = std::max(start, toneReady - lineDelayOf(op, resources, trace));
+      }
+      const bool waitsOnTimeline = classical && variableWait(op);
       if (classical) {
-        start = std::max(start, operandsReady(op));
+        // Requests and answers have already been placed above. The timed
+        // pulse ops have no link operands. Reuse the line and tone times
+        // before their hold or delay, and check any remaining operands.
+        start = std::max({int64_t{0}, start, lineReady, toneReady});
+        for (mlir::Value operand : op->getOperands().drop_front())
+          if (operand != tone)
+            start = std::max(start, ready(operand));
         // An outcome it computes with reaches its controller later than the
         // reader's.
         if (several()) {
@@ -10592,7 +10602,7 @@ private:
         }
         // A variable wait is a barrier: every line of its timeline is done
         // before it.
-        if (variableWait(op))
+        if (waitsOnTimeline)
           start = std::max(start, endOf(t));
       }
       int64_t step = 1;
@@ -10637,7 +10647,7 @@ private:
       if (step > 1)
         start = pulse::LineGrid::roundUp(start, step);
       place(op, start, t, *duration);
-      if (classical && variableWait(op)) {
+      if (waitsOnTimeline) {
         floors[t] = std::max(floors[t], start + *duration);
         if constexpr (Gridded)
           if (controllers.count() > 1)
@@ -17125,20 +17135,23 @@ static mlir::LogicalResult checkBudget(mlir::Operation *root,
                                        int64_t budget, int64_t latency) {
   auto [stretch, unbounded] = stretchIn(root);
   if (unbounded && mlir::isa<classical::WaitOp>(unbounded))
-    return unbounded->emitError()
+    return cudaq_pulse::withFailureCode(unbounded->emitError(),
+                                        cudaq_pulse::PassFailure::Timing)
            << what << " has max_duration_cycles=" << budget
            << ", but it waits for an answer of a blocking classical function, "
               "which has no bound; use latency_mode=\"bounded\" or "
               "\"timeout\", or drop max_duration_cycles";
   if (unbounded)
-    return unbounded->emitError()
+    return cudaq_pulse::withFailureCode(unbounded->emitError(),
+                                        cudaq_pulse::PassFailure::Timing)
            << what << " has max_duration_cycles=" << budget
            << ", but this wait in it has no highest length; bound it with "
               "wait(..., bounds=(lowest, highest)), or drop "
               "max_duration_cycles";
   if (length + stretch <= budget)
     return mlir::success();
-  auto diagnostic = at->emitError()
+  auto diagnostic = cudaq_pulse::withFailureCode(
+                        at->emitError(), cudaq_pulse::PassFailure::Timing)
                     << what << " takes " << (stretch ? "up to " : "")
                     << length + stretch << " cycles";
   if (stretch)
@@ -18727,10 +18740,13 @@ static mlir::LogicalResult scheduleFunction(mlir::func::FuncOp function,
   if (resources.enabled) {
     auto blocks = outermostBlocks(function.getBody());
     if (!blocks.empty())
-      return blocks.front().emitError(
-          "resource-constrained scheduling (rcp, alap_rcp) does not support "
-          "kernels with their own schedule yet; drop schedule= from the "
-          "called kernels, or flatten them with flatten_schedules=True");
+      return cudaq_pulse::withFailureCode(
+          blocks.front().emitError(
+              "resource-constrained scheduling (rcp, alap_rcp) does not "
+              "support "
+              "kernels with their own schedule yet; drop schedule= from the "
+              "called kernels, or flatten them with flatten_schedules=True"),
+          cudaq_pulse::PassFailure::ScheduleBlock);
   }
   mlir::FailureOr<bool> annotated = classical::annotateClassicalCalls(function);
   if (mlir::failed(annotated))

@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::{UnrollError, array};
-use crate::export::{Expression, Waveform, waveform::export_gain};
+use crate::export::{Waveform, waveform::export_gain};
 
 pub(super) struct FlatWaveform<'a> {
     tree: Value,
@@ -15,33 +15,32 @@ pub(super) struct FlatWaveform<'a> {
 }
 
 impl<'a> FlatWaveform<'a> {
-    pub(super) fn new(
-        raw: &Value,
-        waveform: &Waveform,
-        samples: Option<&'a Value>,
-    ) -> Result<Self, UnrollError> {
-        if positional_runtime(waveform) {
-            return Err(UnrollError::Unsupported(
-                "runtime positional waveform arguments",
-            ));
+    pub(super) fn new(raw: &Value, samples: Option<&'a Value>) -> Result<Self, UnrollError> {
+        if raw.is_null() {
+            return Ok(Self {
+                tree: Value::Null,
+                gain: None,
+                samples,
+                runtime: false,
+            });
         }
         let mut tree = raw
             .as_object()
-            .expect("typed waveform is a mapping")
+            .ok_or(UnrollError::Invalid("expected a waveform node"))?
             .clone();
         tree.remove("id");
         tree.remove("shape_id");
         let tree = Value::Object(tree);
         let runtime = has_runtime(&tree);
-        let normalized;
-        let gain_shape = if runtime {
-            let static_tree = project_runtime(&tree, &|_| Ok(None))?;
-            normalized = Waveform::deserialize(&static_tree).map_err(UnrollError::Decode)?;
-            &normalized
+        let static_tree;
+        let gain_tree = if runtime {
+            static_tree = project_runtime(&tree, &|_| Ok(None))?;
+            &static_tree
         } else {
-            waveform
+            &tree
         };
-        let gain = export_gain(gain_shape).map(|[real, imag]| json!({"re": real, "im": imag}));
+        let gain_shape = Waveform::deserialize(gain_tree).map_err(UnrollError::Decode)?;
+        let gain = export_gain(&gain_shape).map(|[real, imag]| json!({"re": real, "im": imag}));
         Ok(Self {
             tree,
             gain,
@@ -60,15 +59,6 @@ impl<'a> FlatWaveform<'a> {
             Ok(self.tree.clone())
         }
     }
-}
-
-fn positional_runtime(waveform: &Waveform) -> bool {
-    waveform
-        .values
-        .iter()
-        .flatten()
-        .any(|value| !matches!(value, Expression::Scalar(_)))
-        || waveform.of.iter().any(positional_runtime)
 }
 
 fn has_runtime(raw: &Value) -> bool {

@@ -3,6 +3,7 @@
 
 #include "cudaq-pulse-c/gpu.h"
 
+#include "AbiSize.h"
 #include "GpuRuntime.h"
 #include "Status.h"
 
@@ -21,6 +22,13 @@ namespace {
 
 std::atomic<pid_t> cudaProcess = 0;
 
+constexpr char kForkedCudaMessage[] =
+    "This process was forked from one that had already initialized CUDA, and "
+    "CUDA cannot be used in a forked child. Start GPU workers with "
+    "multiprocessing's 'spawn' or 'forkserver' method "
+    "(multiprocessing.get_context('spawn')), or fork before the first GPU "
+    "simulation.";
+
 template <typename F>
 F requiredSymbol(const RuntimeLibraries &libraries, const char *name) {
   auto *symbol = libraries.lookup(name);
@@ -30,11 +38,28 @@ F requiredSymbol(const RuntimeLibraries &libraries, const char *name) {
   return reinterpret_cast<F>(symbol);
 }
 
-std::string runtimePath(const cqp_gpu_runtime_options &options) {
+struct SelectedRuntime {
+  std::string path;
+  int32_t cudaMajor = 0;
+};
+
+int32_t configuredCudaMajor(const char *value) {
+  if (value == nullptr)
+    return 0;
+  const std::string_view major(value);
+  if (major == "12")
+    return 12;
+  if (major == "13")
+    return 13;
+  return 0;
+}
+
+SelectedRuntime selectRuntime(const cqp_gpu_runtime_options &options) {
   if (options.library && options.library[0])
-    return options.library;
+    return {options.library};
+  const char *forced = std::getenv("CUDAQ_PULSE_CUDA");
   if (const char *path = std::getenv("CUDM_RUNTIME_LIB"); path && path[0])
-    return path;
+    return {path, configuredCudaMajor(forced)};
   constexpr bool cuda12 =
 #ifdef CQP_BUILT_CUDA12
       true;
@@ -49,18 +74,20 @@ std::string runtimePath(const cqp_gpu_runtime_options &options) {
 #endif
   if (!cuda12 && !cuda13)
     return {};
-  if (const char *major = std::getenv("CUDAQ_PULSE_CUDA"); major && major[0]) {
-    if (std::string_view(major) == "12" && cuda12)
-      return "libcudm-runtime-cu12.so";
-    if (std::string_view(major) == "13" && cuda13)
-      return "libcudm-runtime-cu13.so";
+  if (forced && forced[0]) {
+    const auto major = configuredCudaMajor(forced);
+    if (major == 12 && cuda12)
+      return {"libcudm-runtime-cu12.so", 12};
+    if (major == 13 && cuda13)
+      return {"libcudm-runtime-cu13.so", 13};
     throw std::runtime_error(
         "CUDAQ_PULSE_CUDA must select a CUDA major built into this package");
   }
   if (cuda12 == cuda13)
     throw std::runtime_error(
         "select one CUDA runtime with CUDAQ_PULSE_CUDA or CUDM_RUNTIME_LIB");
-  return cuda12 ? "libcudm-runtime-cu12.so" : "libcudm-runtime-cu13.so";
+  return cuda12 ? SelectedRuntime{"libcudm-runtime-cu12.so", 12}
+                : SelectedRuntime{"libcudm-runtime-cu13.so", 13};
 }
 
 bool inheritedCuda() {
@@ -83,10 +110,13 @@ cqp_gpu_runtime_s::cqp_gpu_runtime_s(std::vector<std::string> paths)
       lastError(requiredSymbol<decltype(lastError)>(
           libraries, "cudm_last_error_message")) {}
 
+bool cqp_gpu_runtime_s::inOwnerProcess() const noexcept {
+  return owner == getpid();
+}
+
 void cqp_gpu_runtime_s::checkProcess() const {
-  if (owner != getpid())
-    throw std::runtime_error("GPU execution is unavailable after a fork from "
-                             "an initialized CUDA process");
+  if (!inOwnerProcess())
+    throw std::runtime_error(kForkedCudaMessage);
 }
 
 std::string cqp_gpu_runtime_s::errorMessage() const {
@@ -97,15 +127,22 @@ std::string cqp_gpu_runtime_s::errorMessage() const {
 cqp_status cqp_gpu_runtime_load(const cqp_gpu_runtime_options *options,
                                 cqp_gpu_runtime *out,
                                 cqp_gpu_runtime_info *info) {
+  constexpr size_t minimum =
+      CQP_ABI_SIZE_THROUGH(cqp_gpu_runtime_info, cudensitymat_version);
   const auto status = capi::protect([&] {
     if (!out || !info)
       throw InvalidValue(
           "GPU runtime load needs an output handle and runtime info");
     *out = nullptr;
-    if (info->size < sizeof(*info))
+    const size_t capacity = info->size;
+    if (capacity < minimum)
       throw capi::AbiError(
           "GPU runtime info is smaller than this ABI requires");
-    *info = {sizeof(*info), CQP_GPU_RUNTIME_OK, 0, 0};
+    const size_t written = std::min(capacity, sizeof(*info));
+    capi::storeSizedOutput<minimum>(
+        info,
+        cqp_gpu_runtime_info{written, CQP_GPU_RUNTIME_OK, 0, 0, nullptr, 0},
+        capacity);
     const cqp_gpu_runtime_options defaults{sizeof(cqp_gpu_runtime_options),
                                            CQP_GPU_RUNTIME_OPTIONS_VERSION,
                                            nullptr,
@@ -114,17 +151,17 @@ cqp_status cqp_gpu_runtime_load(const cqp_gpu_runtime_options *options,
                                            0};
     if (!options)
       options = &defaults;
-    if (options->size < sizeof(*options) ||
+    if (options->size < CQP_ABI_SIZE_THROUGH(cqp_gpu_runtime_options,
+                                             expected_cudensitymat_abi) ||
         options->version != CQP_GPU_RUNTIME_OPTIONS_VERSION)
       throw capi::AbiError("unsupported GPU runtime options layout");
 
     if (inheritedCuda()) {
       info->problem = CQP_GPU_DEVICE_UNAVAILABLE;
-      throw std::runtime_error("GPU execution is unavailable after a fork from "
-                               "an initialized CUDA process");
+      throw std::runtime_error(kForkedCudaMessage);
     }
     info->problem = CQP_GPU_RUNTIME_LOAD_FAILED;
-    auto path = runtimePath(*options);
+    auto [path, cudaMajor] = selectRuntime(*options);
     if (path.empty()) {
       info->problem = CQP_GPU_SUPPORT_NOT_BUILT;
       throw Unsupported("this build has no GPU runtime; specify a CUDA runtime "
@@ -162,16 +199,30 @@ cqp_status cqp_gpu_runtime_load(const cqp_gpu_runtime_options *options,
     info->problem = CQP_GPU_DEVICE_UNAVAILABLE;
     int devices = 0;
     const int status = getCount(&devices);
-    if (status || devices <= 0) {
-      const char *reason = status ? getError(status) : nullptr;
+    if (status != 0) {
+      const char *reason = getError(status);
       throw std::runtime_error(
-          std::string("no usable NVIDIA device: ") +
-          (reason ? reason : "CUDA reported zero devices"));
+          "The cudaq-pulse GPU runtime (" + runtime->paths.back() +
+          ") loaded, but CUDA reports no usable device: cudaGetDeviceCount "
+          "returned error " +
+          std::to_string(status) + " (" +
+          (reason && reason[0] ? reason : "unknown") +
+          "). Check the NVIDIA driver and CUDA_VISIBLE_DEVICES.");
     }
-    *info = {sizeof(*info), CQP_GPU_RUNTIME_OK, devices, version};
+    if (devices <= 0) {
+      throw std::runtime_error(
+          "The cudaq-pulse GPU runtime (" + runtime->paths.back() +
+          ") loaded, but CUDA reports zero devices. Check the NVIDIA driver "
+          "and CUDA_VISIBLE_DEVICES.");
+    }
+    capi::storeSizedOutput<minimum>(
+        info,
+        cqp_gpu_runtime_info{written, CQP_GPU_RUNTIME_OK, devices, version,
+                             runtime->paths.back().c_str(), cudaMajor},
+        capacity);
     *out = runtime.release();
   });
-  if (status == CQP_ERR_INTERNAL && info && info->size >= sizeof(*info) &&
+  if (status == CQP_ERR_INTERNAL && info && info->size >= minimum &&
       info->problem != CQP_GPU_RUNTIME_OK)
     return capi::setError(CQP_ERR_EXECUTION, capi::lastError()->message);
   return status;
@@ -181,6 +232,28 @@ void cqp_gpu_runtime_free(cqp_gpu_runtime runtime) {
   capi::resetError();
   // A child must avoid running a CUDA library destructor inherited from its
   // parent.
-  if (runtime && runtime->owner == getpid())
+  if (runtime && runtime->inOwnerProcess())
     delete runtime;
+}
+
+cqp_status cqp_gpu_runtime_lookup_symbol(cqp_gpu_runtime runtime,
+                                         const char *name, void **out) {
+  capi::resetError();
+  if (!out)
+    return capi::setError(CQP_ERR_INVALID_VALUE,
+                          "GPU runtime symbol lookup requires an output");
+  *out = nullptr;
+  if (!runtime || !name || !name[0])
+    return capi::setError(CQP_ERR_INVALID_VALUE,
+                          "GPU runtime symbol lookup requires a runtime and a "
+                          "non-empty symbol name");
+  if (!runtime->inOwnerProcess())
+    return capi::setError(CQP_ERR_EXECUTION, kForkedCudaMessage, CQP_CODE_NONE);
+  *out = runtime->libraries.lookupLast(name);
+  if (!*out)
+    return capi::setError(CQP_ERR_NOT_FOUND,
+                          "the GPU runtime library has no address for the "
+                          "requested symbol",
+                          CQP_CODE_NONE);
+  return CQP_OK;
 }

@@ -28,6 +28,10 @@
       "gpu": false,
       "print_comments": []
     },
+    "drive_or_acquire": {
+      "gpu": false,
+      "print_comments": []
+    },
     "emit": {
       "gpu": false,
       "print_comments": []
@@ -44,12 +48,12 @@
     "listing_head": {
       "abridged": false,
       "gpu": false,
-      "output": ".chan ch0 drive q0\n.chan ch1.0 readout q0\n.wave w0 40\n.wave w1 200\nset_freq ch0 5000000000\nplay ch0 w0 0.25\nwait 35\nset_freq ch0 5002000000\nshift_phase ch0 2.827433\nplay ch0 w0 0.25"
+      "output": ".chan ch0 drive q0\n.chan ch1.0 readout q0\n.wave w0 40\n.wave w1 200\nset_freq ch0 5000000000\ndrive ch0 w0 0.25\nwait 35\nset_freq ch0 5002000000\nshift_phase ch0 2.827433\ndrive ch0 w0 0.25"
     },
     "listing_tail": {
       "abridged": false,
       "gpu": false,
-      "output": "wait 10\nset_freq ch1.0 5000000000\nacquire ch1.0 w1 0.05 m4\nwait 70\nbranch !m4 end0\nset_freq ch0 5000000000\nshift_phase ch0 0.502655\nplay ch0 w0 0.5\nshift_phase ch0 -0.502655\nend0:"
+      "output": "wait 10\nset_freq ch1.0 5000000000\nacquire ch1.0 w1 0.05 m4\nwait 70\nbranch !m4 end0\nset_freq ch0 5000000000\nshift_phase ch0 0.502655\ndrive ch0 w0 0.5\nshift_phase ch0 -0.502655\nend0:"
     },
     "lower": {
       "gpu": false,
@@ -58,11 +62,7 @@
     "own_program": {
       "abridged": false,
       "gpu": false,
-      "output": "plays as scheduled: True"
-    },
-    "play": {
-      "gpu": false,
-      "print_comments": []
+      "output": "matches schedule: True"
     },
     "qpu": {
       "abridged": false,

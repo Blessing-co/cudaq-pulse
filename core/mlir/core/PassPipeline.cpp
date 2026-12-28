@@ -217,6 +217,12 @@ void configurePassPipeline(
       flush();
       if (!build)
         continue;
+      // The default pipeline needs the verifier and the rewrite stages above.
+      // Construct the same verifier directly without registering every pass.
+      if (name == "pulse-verify" && options.empty()) {
+        pm.addPass(pulse::createPulseVerifyPass());
+        continue;
+      }
       const mlir::PassInfo *info = lookupPass(name);
       if (!info)
         throw std::runtime_error("Unknown pass: " + name.str());

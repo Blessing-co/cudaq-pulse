@@ -119,6 +119,13 @@ CQP_API cqp_status cqp_sample_waveform(const cqp_waveform_input_node *nodes,
                                        int64_t rate_num, int64_t rate_den,
                                        cqp_buffer *out);
 
+/* As cqp_sample_waveform, sampling at (k + at) * rate_den / rate_num
+ * cycles from the start. The offset at is in [0, 1). */
+CQP_API cqp_status cqp_sample_waveform_at(const cqp_waveform_input_node *nodes,
+                                          size_t node_count, int64_t duration,
+                                          int64_t rate_num, int64_t rate_den,
+                                          double at, cqp_buffer *out);
+
 #ifdef __cplusplus
 }
 #endif

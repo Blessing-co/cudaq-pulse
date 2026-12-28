@@ -14,7 +14,7 @@ from cudaq_pulse.quantum_systems.neutral_atom import FluorescenceReadout, Neutra
 from cudaq_pulse.systems import UnknownQuantumSystemError
 
 
-def run():
+def display_fixture():
     directory = Path(__file__).with_name("systems")
     oscillator = json.loads((directory / "oscillator.system.json").read_text())
     oscillator["qudits"][0]["metadata"] = {
@@ -84,14 +84,17 @@ def run():
         "qudit with a shared frequency reference": pulse.QuantumSystem.from_dict(offset).qudits[0],
         "qudit with its own carrier frequency": pulse.QuantumSystem.from_dict(atom).qudits[0],
     }
-    values = {
+    return {
         **{name: str(model) for name, model in cases.items()},
         "qudit handle attributes": {
             name: handle_attributes(qudit) for name, qudit in handle_cases.items()
         },
     }
+
+
+def run():
     Path(__file__).with_name("system_model_display.json").write_text(
-        json.dumps(values, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        json.dumps(display_fixture(), indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
 
 

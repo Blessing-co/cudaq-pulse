@@ -1,15 +1,15 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 
 use super::{Reader, pair};
 use crate::{
-    formatting::PythonFloat,
+    formatting::{PythonFloat, PythonString},
     system::{
-        Coupling, PhysicalQudit, ProblemKind,
+        Coupling, PhysicalQudit, ProblemKind, QuantumSystem,
         tuning::{
             CouplingControl, ExchangeControl, FluxTuning, QuditTuning, SystemCurves, Table,
             TuningError,
@@ -18,6 +18,82 @@ use crate::{
 };
 
 impl Reader {
+    pub(super) fn charge_couplings(
+        &mut self,
+        fields: &Map<String, Value>,
+        system: &mut QuantumSystem,
+    ) {
+        let Some(rows) = fields.get("interactions") else {
+            return;
+        };
+        let mut seen = BTreeSet::new();
+        for (index, row) in self.list(rows, "interactions").iter().enumerate() {
+            let path = format!("interactions[{index}]");
+            let Some(row) = self.object(row, &path) else {
+                continue;
+            };
+            if row.get("kind").and_then(Value::as_str) != Some("charge") {
+                self.invalid(
+                    &format!("{path}.kind"),
+                    "a system file holds interactions of kind 'charge'",
+                );
+                continue;
+            }
+            if !self.keys(row, &path, &["qudits", "kind", "charge_coupling_hz"]) {
+                continue;
+            }
+            let Some(mut key) = row.get("qudits").and_then(pair) else {
+                self.invalid(
+                    &format!("{path}.qudits"),
+                    "is the two qudits of a coupling, as [1, 2]",
+                );
+                continue;
+            };
+            key.sort_unstable();
+            if seen.contains(&key) {
+                self.invalid(&path, "is given twice");
+                continue;
+            }
+            let Some(value) = row.get("charge_coupling_hz") else {
+                self.invalid(&format!("{path}.charge_coupling_hz"), "is missing");
+                continue;
+            };
+            seen.insert(key);
+            let [a, b] = key;
+            if value.is_null() && system.coupling(a, b).is_some() {
+                continue;
+            }
+            let control_path = fields
+                .get("controls")
+                .and_then(Value::as_array)
+                .and_then(|rows| {
+                    rows.iter().position(|control| {
+                        control
+                            .get("qudits")
+                            .and_then(pair)
+                            .is_some_and(|qudits| qudits == [a, b] || qudits == [b, a])
+                    })
+                })
+                .map_or_else(|| path.clone(), |index| format!("controls[{index}]"));
+            let charge_hz = value.as_f64();
+            let shown = match value {
+                Value::String(text) => PythonString(text).to_string(),
+                Value::Bool(true) => "True".into(),
+                Value::Bool(false) => "False".into(),
+                Value::Number(number) if number.is_f64() => {
+                    PythonFloat(charge_hz.expect("a floating-point number")).to_string()
+                }
+                _ => value.to_string(),
+            };
+            match system.validate_charge_coupling(key, charge_hz, shown, &path, &control_path) {
+                Ok(charge) => {
+                    system.tuning_curves.charges.insert(key, charge);
+                }
+                Err(problems) => self.problems.extend(problems),
+            }
+        }
+    }
+
     pub(super) fn tuning_curves(
         &mut self,
         fields: &Map<String, Value>,

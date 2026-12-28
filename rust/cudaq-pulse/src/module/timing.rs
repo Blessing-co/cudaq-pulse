@@ -5,8 +5,8 @@ use std::mem;
 
 use cudaq_pulse_sys as sys;
 
-use super::{Buffer, Module, check_status};
-use crate::{Error, Scheduled};
+use super::{Buffer, Module, TableStrings, check_status};
+use crate::{Error, ErrorKind, Scheduled};
 
 mod display;
 
@@ -42,7 +42,17 @@ impl Timing {
             .unwrap_or(0)
     }
 
-    pub(crate) fn latest_end_cycles(&self, scheduled: i64) -> Result<Option<i64>, Error> {
+    /// The latest possible end in cycles, using the duration of the program
+    /// that produced this report as the minimum end. An unbounded break
+    /// yields `None`.
+    pub fn latest_end_cycles(&self, program: &Scheduled) -> Result<Option<i64>, Error> {
+        self.latest_end_from_scheduled_cycles(program.duration_cycles()?)
+    }
+
+    pub(crate) fn latest_end_from_scheduled_cycles(
+        &self,
+        scheduled: i64,
+    ) -> Result<Option<i64>, Error> {
         let mut ends: Vec<_> = self
             .lines
             .iter()
@@ -301,6 +311,23 @@ impl Module {
         nonnegative(cycles).ok_or_else(|| invalid("read program duration", "negative cycle count"))
     }
 
+    /// Return the latest scheduled end, or `None` when an event or retained
+    /// call has unknown timing. Other errors from the duration walk propagate.
+    #[doc = include_str!("../python_links/Module/scheduled_duration_cycles.md")]
+    pub fn scheduled_duration_cycles(&self) -> Result<Option<i64>, Error> {
+        match self.duration_cycles() {
+            Ok(cycles) => Ok(Some(cycles)),
+            Err(Error::Native(error))
+                if error.kind() == ErrorKind::InvalidValue
+                    && error.message.as_deref()
+                        == Some("program duration requires a concrete schedule") =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     /// Read each scheduled acquisition once, including its surrounding loops.
     pub fn acquisition_windows(&self) -> Result<Vec<AcquisitionWindow>, Error> {
         // SAFETY: The C table has only integers and nullable raw pointers.
@@ -452,47 +479,54 @@ impl Module {
                 storage.column(raw.segments, raw.count, SEGMENTS)?,
             )
         };
-        let mut segments = vec![Segment {
-            index: 0,
-            opened_by: "start".to_owned(),
-            line_or_link: None,
-            start_cycles: 0,
-            min_shift_cycles: 0,
-            max_shift_cycles: Some(0),
-            previous: None,
-        }];
-        for row in rows {
-            let previous = usize::try_from(row.previous)
-                .ok()
-                .filter(|&index| index < segments.len())
-                .ok_or_else(|| invalid(SEGMENTS, "invalid segment predecessor"))?;
-            let max_shift_cycles = match (
-                segments[previous].max_shift_cycles,
-                nonnegative(row.highest),
-            ) {
-                (Some(parent), Some(highest)) => {
-                    let shift = highest
-                        .checked_sub(row.lowest)
-                        .and_then(|difference| parent.checked_add(difference))
-                        .ok_or_else(|| invalid(SEGMENTS, "segment shift overflows"))?;
-                    Some(shift)
-                }
-                _ => None,
-            };
-            let start_cycles = row
-                .start
-                .checked_add(row.lowest)
-                .ok_or_else(|| invalid(SEGMENTS, "segment start overflows"))?;
-            segments.push(Segment {
-                index: segments.len(),
-                opened_by: strings.get(row.kind)?.to_owned(),
-                line_or_link: nonnegative(row.line_or_link),
-                start_cycles,
-                min_shift_cycles: 0,
-                max_shift_cycles,
-                previous: Some(previous),
-            });
-        }
-        Ok(segments)
+        copy_segments(&strings, rows)
     }
+}
+
+pub(super) fn copy_segments(
+    strings: &TableStrings<'_>,
+    rows: &[sys::cqp_segment],
+) -> Result<Vec<Segment>, Error> {
+    let mut segments = vec![Segment {
+        index: 0,
+        opened_by: "start".to_owned(),
+        line_or_link: None,
+        start_cycles: 0,
+        min_shift_cycles: 0,
+        max_shift_cycles: Some(0),
+        previous: None,
+    }];
+    for row in rows {
+        let previous = usize::try_from(row.previous)
+            .ok()
+            .filter(|&index| index < segments.len())
+            .ok_or_else(|| invalid(SEGMENTS, "invalid segment predecessor"))?;
+        let max_shift_cycles = match (
+            segments[previous].max_shift_cycles,
+            nonnegative(row.highest),
+        ) {
+            (Some(parent), Some(highest)) => {
+                let shift = highest
+                    .checked_sub(row.lowest)
+                    .and_then(|difference| parent.checked_add(difference))
+                    .ok_or_else(|| invalid(SEGMENTS, "segment shift overflows"))?;
+                Some(shift)
+            }
+            _ => None,
+        };
+        let start_cycles = row
+            .start
+            .checked_add(row.lowest)
+            .ok_or_else(|| invalid(SEGMENTS, "segment start overflows"))?;
+        segments.push(Segment {
+            index: segments.len(),
+            opened_by: strings.get(row.kind)?.to_owned(),
+            line_or_link: nonnegative(row.line_or_link),
+            start_cycles,
+            min_shift_cycles: 0,
+            max_shift_cycles,
+            previous: Some(previous),
+        });
+    }
+    Ok(segments)
 }

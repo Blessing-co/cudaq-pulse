@@ -15,6 +15,7 @@ use serde::Deserialize;
 
 #[derive(Deserialize)]
 struct Fixture {
+    drift_display: Vec<String>,
     law_display: Vec<String>,
     telegraphs: Vec<TelegraphCase>,
     ou: Vec<OuCase>,
@@ -50,6 +51,57 @@ struct OuCase {
 
 fn fixture() -> Fixture {
     serde_json::from_str(include_str!("../../../tests/parity/drift.json")).unwrap()
+}
+
+#[test]
+fn drift_displays_grouped_parameter_paths_like_python() -> Result<(), Box<dyn std::error::Error>> {
+    use DriftParameter::{AmplifierGain, AmplifierNoiseTemperature, CouplingStrength};
+
+    let interval = S.checked_scale(2.0)?;
+    let log_walk = |sigma| DriftLaw::LogWalk {
+        sigma,
+        per: interval.clone(),
+    };
+    let rate = |sigma| DriftLaw::ConstantRate {
+        sigma,
+        per: interval.clone(),
+    };
+    let drift = Drift::new(
+        [
+            (
+                DriftParameter::Qudit(6, QuditParameter::FrequencyHz),
+                DriftLaw::OrnsteinUhlenbeck {
+                    sigma: 20e3,
+                    correlation_time: interval.clone(),
+                },
+            ),
+            (CouplingStrength([7, 2]), rate(50.0)),
+            (DriftParameter::DriveAmplitudeScale(6), log_walk(0.15)),
+            (
+                DriftParameter::Readout(6, ReadoutParameter::LinewidthHz),
+                DriftLaw::RandomWalk {
+                    sigma: 12.5,
+                    per: interval.clone(),
+                },
+            ),
+            (
+                DriftParameter::Qudit(0, QuditParameter::T1Us),
+                DriftLaw::Telegraph {
+                    low_fraction: 0.25,
+                    dwell: interval.clone(),
+                },
+            ),
+            (AmplifierGain(6, 2), rate(0.3)),
+            (AmplifierNoiseTemperature(6, 0), log_walk(0.5)),
+            (AmplifierNoiseTemperature(6, 2), log_walk(0.25)),
+        ],
+        u128::MAX,
+    )?;
+    assert_eq!(
+        [Drift::new([], 0)?.to_string(), drift.to_string()],
+        fixture().drift_display.as_slice(),
+    );
+    Ok(())
 }
 
 #[test]

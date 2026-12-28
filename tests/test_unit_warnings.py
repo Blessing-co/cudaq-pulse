@@ -41,6 +41,7 @@ def _bare(q):
 
 def test_each_time_without_units_and_each_tiny_frequency_is_warned_at_its_line():
     _, caught = _warned(_bare, Q[0], unit_warnings=True)
+    assert all(isinstance(w.message, pulse.PulseWarning) for w in caught)
     fn = _bare.__wrapped__
     assert [(w.filename, w.lineno) for w in caught] == [
         (__file__, _line_of(fn, "square(20")),

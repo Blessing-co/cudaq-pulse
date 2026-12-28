@@ -37,7 +37,7 @@ def nested_ranges(x: int) -> int:
     return total
 
 
-def main():
+def fixture():
     result = {}
     for callback in (straight, bounded_branch, equal_branches, nested_ranges):
         summary = analyze_callable(callback, {})
@@ -51,10 +51,10 @@ def main():
             "unrolled_size": summary.unrolled_size,
             "uses": sorted(operation.value for operation in summary.uses),
         }
-    Path(__file__).with_name("classical_static_cost.json").write_text(
-        json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
+    return result
 
 
 if __name__ == "__main__":
-    main()
+    Path(__file__).with_name("classical_static_cost.json").write_text(
+        json.dumps(fixture(), indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )

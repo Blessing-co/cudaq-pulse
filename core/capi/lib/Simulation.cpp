@@ -3,6 +3,7 @@
 
 #include "cudaq-pulse-c/simulate.h"
 
+#include "AbiSize.h"
 #include "CpuPropagator.h"
 #include "Status.h"
 
@@ -43,7 +44,8 @@ cqp_status cqp_simulate_cpu(const cqp_cpu_simulation *inputs,
   return cudaq_pulse::capi::protect([&] {
     if (!inputs)
       throw std::invalid_argument("CPU simulation inputs must be provided");
-    if (inputs->size < sizeof(*inputs) ||
+    if (inputs->size <
+            CQP_ABI_SIZE_THROUGH(cqp_cpu_simulation, interval_count) ||
         inputs->version != CQP_CPU_SIMULATION_VERSION)
       throw cudaq_pulse::capi::AbiError(
           "unsupported CPU simulation input layout");

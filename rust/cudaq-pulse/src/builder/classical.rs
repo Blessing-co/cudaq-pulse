@@ -14,6 +14,7 @@ use crate::packed_schema as packed;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ClassicalType {
     /// Fixed number of bits, packed on the wire.
+    #[doc = include_str!("../python_links/ClassicalType/Bits.md")]
     Bits(usize),
     /// Fixed number of measured levels, with one unsigned byte per level.
     Levels(usize),
@@ -57,7 +58,7 @@ impl ClassicalType {
         }
     }
 
-    pub(super) fn count(self) -> usize {
+    pub(crate) fn count(self) -> usize {
         match self {
             Self::Bits(count)
             | Self::Levels(count)
@@ -169,6 +170,7 @@ impl fmt::Display for ClassicalFunction {
 impl ClassicalFunction {
     /// Create a bounded declaration on link zero with an empty wire signature.
     /// The nominal latency equals the given maximum and the minimum is zero.
+    #[doc = include_str!("../python_links/ClassicalFunction/new.md")]
     pub fn new(name: impl Into<String>, maximum_ns: f64) -> Self {
         Self {
             name: name.into(),
@@ -191,6 +193,98 @@ impl ClassicalFunction {
     pub fn dispatch_key(&self) -> Result<u32, crate::Error> {
         self.fixed_dispatch_key
             .map_or_else(|| crate::wire::dispatch_key(&self.name), Ok)
+    }
+
+    /// Create a wire version with new lengths for selected array arguments.
+    ///
+    /// Each pair specifies a zero-based argument index and a positive length.
+    /// The version's name uses the lengths in declaration order. Supply new
+    /// `results` if the result shape depends on the specialized lengths.
+    /// The dispatch key is derived from the version's name.
+    ///
+    /// A Rust service can declare a fixed result array before converting it
+    /// into the wire reply. Rust checks that every path returns that length.
+    ///
+    /// ```compile_fail,E0308
+    /// use cudaq_pulse::classical::Bits;
+    ///
+    /// fn dependent_result(bits: Bits<4>) -> Bits<4> {
+    ///     if bits[0] {
+    ///         return bits;
+    ///     }
+    ///     [bits[1], bits[2], bits[3]]
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    /// Returns an error for an unknown or repeated index, a scalar argument,
+    /// or an invalid length. An unchanged version keeps the original schema.
+    #[doc = include_str!("../python_links/ClassicalFunction/specialize.md")]
+    pub fn specialize(
+        &self,
+        lengths: &[(usize, usize)],
+        results: Option<&[ClassicalType]>,
+    ) -> BuildResult<Self> {
+        let mut version = self.clone();
+        if lengths.is_empty() {
+            if results.is_some() {
+                return Err(BuildError::InvalidInput(
+                    "a classical function with no specialized lengths keeps its result schema",
+                ));
+            }
+            return Ok(version);
+        }
+        let mut lengths = lengths.to_vec();
+        lengths.sort_unstable_by_key(|&(index, _)| index);
+        if lengths.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(BuildError::InvalidInput(
+                "an array argument can only be specialized once",
+            ));
+        }
+        version.name.push('_');
+        for (index, count) in lengths {
+            if count == 0 {
+                return Err(BuildError::InvalidInput(
+                    "classical arrays must have a positive count",
+                ));
+            }
+            word(count)?;
+            let argument = version.args.get_mut(index).ok_or(BuildError::InvalidInput(
+                "a classical specialization names an unknown argument index",
+            ))?;
+            version.name.push('_');
+            *argument = match argument {
+                ClassicalType::Bits(_) => ClassicalType::Bits(count),
+                ClassicalType::Levels(_) => ClassicalType::Levels(count),
+                ClassicalType::Iq(_) => ClassicalType::Iq(count),
+                ClassicalType::U8Array(_) => ClassicalType::U8Array(count),
+                ClassicalType::I32Array(_) => {
+                    version.name.push('i');
+                    ClassicalType::I32Array(count)
+                }
+                ClassicalType::F32Array(_) => ClassicalType::F32Array(count),
+                ClassicalType::F64Array(_) => ClassicalType::F64Array(count),
+                _ => {
+                    return Err(BuildError::InvalidInput(
+                        "only classical array arguments have lengths to specialize",
+                    ));
+                }
+            };
+            version.name.push_str(&count.to_string());
+        }
+        if let Some(results) = results {
+            for &result in results {
+                if result.count() == 0 {
+                    return Err(BuildError::InvalidInput(
+                        "classical arrays must have a positive count",
+                    ));
+                }
+                word(result.count())?;
+            }
+            version.results = results.to_vec();
+        }
+        version.fixed_dispatch_key = None;
+        Ok(version)
     }
 
     fn declaration(&self, index: usize) -> BuildResult<Vec<i64>> {
@@ -696,10 +790,10 @@ impl KernelBuilder<'_> {
     ) -> BuildResult<(usize, Option<Vec<i64>>)> {
         self.ready()?;
         for (index, other) in self.classical_functions.iter().enumerate() {
-            if function == other {
-                return Ok((index, None));
-            }
             if function.name == other.name {
+                if function == other {
+                    return Ok((index, None));
+                }
                 return Err(BuildError::InvalidInput(
                     "two classical functions have the same name",
                 ));

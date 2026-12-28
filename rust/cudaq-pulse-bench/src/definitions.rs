@@ -194,11 +194,15 @@ mod tests {
         // SAFETY: The module, options and their data are live and output is writable.
         let status = unsafe { sys::cqp_definition_from_kernel(module.0, &options, &mut output) };
         assert_native_ok(status, "write the definition from the printed kernel");
-        // SAFETY: The successful call owns a buffer of output.size bytes.
-        let text = unsafe {
-            str::from_utf8(slice::from_raw_parts(output.data.cast(), output.size))
-                .map(str::to_owned)
+        let bytes = if output.size == 0 {
+            &[][..]
+        } else {
+            assert!(!output.data.is_null());
+            assert!(output.size <= isize::MAX as usize);
+            // SAFETY: The successful call owns a live buffer of output.size bytes.
+            unsafe { slice::from_raw_parts(output.data.cast(), output.size) }
         };
+        let text = str::from_utf8(bytes).map(str::to_owned);
         // SAFETY: The returned buffer is no longer borrowed.
         unsafe { sys::cqp_buffer_free(output) };
         text.unwrap()

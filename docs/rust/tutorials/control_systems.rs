@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use cudaq_pulse::{CompileError, CompileOptions, Error, ErrorKind, NS, Schedule, Target, compile};
+use cudaq_pulse::{CompileError, CompileOptions, Error, NS, Schedule, Target, compile};
 use cudaq_pulse_examples::{
     ExampleResult,
     control_systems_compared::{Fixture, Physics, idle_error, reset_ground},
@@ -101,14 +101,14 @@ fn main() -> ExampleResult {
     let unclocked = fixture.unclocked_target(&document)?;
     let error = reset_on(&unclocked, &fixture, &physics, Schedule::Alap).unwrap_err();
     let Some(CompileError::Native {
-        error: Error::Native(native),
+        error: Error::UnclockedAlignment { violations, .. },
         ..
     }) = error.downcast_ref::<CompileError>()
     else {
         return Err(error);
     };
-    assert_eq!(native.kind(), ErrorKind::ControllerLimit);
-    println!("{}", native.message.as_deref().unwrap());
+    let first = violations.first().ok_or("missing alignment violation")?;
+    println!("{first}");
     // [/docs:unclocked]
 
     // [docs:clocked]

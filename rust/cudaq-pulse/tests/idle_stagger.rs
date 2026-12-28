@@ -13,7 +13,7 @@ struct Case {
     qudits: Option<Vec<i64>>,
     groups: Vec<Vec<i64>>,
     busy: bool,
-    windows: Vec<(i64, i64, i64, usize, usize)>,
+    windows: Vec<(i64, i64, i64, usize, usize, String)>,
     pulses: Vec<(i64, i64, i64)>,
 }
 
@@ -22,7 +22,7 @@ fn weighted_staggered_idle_replacement_matches_python() {
     let cases: Vec<Case> =
         serde_json::from_str(include_str!("../../../tests/parity/idle_stagger.json")).unwrap();
     #[kernel]
-    fn fill(carrier: i64, _window: i64, colour: usize) -> BuildResult<()> {
+    fn coloured(carrier: i64, _window: i64, colour: usize) -> BuildResult<()> {
         let qudit = qudit(carrier)?;
         let mut line = drive_line(&qudit)?;
         let pulse = square(40 + 8 * i64::try_from(colour).unwrap(), 0.2)?;
@@ -70,21 +70,22 @@ fn weighted_staggered_idle_replacement_matches_python() {
             threshold_cycles: 160,
             qudits: case.qudits.as_deref(),
             groups: &groups,
-            ..StaggeredIdleReplacement::new(&fill)
+            ..StaggeredIdleReplacement::new(&coloured)
         };
         let result = scheduled.replace_staggered_idle(&system, &rule).unwrap();
         let windows: Vec<_> = result
             .windows
             .iter()
             .map(|window| {
-                let colour = window.colour.unwrap();
                 assert_eq!(window.status, IdleWindowStatus::Filled);
+                let colour = window.colour.unwrap();
                 (
                     window.interval.qudit,
                     window.interval.start_cycles,
                     window.interval.end_cycles,
                     colour.index,
                     colour.count,
+                    window.result(),
                 )
             })
             .collect();

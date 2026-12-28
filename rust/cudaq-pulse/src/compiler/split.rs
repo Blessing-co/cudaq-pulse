@@ -4,6 +4,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     f64::consts::TAU,
+    ops::Range,
     sync::Arc,
 };
 
@@ -13,22 +14,32 @@ use super::backend_limits::{
     InstructionBudget, PhysicalLine, backend_budget, has_instruction_limits, physical_limit,
 };
 use crate::{
-    Error, Scheduled,
+    Error, Module, Scheduled,
     backends::{Backend, FlatProgram},
     controller::{ProgramCut, Shot, ShotTones},
     export::{ControllerEvent, ControllerProgram, EventKind, ExportOptions, LineRole},
+    module::{InstructionEvent, InstructionKind},
+    system::ControllerConfiguration,
 };
+
+mod total_instructions;
+pub(crate) use total_instructions::check_total_instructions;
 
 const END: i64 = 1 << 62;
 const MAX_BACKTRACK_WINDOWS: usize = 64;
 const TONE_FACT: &str = "whether a line's tone keeps its phase from one program to the next (Shot.tones_across_programs is not stated)";
 
 pub(crate) fn has_limits(control: &Value) -> bool {
+    controller_limits(control)
+        .any(|limits| total_instructions::configured(limits) || has_instruction_limits(limits))
+}
+
+fn controller_limits(control: &Value) -> impl Iterator<Item = &Value> {
     control["controllers"]
         .as_array()
         .into_iter()
         .flatten()
-        .any(|controller| has_instruction_limits(&controller["limits"]))
+        .map(|controller| &controller["limits"])
 }
 
 #[derive(Debug)]
@@ -176,12 +187,24 @@ impl Scheduled {
         if !self.target().has_instruction_limits() {
             return Ok(self);
         }
-        let (program, limit) = instruction_budget(&self)?;
+        let mut violations = total_instructions::violations(&self)?;
+        let Some((program, limit)) = configured_line_budget(&self)? else {
+            return if violations.is_empty() {
+                Ok(self)
+            } else {
+                Err(self.instruction_limit_error(violations))
+            };
+        };
+        if !violations.is_empty() {
+            violations.extend(limit.violations);
+            return Err(self.instruction_limit_error(violations));
+        }
         if limit.violations.is_empty() {
             return Ok(self);
         }
         self.split_overrun(&program, limit, &|piece| {
-            instruction_budget(piece).map(|(_, budget)| budget.violations.is_empty())
+            Ok(total_instructions::violations(piece)?.is_empty()
+                && instruction_budget(piece)?.1.violations.is_empty())
         })
     }
 
@@ -193,16 +216,19 @@ impl Scheduled {
         let Some(budget) = backend_budget(&self, controller, backend)? else {
             return self.apply_instruction_limits();
         };
+        let mut violations = total_instructions::violations(&self)?;
+        if !violations.is_empty() {
+            violations.extend(budget.violations);
+            return Err(self.instruction_limit_error(violations));
+        }
         if budget.violations.is_empty() {
             return Ok(self);
         }
-        if self.controller_shot(controller).is_none() {
-            return Err(Error::ControllerLimit {
-                violations: budget.violations,
-            });
-        }
         let program = controller_program(&self)?;
         self.split_overrun(&program, budget, &|piece| {
+            if !total_instructions::violations(piece)?.is_empty() {
+                return Ok(false);
+            }
             let budget = match backend_budget(piece, controller, backend)? {
                 Some(budget) => budget,
                 None => instruction_budget(piece)?.1,
@@ -225,6 +251,13 @@ impl Scheduled {
             })
     }
 
+    fn instruction_limit_error(&self, violations: Vec<String>) -> Error {
+        let system = self.target().export_control_system()["controllers"]
+            .as_array()
+            .is_none_or(|controllers| controllers.len() != 1);
+        crate::controller::limit_error(violations, system)
+    }
+
     fn split_overrun(
         self,
         program: &ControllerProgram,
@@ -239,7 +272,7 @@ impl Scheduled {
                 violations.push(format!(
                     "the program is not split into programs that fit: {reason}"
                 ));
-                Err(Error::ControllerLimit { violations })
+                Err(crate::controller::limit_error(violations, true))
             }
             Err(error) => Err(error),
         }
@@ -263,6 +296,15 @@ fn controller_program(scheduled: &Scheduled) -> Result<ControllerProgram, Error>
     let bytes = scheduled.export_v2(&ExportOptions::new("", scheduled.target()))?;
     ControllerProgram::from_bytes(&bytes)
         .map_err(|_| Error::InvalidExport("could not read the program's instruction counts"))
+}
+
+fn configured_line_budget(
+    scheduled: &Scheduled,
+) -> Result<Option<(ControllerProgram, InstructionBudget)>, Error> {
+    controller_limits(scheduled.target().export_control_system())
+        .any(has_instruction_limits)
+        .then(|| instruction_budget(scheduled))
+        .transpose()
 }
 
 fn instruction_budget(
@@ -319,45 +361,148 @@ fn instruction_budget(
                 .or_insert((physical_line, LineCount::default()));
             count.add(played);
         }
+        let prefix = (controllers.len() > 1).then(|| row["name"].as_str().unwrap_or("controller"));
         for (line, played) in physical.into_values() {
-            let count = if runs_loops {
-                played.held
-            } else {
-                played.total
-            };
-            budget.least = budget.least.max(count.div_ceil(line.limit));
-            if count > line.limit {
-                let context = if runs_loops {
-                    ", a rolled loop's body counted once"
-                } else {
-                    ""
-                };
-                let prefix = if controllers.len() > 1 {
-                    format!("{}: ", row["name"].as_str().unwrap_or("controller"))
-                } else {
-                    String::new()
-                };
-                let mut violation = format!(
-                    "{prefix}{}: {count} instructions{context}; the line holds at most {}",
-                    line.label(),
-                    line.limit
-                );
-                if !runs_loops
-                    && let Some((trips, each)) = played
-                        .rounds
-                        .into_values()
-                        .max_by_key(|&(trips, each)| trips.saturating_mul(each))
-                    && each != 0
-                {
-                    let fixed = played.total.saturating_sub(trips.saturating_mul(each));
-                    let fit = line.limit.saturating_sub(fixed) / each;
-                    violation.push_str(&format!(". It does not support 'loop', so the loop of {trips} rounds is unrolled for it: {each} per round on this line; at most {fit} rounds fit"));
-                }
-                budget.violations.push(violation);
-            }
+            include_line_budget(&mut budget, line, played, runs_loops, prefix);
         }
     }
     Ok((program, budget))
+}
+
+pub(crate) fn check_line_instructions(
+    module: &Module,
+    configuration: ControllerConfiguration<'_>,
+    runs_loops: bool,
+) -> Result<Vec<String>, Error> {
+    let limits = configuration.as_dict();
+    if !has_instruction_limits(&limits) {
+        return Ok(Vec::new());
+    }
+    let events = module.instruction_events()?;
+    let mut counts = BTreeMap::new();
+    count_instruction_events(&events, 0..events.len(), 1, true, None, &mut counts);
+    let mut outputs = Vec::new();
+    let mut indices = BTreeMap::new();
+    for (index, line) in module.allocated_lines()?.into_iter().enumerate() {
+        let role = match line.role {
+            LineRole::Drive => "drive",
+            LineRole::Readout => "readout",
+            LineRole::Coupling => "coupling",
+        };
+        if let Some(played) = counts.get(&index)
+            && let Some(output) = physical_limit(role, &line.qudits, &limits)
+        {
+            let position = *indices.entry((role, output.index)).or_insert_with(|| {
+                outputs.push((output, LineCount::default()));
+                outputs.len() - 1
+            });
+            outputs[position].1.add(played);
+        }
+    }
+    let mut budget = InstructionBudget::default();
+    for (line, played) in outputs {
+        include_line_budget(&mut budget, line, played, runs_loops, None);
+    }
+    Ok(budget.violations)
+}
+
+fn include_line_budget(
+    budget: &mut InstructionBudget,
+    line: PhysicalLine<'_>,
+    played: LineCount,
+    runs_loops: bool,
+    controller: Option<&str>,
+) {
+    let count = if runs_loops {
+        played.held
+    } else {
+        played.total
+    };
+    budget.least = budget.least.max(count.div_ceil(line.limit));
+    if count <= line.limit {
+        return;
+    }
+    let context = if runs_loops {
+        ", a rolled loop's body counted once"
+    } else {
+        ""
+    };
+    let prefix = controller.map_or_else(String::new, |name| format!("{name}: "));
+    let mut violation = format!(
+        "{prefix}{}: {count} instructions{context}; the line holds at most {}",
+        line.label(),
+        line.limit,
+    );
+    if !runs_loops
+        && let Some((trips, each)) = played
+            .rounds
+            .into_values()
+            .max_by_key(|&(trips, each)| trips.saturating_mul(each))
+        && each != 0
+    {
+        let fixed = played.total.saturating_sub(trips.saturating_mul(each));
+        let fit = line.limit.saturating_sub(fixed) / each;
+        violation.push_str(&format!(". It does not support 'loop', so the loop of {trips} rounds is unrolled for it: {each} per round on this line; at most {fit} rounds fit"));
+    }
+    budget.violations.push(violation);
+}
+
+fn count_instruction_events(
+    events: &[InstructionEvent],
+    range: Range<usize>,
+    repeats: u64,
+    first: bool,
+    outer: Option<(usize, u64)>,
+    counts: &mut BTreeMap<usize, LineCount>,
+) {
+    let mut index = range.start;
+    while index < range.end {
+        let event = &events[index];
+        let lines = match &event.kind {
+            InstructionKind::Loop {
+                trips,
+                first: begins_at_zero,
+                end,
+            } => {
+                if *trips != 0 {
+                    count_instruction_events(
+                        events,
+                        index + 1..*end,
+                        repeats.saturating_mul(*trips),
+                        first && *begins_at_zero && event.first_iteration,
+                        outer.or(Some((index, *trips))),
+                        counts,
+                    );
+                }
+                index = *end;
+                continue;
+            }
+            InstructionKind::Line { line, .. } => std::slice::from_ref(line),
+            InstructionKind::Sync(lines) => lines.as_slice(),
+            InstructionKind::Global { line } => line.as_slice(),
+            InstructionKind::Submit { .. } | InstructionKind::Answer { .. } => &[],
+        };
+        for &line in lines {
+            let count = counts.entry(line).or_default();
+            count.total = count.total.saturating_add(repeats);
+            count.held = count
+                .held
+                .saturating_add(u64::from(first && event.first_iteration));
+            if let Some((loop_, trips)) = outer {
+                let (_, each) = count.rounds.entry(loop_).or_insert((trips, 0));
+                *each = each.saturating_add(repeats / trips);
+            }
+        }
+        index += 1;
+    }
+}
+
+pub(super) fn instruction_violations(scheduled: &Scheduled) -> Result<Vec<String>, Error> {
+    let mut violations = total_instructions::violations(scheduled)?;
+    if let Some((_, budget)) = configured_line_budget(scheduled)? {
+        violations.extend(budget.violations);
+    }
+    Ok(violations)
 }
 
 #[derive(Default)]
@@ -528,7 +673,7 @@ fn find_programs(
         });
     }
     if let Some(clocks) = clocks {
-        candidates.retain(|&cut| cut as u64 % clocks.lcm() == 0);
+        candidates.retain(|&cut| (cut as u64).is_multiple_of(clocks.lcm()));
     }
     if candidates.is_empty() {
         let reason = if needs_tone {

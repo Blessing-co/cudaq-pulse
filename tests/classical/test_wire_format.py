@@ -175,30 +175,11 @@ def test_cudaqx_decoder_ids():
         assert classical.dispatch_key(name) == fid
 
 
-_C_HANDLER = r"""
-#include <stdint.h>
-#include <string.h>
-#include <stddef.h>
-struct header { uint32_t magic, function_id, length, request_id; uint64_t timestamp; };
-struct answer { uint32_t magic; int32_t status; uint32_t length, request_id; uint64_t timestamp; };
-/* The parity of 4 bit-packed syndrome bits, as one bit. */
-void parity(const void *request, void *out, size_t slot) {
-  const struct header *h = request;
-  const uint8_t *bits = (const uint8_t *)request + 24;
-  uint8_t p = (bits[0] ^ (bits[0] >> 1) ^ (bits[0] >> 2) ^ (bits[0] >> 3)) & 1;
-  struct answer a = {0x43555153u, 0, 1, h->request_id, h->timestamp};
-  memcpy(out, &a, sizeof a);
-  ((uint8_t *)out)[24] = p;
-}
-"""
-
-
 @pytest.fixture(scope="module")
 def handler_library(tmp_path_factory):
     compiler = c_compiler()
     directory = tmp_path_factory.mktemp("handler")
-    source = directory / "parity.c"
-    source.write_text(_C_HANDLER)
+    source = Path(__file__).with_name("fixtures") / "native_wire_handler.c"
     library = directory / "libparity.so"
     subprocess.run(
         [compiler, "-shared", "-fPIC", "-o", str(library), str(source)], env=tool_env(), check=True
@@ -215,6 +196,19 @@ def test_a_native_handler_answers_like_the_python_one(handler_library):
     native = wire.native(handler_library, "parity", parity.specialize(bits=4))
     for bits in ([0, 0, 0, 0], [1, 0, 0, 0], [1, 1, 0, 1], [1, 1, 1, 1]):
         assert native(bits) == parity(bits)
+
+
+def test_a_native_handler_correlates_results_and_reports_status(handler_library):
+    function = parity.specialize(bits=4)
+    handle = wire.native(handler_library, "wire_sequence", function, slot_bytes=25)
+    with pytest.raises(pulse.ExecutionError, match="request 0 was answered with status -3"):
+        handle([0, 0, 0, 0])
+    with pytest.raises(pulse.ExecutionError, match="answer to request 2, expected 1"):
+        handle([1, 0, 0, 0])
+    assert handle([0, 0, 1, 0]) == [1]
+    with pytest.raises(pulse.ExecutionError):
+        handle([0, 1, 0, 0])
+    assert handle([0, 0, 1, 0]) == [0]
 
 
 def test_a_native_handler_drives_a_simulation(handler_library):

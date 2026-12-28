@@ -1,19 +1,17 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::Path};
 
 use cudaq_pulse::system::QuantumSystem;
 use serde_json::{Value, json};
 
 const OSCILLATOR: &str = include_str!("../../../tests/parity/systems/oscillator.system.json");
+const METADATA: &str = include_str!("../../../tests/parity/system_description_metadata.json");
 
 #[test]
 fn system_description_accessors_match_python() {
-    let expected: Value = serde_json::from_str(include_str!(
-        "../../../tests/parity/system_description_metadata.json"
-    ))
-    .unwrap();
+    let expected: Value = serde_json::from_str(METADATA).unwrap();
     for (name, source) in [
         ("oscillator.system.json", OSCILLATOR),
         (
@@ -89,6 +87,73 @@ fn system_description_accessors_match_python() {
         .unwrap();
     let want = expected["calibrated_drive_scale"].as_f64().unwrap();
     assert!((calibrated - want).abs() <= 1e-12 * want.abs());
+}
+
+#[test]
+fn system_source_follows_python_read_and_replacement_entry_points()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture: Value = serde_json::from_str(METADATA)?;
+    let expected = &fixture["constructor_sources"];
+    let registered = QuantumSystem::from_spec("transmon_surface17")?;
+    let named_data = QuantumSystem::from_dict(&json!({"name": registered.name()}))?;
+    assert_eq!(registered.source(), expected["registered"]);
+    assert_eq!(named_data.source(), expected["registered_data"]);
+    assert_eq!(registered.as_dict(), named_data.as_dict());
+    assert_eq!(
+        registered.target()?.canonical_json(),
+        named_data.target()?.canonical_json()
+    );
+    assert_eq!(
+        QuantumSystem::from_spec("transmon_lattice:3")?.source(),
+        expected["parameterized"]
+    );
+
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/parity/systems/oscillator.system.json");
+    let loaded = QuantumSystem::load(&path)?;
+    let mut data: Value = serde_json::from_str(OSCILLATOR)?;
+    let inline = QuantumSystem::from_dict(&data)?;
+    assert_eq!(loaded.as_dict(), inline.as_dict());
+    assert_eq!(loaded.qudit_handle(0)?, inline.qudit_handle(0)?);
+    assert_eq!(inline.source(), expected["data"]);
+    assert_eq!(
+        loaded.source(),
+        expected["file"]
+            .as_str()
+            .unwrap()
+            .replace("{path}", &path.to_string_lossy())
+    );
+    let clone = loaded.clone();
+    assert!(std::ptr::eq(loaded.source(), clone.source()));
+
+    let explicit = inline.clone().with_source("lab calibration workbook");
+    assert_eq!(explicit.source(), expected["explicit"]);
+    assert_eq!(explicit.as_dict(), inline.as_dict());
+    assert_eq!(
+        explicit.target()?.canonical_json(),
+        inline.target()?.canonical_json()
+    );
+
+    data["control_system"] = json!({"controllers": [{}]});
+    let original = QuantumSystem::from_dict(&data)?;
+    let coupling_variant = original.with_controller_coupling_lines(0, [])?;
+    let move_variant = original.with_controller_move_lines(0, [])?;
+    assert_eq!(
+        coupling_variant.source(),
+        expected["controller_replacement"]
+    );
+    assert_eq!(move_variant.source(), expected["controller_replacement"]);
+    assert_eq!(original.source(), expected["data"]);
+    assert_eq!(coupling_variant.as_dict(), original.as_dict());
+    assert_eq!(move_variant.as_dict(), original.as_dict());
+
+    let mut definitions_only = registered;
+    definitions_only.replace_mlir_definitions(BTreeMap::new())?;
+    assert_eq!(
+        definitions_only.source(),
+        expected["definitions_replacement"]
+    );
+    Ok(())
 }
 
 fn decay_values(values: BTreeMap<i64, &Value>) -> BTreeMap<i64, Value> {

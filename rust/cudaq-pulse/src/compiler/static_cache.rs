@@ -53,6 +53,7 @@ impl std::error::Error for StaticCompileError {
 }
 
 /// Bounded cache of compilations of one bare kernel for one target and options.
+#[doc = include_str!("../python_links/compiler/StaticKernelCache.md")]
 pub struct StaticKernelCache<'a, T: Eq + Hash, F> {
     target: &'a Target,
     options: CompileOptions<'a>,

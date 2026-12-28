@@ -1,7 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use cudaq_pulse::{BuildInputs, Context, Error, ErrorCode, IrLevel, Module, ReadOptions};
+use std::sync::Barrier;
+
+use cudaq_pulse::{
+    BuildInputs, Context, Error, ErrorCode, IrLevel, LoadOptions, Module, ReadOptions,
+    ScheduleOptions,
+};
 use cudaq_pulse_sys as sys;
 use serde_json::Value;
 
@@ -69,6 +74,71 @@ fn frequency_table(table: &Value) -> Vec<f64> {
         .iter()
         .map(|value| value.as_f64().unwrap())
         .collect()
+}
+
+#[test]
+fn shared_context_builds_on_both_threads_and_returns_owned_modules() {
+    let context = Context::acquire().unwrap();
+    let start = Barrier::new(2);
+    let options = ScheduleOptions {
+        max_drives: 4,
+        max_readouts: 2,
+        ..ScheduleOptions::default()
+    };
+    let run = || {
+        start.wait();
+        let module = context.build(&[], &BuildInputs::new(2.0, 0, &[])).unwrap();
+        module.schedule(&options).unwrap();
+        module
+    };
+    let (first, second) = std::thread::scope(|scope| {
+        let first = scope.spawn(run);
+        let second = scope.spawn(run);
+        (first.join().unwrap(), second.join().unwrap())
+    });
+    drop(context);
+    assert_eq!(first.duration_cycles().unwrap(), 0);
+    assert_eq!(second.duration_cycles().unwrap(), 0);
+    assert_eq!(
+        first.print(IrLevel::Pulse).unwrap(),
+        second.print(IrLevel::Pulse).unwrap()
+    );
+}
+
+#[test]
+fn loaded_modules_can_intern_attributes_and_serialize_concurrently() {
+    let ir = b"module { func.func @shot() { return } }";
+    let source = Module::read(ir, &ReadOptions::default()).unwrap();
+    let options = LoadOptions {
+        schedule: Some("asap"),
+        ..LoadOptions::new("shot", 2.0, 0)
+    };
+    let start = Barrier::new(2);
+    let worker = |name: &str| {
+        start.wait();
+        // The loader shares the source's context with each returned module.
+        let module = source.load_function(&options).unwrap();
+        for index in 0..32 {
+            let marker = format!("{name}-{index}");
+            module
+                .set_attributes(&format!("{{pulse.thread_probe = {marker:?}}}"))
+                .unwrap();
+            assert!(!module.serialize().unwrap().is_empty());
+            assert!(module.print(IrLevel::Pulse).unwrap().contains(&marker));
+        }
+    };
+    std::thread::scope(|scope| {
+        let left = scope.spawn(|| worker("left"));
+        let right = scope.spawn(|| worker("right"));
+        left.join().unwrap();
+        right.join().unwrap();
+    });
+    assert!(
+        !source
+            .print(IrLevel::Pulse)
+            .unwrap()
+            .contains("thread_probe")
+    );
 }
 
 #[test]

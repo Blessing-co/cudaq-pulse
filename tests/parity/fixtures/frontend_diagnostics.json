@@ -1,13 +1,126 @@
 {
+  "gpu_support_not_built": {
+    "kind": "GpuSupportNotBuiltError",
+    "problems": [],
+    "exact_message": "This cudaq-pulse build does not include GPU support, so it cannot run GPU simulations; CPU simulation (backend=\"cpu\") works without it. For GPU simulation, install a Linux wheel with GPU support via `pip install \"cudaq-pulse[cu12]\"` or `pip install \"cudaq-pulse[cu13]\"`, or rebuild from source with -DCUDAQ_PULSE_ENABLE_GPU=ON.",
+    "code": null,
+    "location": null
+  },
+  "gpu_runtime_metadata": {
+    "filename": "lab's écho",
+    "device_count": 1,
+    "display": "GpuRuntime(path=PosixPath(\"{path}\"), device_count=1, cuda_major={cuda_major})"
+  },
+  "gpu_runtime_library": {
+    "symbol": "cqp_mock_gpu_library_value",
+    "value": 73,
+    "dependency_value_for_same_symbol": -73,
+    "dependency_symbol": "cqp_mock_gpu_dependency_value",
+    "dependency_value": 19,
+    "missing": "cqp_mock_gpu_missing"
+  },
+  "gpu_runtime_invalid_overrides": [
+    {
+      "path": "/cudaq-pulse/missing/test/runtime.so",
+      "kind": "GpuRuntimeLoadError",
+      "exact_message": "CUDM_RUNTIME_LIB is set to '/cudaq-pulse/missing/test/runtime.so', which is not a file.",
+      "code": null,
+      "location": null,
+      "problems": []
+    },
+    {
+      "path": "/cudaq-pulse/missing/test/lab's runtime.so",
+      "kind": "GpuRuntimeLoadError",
+      "exact_message": "CUDM_RUNTIME_LIB is set to \"/cudaq-pulse/missing/test/lab's runtime.so\", which is not a file.",
+      "code": null,
+      "location": null,
+      "problems": []
+    },
+    {
+      "path": "/",
+      "kind": "GpuRuntimeLoadError",
+      "exact_message": "CUDM_RUNTIME_LIB is set to '/', which is not a file.",
+      "code": null,
+      "location": null,
+      "problems": []
+    }
+  ],
+  "gpu_device_unavailable": [
+    {
+      "status": 0,
+      "kind": "GpuDeviceUnavailableError",
+      "message_template": "The cudaq-pulse GPU runtime ({path}) loaded, but CUDA reports zero devices. Check the NVIDIA driver and CUDA_VISIBLE_DEVICES.",
+      "code": null,
+      "location": null,
+      "problems": []
+    },
+    {
+      "status": 35,
+      "kind": "GpuDeviceUnavailableError",
+      "message_template": "The cudaq-pulse GPU runtime ({path}) loaded, but CUDA reports no usable device: cudaGetDeviceCount returned error 35 (mock CUDA failure). Check the NVIDIA driver and CUDA_VISIBLE_DEVICES.",
+      "code": null,
+      "location": null,
+      "problems": []
+    }
+  ],
+  "gpu_after_fork": {
+    "kind": "GpuDeviceUnavailableError",
+    "code": null,
+    "location": null,
+    "problems": [],
+    "exact_message": "This process was forked from one that had already initialized CUDA, and CUDA cannot be used in a forked child. Start GPU workers with multiprocessing's 'spawn' or 'forkserver' method (multiprocessing.get_context('spawn')), or fork before the first GPU simulation."
+  },
+  "emulation_host_failures": [
+    {
+      "status": 4,
+      "kind": "ExecutionError",
+      "exact_message": "classical function 'decode__1' failed on its host: request 0 was answered with status 4 (0 means success); see the handler's log",
+      "code": null,
+      "location": null,
+      "problems": []
+    },
+    {
+      "status": 5,
+      "kind": "ExecutionError",
+      "exact_message": "classical function 'decode__1' failed on its host: request 0 was answered with status 5 (0 means success); see the handler's log",
+      "code": null,
+      "location": null,
+      "problems": []
+    }
+  ],
+  "emulation_interoperation": {
+    "realtime_channel": {
+      "kind": "UnsupportedError",
+      "exact_message": "a channel through the CUDA-Q Realtime host library is not available yet; emulate with InProcess (wire.native handlers run compiled code) or UdpChannel"
+    },
+    "device_call_text": {
+      "kind": "UnsupportedError",
+      "exact_message": "exporting calls as CUDA-Q cc.device_call operations is not available yet; use ScheduledKernel.export_to_emulator(), whose manifest lists every call"
+    }
+  },
+  "emulation_response_mismatch": {
+    "kind": "ExecutionError",
+    "exact_message": "classical function 'decode__1' sent request 1 and got the answer to request 0: a late or repeated answer to an earlier request, or one meant for another client; a channel must return the answer to the request it was given",
+    "code": null,
+    "location": null,
+    "problems": []
+  },
+  "emulation_decoder_without_timeout": {
+    "kind": "ExecutionError",
+    "message_template": "decoder call 'get_corrections__0_1' was answered NOT_READY (status 4) to request {request_id}, and the call has no timeout to fall back on; take it with .result(timeout=...) and branch on the flag",
+    "code": null,
+    "location": null,
+    "problems": []
+  },
   "calibration_gamma_prior": {
     "kind": "InvalidValueError",
     "code": null,
-    "message": "alpha and beta must be positive, got -0.0, 10.0"
+    "exact_message": "alpha and beta must be positive, got -0.0, 10.0"
   },
   "calibration_gaussian_prior": {
     "kind": "InvalidValueError",
     "code": null,
-    "message": "sigma_hz must be positive, got -1e-05"
+    "exact_message": "sigma_hz must be positive, got -1e-05"
   },
   "compile_missing_value": {"kind": "TypeError", "code": null},
   "compile_duplicate_qudit": {
@@ -15,14 +128,69 @@
     "code": null,
     "message": "each argument needs a distinct qudit"
   },
+  "compile_cross_controller_outcome": {
+    "kind": "ControllerLimitError",
+    "code": "controller_limit",
+    "exact_message": "the program does not fit the control system:\n  controllers[0] (toy.sequencer): the readout on line 0 (qudit 0) at cycle 0 needs 'forward_outcome', which the controller does not support; run that part of the program on a controller that supports it, or write it without 'forward_outcome'",
+    "location": null,
+    "problems": []
+  },
+  "compile_unclocked_alignment": {
+    "kind": "ControllerLimitError",
+    "code": "controller_limit",
+    "exact_message": "the program does not fit the control system:\n  controllers[0] (toy.sequencer): the sync at 40 lines up the drive on line 0 with the pulses of controllers[1] (toy.sequencer), but they land within 1 of its cycles of where they are meant to (1 without a shared reference_clock_ghz), more than its alignment_tolerance_cycles of 0; share a reference_clock_ghz between them, or raise its alignment_tolerance_cycles to 1\n  controllers[1] (toy.sequencer): the sync at 40 lines up the drive on line 1 with the pulses of controllers[0] (toy.sequencer), but they land within 1 of its cycles of where they are meant to (1 without a shared reference_clock_ghz), more than its alignment_tolerance_cycles of 0; share a reference_clock_ghz between them, or raise its alignment_tolerance_cycles to 1",
+    "location": null,
+    "problems": []
+  },
   "compile_minimum_pulse": {
     "kind": "ControllerLimitError",
     "code": "controller_limit",
-    "message": "the drive at 0 lasts 8 cycles; the controller plays none shorter than 16"
+    "exact_message": "the program exceeds the controller's limits:\n  line 0 (drive of qudit 0): the drive at 0 lasts 8 cycles; the controller plays none shorter than 16 (Controller.min_pulse_cycles)\n  line 0 (drive of qudit 0): the drive at 12 lasts 8 cycles; the controller plays none shorter than 16 (Controller.min_pulse_cycles)",
+    "message": "the drive at 0 lasts 8 cycles; the controller plays none shorter than 16",
+    "location": null,
+    "problems": [],
+    "violation_count": 2,
+    "violation_prefix": [
+      "line 0 (drive of qudit 0): the drive at 0 lasts 8 cycles; the controller plays none shorter than 16 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 12 lasts 8 cycles; the controller plays none shorter than 16 (Controller.min_pulse_cycles)"
+    ],
+    "exceeded": [
+      {"where": "controllers[0]", "limit": "min_pulse_cycles", "line": 0, "count": 2, "value": 8, "bound": 16, "unit": "cycles", "cycle": 0}
+    ]
+  },
+  "lower_minimum_pulse_rolled": {
+    "kind": "ControllerLimitError",
+    "code": "controller_limit",
+    "exact_message": "the program exceeds the controller's limits:\n  line 0 (drive of qudit 0): the drive at 0 lasts 16 cycles; the controller plays none shorter than 64 (Controller.min_pulse_cycles)\n  line 0 (drive of qudit 0): the drive at 16 lasts 16 cycles; the controller plays none shorter than 64 (Controller.min_pulse_cycles)\n  line 0 (drive of qudit 0): the drive at 32 lasts 16 cycles; the controller plays none shorter than 64 (Controller.min_pulse_cycles)\n  line 0 (drive of qudit 0): the drive at 48 lasts 16 cycles; the controller plays none shorter than 64 (Controller.min_pulse_cycles)\n  line 0 (drive of qudit 0): the drive at 64 lasts 16 cycles; the controller plays none shorter than 64 (Controller.min_pulse_cycles)\n  line 0 (drive of qudit 0): the drive at 80 lasts 16 cycles; the controller plays none shorter than 64 (Controller.min_pulse_cycles)\n  line 0 (drive of qudit 0): the drive at 96 lasts 16 cycles; the controller plays none shorter than 64 (Controller.min_pulse_cycles)\n  line 0 (drive of qudit 0): the drive at 112 lasts 16 cycles; the controller plays none shorter than 64 (Controller.min_pulse_cycles)\n  line 0 (drive of qudit 0): the drive at 128 lasts 16 cycles; the controller plays none shorter than 64 (Controller.min_pulse_cycles)\n  line 0 (drive of qudit 0): the drive at 144 lasts 16 cycles; the controller plays none shorter than 64 (Controller.min_pulse_cycles)\n  ... and 99990 more",
+    "location": null,
+    "problems": [],
+    "violation_count": 100000,
+    "violation_prefix": [
+      "line 0 (drive of qudit 0): the drive at 0 lasts 16 cycles; the controller plays none shorter than 64 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 16 lasts 16 cycles; the controller plays none shorter than 64 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 32 lasts 16 cycles; the controller plays none shorter than 64 (Controller.min_pulse_cycles)"
+    ],
+    "exceeded": [
+      {"where": "controllers[0]", "limit": "min_pulse_cycles", "line": 0, "count": 100000, "value": 16, "bound": 64, "unit": "cycles", "cycle": 0}
+    ]
+  },
+  "pulse_length_bounds": {
+    "explicit": [
+      "line 0 (drive of qudit 0): the drive at 0 lasts 8 cycles; the controller plays none shorter than 16 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 108 lasts 8 cycles; the controller plays none shorter than 16 (Controller.min_pulse_cycles)",
+      "line 1 (readout of qudit 0): the readout at 8 lasts 100 cycles; the controller plays none longer than 16 (Controller.max_pulse_cycles)"
+    ],
+    "configured": [
+      "line 0 (drive of qudit 0): the drive at 0 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 54 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 1 (readout of qudit 0): the readout at 4 lasts 50 cycles; the controller plays none longer than 8 (Controller.max_pulse_cycles)"
+    ]
   },
   "compile_duration_budget": {
     "kind": "TimingError",
     "code": "timing",
+    "fix": "",
+    "location": null,
     "message": "kernel 'run' cannot meet a timing it declares:\n  kernel 'run' takes 160 cycles, more than max_duration_cycles=100; let its operations overlap, shorten them or raise max_duration_cycles",
     "problems": [
       {
@@ -31,10 +199,31 @@
       }
     ]
   },
+  "compile_classical_deadline_location": {
+    "kind": "TimingError",
+    "code": "timing",
+    "location": {
+      "path": "",
+      "source": "tight.submit([result]).result()"
+    },
+    "problems": [
+      {
+        "message": "'tight' cannot meet its deadline: its answer is due 2001 cycles after the submission starts, but the deadline is 1600 (slack -401)",
+        "fix": "raise deadline_ns to 1000.001 or more, lower max_latency_ns or use a faster link"
+      }
+    ]
+  },
   "resource_constrained_schedule_block": {
     "kind": "CompilationError",
     "code": "schedule_block",
+    "fix": "remove schedule= from the called kernels, or compile with flatten_schedules=True",
     "message": "does not support kernels called with their own schedule= yet; remove schedule= from the called kernels, or compile with flatten_schedules=True"
+  },
+  "flatten_schedule_block_budget": {
+    "kind": "CompilationError",
+    "code": "schedule_block",
+    "fix": "compile without flatten_schedules",
+    "exact_message": "flatten_schedules=True schedules own_schedule() with its caller, so its max_duration_cycles cannot hold; compile without flatten_schedules"
   },
   "classical_link_slot_overflow": {
     "kind": "CompilationError",
@@ -59,11 +248,17 @@
       "source": "drive(line, gaussian(40, 0.1, sigma))"
     }
   },
-  "load_duplicate_carrier": {"kind": "InvalidValueError", "code": null},
+  "load_duplicate_carrier": {
+    "kind": "InvalidValueError",
+    "code": null,
+    "problems": [],
+    "location": null,
+    "exact_message": "load(qudits=) names a qudit twice"
+  },
   "load_missing_entry": {
     "kind": "CompilationError",
     "code": "wrong_argument",
-    "message": "load: the module has no function named missing"
+    "exact_message": "load: the module has no function named missing"
   },
   "load_overlapping_events": {
     "kind": "CompilationError",
@@ -73,22 +268,78 @@
   "load_unscheduled_entry": {
     "kind": "CompilationError",
     "code": "wrong_argument",
-    "message": "load: shot is not scheduled; give schedule= (\"asap\", \"alap\", \"rcp\" or \"alap_rcp\") to schedule it, or a function whose operations all have their start and duration"
+    "exact_message": "load: shot is not scheduled; give schedule= (\"asap\", \"alap\", \"rcp\" or \"alap_rcp\") to schedule it, or a function whose operations all have their start and duration"
   },
   "lookup_qudit_index": {
     "kind": "IndexOutOfRangeError",
     "code": null,
+    "problems": [],
+    "location": null,
     "message": "qudit index 2 is out of range: quantum system 'transmon_surface17' has 2 qudits, indexed 0 to 1 (or -2 to -1)"
   },
   "lookup_qudit_label": {
     "kind": "NotFoundError",
     "code": null,
+    "problems": [],
+    "location": null,
     "message": "quantum system 'transmon_surface17' has no qudit labelled 'd6'; did you mean 'D6'? its labels are D5, D6"
   },
   "lookup_omitted_qudit": {
     "kind": "NotFoundError",
     "code": null,
+    "problems": [],
+    "location": null,
     "message": "qudit 'D1' is carrier 0 of transmon_surface17, which the layout of quantum system 'transmon_surface17' leaves out"
+  },
+  "custom_frontend_diagnostic": {
+    "plain": "calibration could not be applied",
+    "with_problems": "calibration could not be applied:\n  readout.gain: expected a positive gain; use a gain above zero"
+  },
+  "caller_supplied_compilation_diagnostic": {
+    "suggestion_only": {
+      "code": "unknown_name",
+      "exact_message": "unknown pulse op: drve; did you mean drive()?",
+      "fix": "did you mean drive()?",
+      "did_you_mean": "drive",
+      "misspelled": null
+    },
+    "misspelling_only": {
+      "code": "other",
+      "exact_message": "unknown pulse op: drve",
+      "fix": "",
+      "did_you_mean": null,
+      "misspelled": "drve"
+    },
+    "timing": {
+      "code": "timing",
+      "exact_message": "unknown schedule policy: aspa; use asap",
+      "fix": "use asap",
+      "did_you_mean": "asap",
+      "misspelled": "aspa"
+    }
+  },
+  "caller_supplied_unsupported_diagnostic": {
+    "no_problems": {
+      "exact_message": "routing is unavailable",
+      "location": null
+    },
+    "file_only": {
+      "exact_message": "routing is unavailable:\n  later.py: devices: unsupported device",
+      "location": {"file": "later.py", "line": null, "column": null, "source": "", "path": "devices"}
+    },
+    "column_without_line": {
+      "exact_message": "routing is unavailable:\n  later.py: devices: unsupported device",
+      "location": {"file": "later.py", "line": null, "column": 3, "source": "", "path": "devices"}
+    },
+    "first_located": {
+      "exact_message": "routing is unavailable:\n  controller: a controller is required\n  layout.py:7:3: routes: unknown route; choose a configured route\n  later.py: devices: unsupported device",
+      "location": {"file": "layout.py", "line": 7, "column": 3, "source": "route = unknown", "path": "routes"}
+    }
+  },
+  "system_definition_message": {
+    "custom": "invalid readout settings:\n  readout.gain: expected a positive gain; use a gain above zero",
+    "default": "1 problem in the quantum system definition:\n  readout.gain: expected a positive gain; use a gain above zero",
+    "summary_only": "invalid readout settings"
   },
   "system_data_type": {
     "kind": "InvalidTypeError",
@@ -100,21 +351,40 @@
   "inferred_system_missing": {
     "kind": "NoQuantumSystemError",
     "code": null,
-    "message": "was called without qudit handles and reads none from its globals or closures",
+    "exact_message": "with_no_handles() was called without qudit handles and reads none from its globals or closures, so it has no quantum system: pass handles of a quantum system (qs.qudits[i]), read them in the kernel from a global or closure, or compile it for one with cudaq_pulse.compile(k, quantum_system=qs)",
     "location": null,
+    "problems": []
+  },
+  "inferred_system_mismatch": {
+    "kind": "QuantumSystemMismatchError",
+    "code": null,
+    "exact_message": "with_two_systems() got qudits of two different quantum systems, both named 'transmon_surface17': one with layout 0..16, the other with layout 0..2; pass handles of one quantum system",
+    "location": null,
+    "problems": []
+  },
+  "bound_system_mismatch": {
+    "kind": "QuantumSystemMismatchError",
+    "code": null,
+    "exact_message": "get_drive_line(): argument 1 is qudit 2 of transmon_surface17, and the kernel compiles for transmon_surface17: take the handle from transmon_surface17, or pass handles of transmon_surface17 (or compile for it)",
+    "location": {
+      "path": "with_foreign_handle",
+      "source": "drive(get_drive_line(handle), square(40, 0.2))"
+    },
     "problems": []
   },
   "no_process_system": {
     "kind": "NoProcessQuantumSystemError",
     "code": null,
-    "message": "CUDAQ_PULSE_QUANTUM_SYSTEM",
+    "message": "quantum_system() with no argument returns the process quantum system, and none is configured: name one, as quantum_system(\"transmon_surface17\"), or set one of:\n    CUDAQ_PULSE_QUANTUM_SYSTEM=transmon_surface17 python script.py\n    python -m cudaq_pulse --quantum-system transmon_surface17 script.py\nAvailable quantum systems: atom_array, cat_chain, transmon_lattice, transmon_surface17",
     "location": null,
     "problems": []
   },
   "unknown_system_name": {
     "kind": "UnknownQuantumSystemError",
     "code": null,
-    "message": "no registered quantum system 'transmon_17'; did you mean 'transmon_surface17'? the registered names are "
+    "message": "no registered quantum system 'transmon_17'; did you mean 'transmon_surface17'? the registered names are ",
+    "location": null,
+    "problems": []
   },
   "record_negative_duration": {
     "kind": "CompilationError",
@@ -135,5 +405,541 @@
     "kind": "CompilationError",
     "code": "calibration",
     "message": "has no duration_ns, so it does not play"
-  }
+  },
+  "simulate_dressed_layout_warning": {
+    "kind": "_DressedLayoutWarning",
+    "exact_message": "simulate: qudits 0, 1 are so near resonance that, simulated without qudits 2, 3, no frequencies give them the dressed frequencies they have on the whole quantum system: they are simulated up to 419 kHz from them. Simulate qudits 2, 3 too to have them exactly.",
+    "system": {
+      "format": "cudaq-pulse.system/1",
+      "name": "dressed_layout_warning",
+      "clock_ghz": 2.0,
+      "model": {"kind": "transmon"},
+      "qudits": [
+        {"index": 0, "frequency_hz": 5000000000.0, "anharmonicity_hz": -200000000.0, "t1_us": 0.0, "t2_star_us": 0.0},
+        {"index": 1, "frequency_hz": 5001000000.0, "anharmonicity_hz": -200000000.0, "t1_us": 0.0, "t2_star_us": 0.0},
+        {"index": 2, "frequency_hz": 5015000000.0, "anharmonicity_hz": -200000000.0, "t1_us": 0.0, "t2_star_us": 0.0},
+        {"index": 3, "frequency_hz": 5016000000.0, "anharmonicity_hz": -200000000.0, "t1_us": 0.0, "t2_star_us": 0.0}
+      ],
+      "couplings": [
+        {"qudits": [0, 1], "strength_hz": 5000000.0},
+        {"qudits": [0, 2], "strength_hz": 5000000.0},
+        {"qudits": [1, 3], "strength_hz": 5000000.0}
+      ]
+    }
+  },
+  "simulate_expectation_options": {
+    "iq": "simulate(iq=True): a program that takes expectations keeps no IQ points for result.iq; simulate it without iq=True",
+    "sampled": "a program that takes an expectation is not simulated with branches='sampled' yet"
+  },
+  "simulate_cpu_only_model": {
+    "kind": "UnsupportedError",
+    "code": null,
+    "message": "NeutralAtomModel simulates on the CPU only; pass backend='cpu'",
+    "location": null,
+    "problems": []
+  },
+  "controller_timing_entries": [
+    {
+      "id": "supports_timeouts",
+      "violations": [
+        "the wait for check_bit__1 at 701 has a timeout; the controller cannot stop waiting for an answer, so take it with result() (no timeout)"
+      ],
+      "entries": [
+        {
+          "where": "controllers[0]",
+          "limit": "supports_timeouts",
+          "line": null,
+          "value": null,
+          "bound": null,
+          "unit": "",
+          "cycle": 701,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "update_buses",
+      "violations": [
+        "controllers[0]: update bus 0 (drive line of qudit 0 and readout line of qudit 0): the readout on line 1 at 16 updates its tone 0 cycles after the drive on line 0 at 16; the bus carries one update per 8 cycles (Controller.update_buses)"
+      ],
+      "entries": [
+        {
+          "where": "controllers[0]",
+          "limit": "update_buses",
+          "line": 1,
+          "value": 0,
+          "bound": 8,
+          "unit": "cycles",
+          "cycle": 16,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "blocks_on_calls",
+      "violations": [
+        "controllers[1] (box.b): line 2: the drive at 300 plays while the call to decode sent at 100 is out, until its answer is due at 400; the controller blocks on calls (Controller.blocks_on_calls)"
+      ],
+      "entries": [
+        {
+          "where": "controllers[1] (box.b)",
+          "limit": "blocks_on_calls",
+          "line": 2,
+          "value": 300,
+          "bound": 400,
+          "unit": "cycles",
+          "cycle": 300,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "sample_rate_ghz",
+      "violations": [
+        "line 0: the drive at 16 plays samples made for 2 GHz, and the controller's lines play 1 GHz"
+      ],
+      "entries": [
+        {
+          "where": "controllers[0]",
+          "limit": "sample_rate_ghz",
+          "line": 0,
+          "value": 2,
+          "bound": 1,
+          "unit": "GHz",
+          "cycle": 16,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "feedback_latency_cycles",
+      "violations": [
+        "controllers[1]: the drive on line 3 at 200 waits for the readout of controllers[0] ending at 150, whose outcome reaches it 60 cycles later, at 210 (40 of feedback and peer latency, and 20 of the two controllers' start uncertainty); start it at 210 or later: schedule with rcp, which waits for it, or wait 10 cycles before it on its line"
+      ],
+      "entries": [
+        {
+          "where": "controllers[1]",
+          "limit": "feedback_latency_cycles",
+          "line": 3,
+          "value": 50,
+          "bound": 60,
+          "unit": "cycles",
+          "cycle": 200,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "alignment_tolerance_cycles",
+      "violations": [
+        "controllers[1]: the sync at 0 lines up the drive on line 1 with the pulses of controllers[0], but they land within 2 of its cycles of where they are meant to (2 of clock_skew_cycles), more than its alignment_tolerance_cycles of 1; raise its alignment_tolerance_cycles to 2",
+        "controllers[1]: the sync at 8 lines up the drive on line 1 with the pulses of controllers[0], but they land within 2.75 of its cycles of where they are meant to (2.75 of clock_skew_cycles), more than its alignment_tolerance_cycles of 1; raise its alignment_tolerance_cycles to 2.75"
+      ],
+      "entries": [
+        {
+          "where": "controllers[1]",
+          "limit": "alignment_tolerance_cycles",
+          "line": null,
+          "value": 2.75,
+          "bound": 1,
+          "unit": "cycles",
+          "cycle": 0,
+          "count": 2
+        }
+      ]
+    },
+    {
+      "id": "coupling_pulse_lengths",
+      "violations": [
+        "line 0 (coupling of qudit 0): the drive at 40 lasts 40 cycles; the line plays none shorter than 50 (CouplingLine(0).min_pulse_cycles)",
+        "line 0 (coupling of qudit 0): the drive at 0 lasts 36 cycles; the line plays none shorter than 50 (CouplingLine(0).min_pulse_cycles)"
+      ],
+      "entries": [
+        {
+          "where": "controllers[0]",
+          "limit": "min_pulse_cycles",
+          "line": 0,
+          "value": 36,
+          "bound": 50,
+          "unit": "cycles",
+          "cycle": 0,
+          "count": 2
+        }
+      ]
+    },
+    {
+      "id": "runtime_idle_distance",
+      "violations": [
+        "line 0: the drive at 4 starts 4 cycles after the drive at 0 with the waits of run-time length at their lowest lengths, and 5 with them at another length; the controller needs exactly 4 or at least 8 cycles"
+      ],
+      "entries": [
+        {
+          "where": "controllers[0]",
+          "limit": "min_idle_cycles",
+          "line": 0,
+          "value": 5,
+          "bound": 8,
+          "unit": "cycles",
+          "cycle": 4,
+          "count": 1
+        }
+      ]
+    }
+  ],
+  "controller_routing_entries": [
+    {
+      "id": "max_frequencies_per_line",
+      "violations": [
+        "the readout line of qudits 0..2 (controllers[1].readout_lines[0]): 3 tone frequencies; the controller holds 2 per line"
+      ],
+      "entries": [
+        {
+          "where": "controllers[1]",
+          "limit": "max_frequencies_per_line",
+          "line": null,
+          "value": 3,
+          "bound": 2,
+          "unit": "tones",
+          "cycle": null,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "drive_lines",
+      "violations": [
+        "line 2 (the drive line of qudit 4) is on no controller; add 4 to the drive_lines of one of the control system's controllers"
+      ],
+      "entries": [
+        {
+          "where": "control system",
+          "limit": "drive_lines",
+          "line": 2,
+          "value": null,
+          "bound": null,
+          "unit": "",
+          "cycle": null,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "supports_on_line",
+      "violations": [
+        "controllers[0]: the drive on line 2 (qudit 1) at cycle 116 needs 'branch', which the controller does not support; run that part of the program on a controller that supports it, or write it without 'branch'"
+      ],
+      "entries": [
+        {
+          "where": "controllers[0]",
+          "limit": "supports",
+          "line": 2,
+          "value": null,
+          "bound": null,
+          "unit": "",
+          "cycle": 116,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "supports",
+      "violations": [
+        "controllers[0]: the submit of flip at cycle 100 needs 'call', which the controller does not support; run that part of the program on a controller that supports it, or write it without 'call'"
+      ],
+      "entries": [
+        {
+          "where": "controllers[0]",
+          "limit": "supports",
+          "line": null,
+          "value": null,
+          "bound": null,
+          "unit": "",
+          "cycle": 100,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "per_controller",
+      "violations": [
+        "the submit of decode over link 'gpu', which has one instance per controller, is on controllers[0], controllers[1] (box.b); a call over it runs on one controller's instance: send its measurements and use its answer on one controller, or make the link shared (drop per_controller)"
+      ],
+      "entries": [
+        {
+          "where": "link 'gpu'",
+          "limit": "per_controller",
+          "line": null,
+          "value": 2,
+          "bound": 1,
+          "unit": "controllers",
+          "cycle": null,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "controllers",
+      "violations": [
+        "the answer of flip__1 over link 'feedback' answers controllers[1] (box.b), which the link does not reach; add it to the link's controllers, or play those lines on one of [0]"
+      ],
+      "entries": [
+        {
+          "where": "link 'feedback'",
+          "limit": "controllers",
+          "line": null,
+          "value": null,
+          "bound": null,
+          "unit": "",
+          "cycle": null,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "broadcast",
+      "violations": [
+        "line 0 is the drive line of run-time qudit 0, bound to qudit 0, which the broadcast drive line of qudits 0..2 reaches: a run-time qudit's line is that qudit's alone"
+      ],
+      "entries": [
+        {
+          "where": "control system",
+          "limit": "broadcast",
+          "line": 0,
+          "value": null,
+          "bound": null,
+          "unit": "",
+          "cycle": null,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "fixed_cost_only",
+      "violations": [
+        "_remote__1 is not fixed-cost, which processors[0] of controllers[0] runs only: _remote line 364: a while loop (its trip count is not fixed)"
+      ],
+      "entries": [
+        {
+          "where": "_remote__1",
+          "limit": "fixed_cost_only",
+          "line": null,
+          "value": null,
+          "bound": null,
+          "unit": "",
+          "cycle": null,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "unsupported",
+      "violations": [
+        "flip uses float (2), which processors[0] of controllers[0] does not support"
+      ],
+      "entries": [
+        {
+          "where": "flip",
+          "limit": "unsupported",
+          "line": null,
+          "value": null,
+          "bound": null,
+          "unit": "",
+          "cycle": null,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "shared_waveform_memory",
+      "violations": [
+        "the readout line of qudits 0..2 (controllers[1] (rack: readout).readout_lines[0]): its waveforms take 80 samples; the controller's waveform memory holds 60 per line"
+      ],
+      "entries": [
+        {
+          "where": "controllers[1] (rack: readout)",
+          "limit": "waveform_memory_samples",
+          "line": null,
+          "value": 80,
+          "bound": 60,
+          "unit": "samples",
+          "cycle": null,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "clock_ghz_1",
+      "violations": [
+        "line d0, on controllers[1] at 2 GHz: the drive that is event 3 has a length, computed at run time, of 2.5, 3.5 cycles for some outcomes, which isn't a whole number of the line's timesteps of 2 cycles"
+      ],
+      "entries": [
+        {
+          "where": "controllers[1]",
+          "limit": "clock_ghz",
+          "line": null,
+          "value": 2.5,
+          "bound": 2,
+          "unit": "cycles",
+          "cycle": null,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "clock_ghz_2",
+      "violations": [
+        "line d0, on the awg at 2 GHz: the drive that is event 3 plays a 'gaussian' waveform whose operand sigma is computed at run time, and the export can't tell whether that operand is a time"
+      ],
+      "entries": [
+        {
+          "where": "controllers[0]",
+          "limit": "clock_ghz",
+          "line": null,
+          "value": null,
+          "bound": null,
+          "unit": "",
+          "cycle": null,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "max_concurrent_drives_1",
+      "violations": [
+        "3 drives play at once from cycle 0, and up to 4; the control system plays at most 2 (max_concurrent_drives): compile with schedule=\"rcp\" or \"alap_rcp\", which keep to it"
+      ],
+      "entries": [
+        {
+          "where": "control system",
+          "limit": "max_concurrent_drives",
+          "line": null,
+          "value": 4,
+          "bound": 2,
+          "unit": "drives",
+          "cycle": 0,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "max_concurrent_drives_2",
+      "violations": [
+        "2 drives play at once at cycle 9800 (rolled loops of different periods, too many copies to count one by one for the first such cycle); the control system plays at most 1 (max_concurrent_drives): compile with schedule=\"rcp\" or \"alap_rcp\", which keep to it"
+      ],
+      "entries": [
+        {
+          "where": "control system",
+          "limit": "max_concurrent_drives",
+          "line": null,
+          "value": 2,
+          "bound": 1,
+          "unit": "drives",
+          "cycle": 9800,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "max_concurrent_readouts_1",
+      "violations": [
+        "2 readouts can play at once from cycle 600: what follows the wait on d0 that ends at cycle 117 (up to 3984 cycles later) starts later in a run than it is placed; the control system plays at most 1 (max_concurrent_readouts): sync the lines after the wait"
+      ],
+      "entries": [
+        {
+          "where": "control system",
+          "limit": "max_concurrent_readouts",
+          "line": null,
+          "value": 2,
+          "bound": 1,
+          "unit": "readouts",
+          "cycle": 600,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "off_grid_1",
+      "violations": [
+        "line d-1 moves in timesteps of 8 cycles; 100 cycles isn't a whole number of timesteps (the wait at cycle 16; pulse.round_duration(line, 100) gives 104, or 96 rounding down)"
+      ],
+      "entries": [
+        {
+          "where": null,
+          "limit": "clock_ghz",
+          "line": null,
+          "value": 100,
+          "bound": 8,
+          "unit": "cycles",
+          "cycle": 16,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "off_grid_2",
+      "violations": [
+        "line d0 moves in timesteps of 4 cycles; the drive starts at cycle 6, which isn't a whole number of timesteps (the nearest starts are 4 and 8)"
+      ],
+      "entries": [
+        {
+          "where": null,
+          "limit": "clock_ghz",
+          "line": null,
+          "value": 6,
+          "bound": 4,
+          "unit": "cycles",
+          "cycle": 6,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "off_grid_groups_by_line",
+      "violations": [
+        "line d0 moves in timesteps of 4 cycles; the drive starts at cycle 6, which isn't a whole number of timesteps (the nearest starts are 4 and 8)",
+        "line d-1 moves in timesteps of 8 cycles; 100 cycles isn't a whole number of timesteps (the wait at cycle 16; pulse.round_duration(line, 100) gives 104, or 96 rounding down)",
+        "line d0 moves in timesteps of 4 cycles; the drive starts at cycle 10, which isn't a whole number of timesteps (the nearest starts are 4 and 8)"
+      ],
+      "entries": [
+        {
+          "where": null,
+          "limit": "clock_ghz",
+          "line": null,
+          "value": 10,
+          "bound": 4,
+          "unit": "cycles",
+          "cycle": 6,
+          "count": 2
+        },
+        {
+          "where": null,
+          "limit": "clock_ghz",
+          "line": null,
+          "value": 100,
+          "bound": 8,
+          "unit": "cycles",
+          "cycle": 16,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "off_grid_coupling_line",
+      "violations": [
+        "line 3 (coupling of qudit 0) moves in timesteps of 7 cycles; the drive starts at cycle 12, which is not on that grid"
+      ],
+      "entries": [
+        {
+          "where": "controllers[0]",
+          "limit": "cycles_per_timestep",
+          "line": 3,
+          "value": null,
+          "bound": 7,
+          "unit": "cycles",
+          "cycle": 12,
+          "count": 1
+        }
+      ]
+    }
+  ]
 }

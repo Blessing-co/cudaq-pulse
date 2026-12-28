@@ -176,6 +176,15 @@ CQP_API cqp_status cqp_module_loaded_arguments(cqp_module loaded,
 CQP_API cqp_status cqp_check_calibration_definition(
     const cqp_load_definition *definition, double clock_ghz);
 
+/* Describe arguments and line state for a named calibration call. Optional
+ * qudit line flags follow argument order. The UTF-8 JSON result records values
+ * as [name, type, length kind], qudit line flags, coupling positions, readout
+ * count, returned readout indices and named length defaults. Release the
+ * result with cqp_buffer_free. */
+CQP_API cqp_status cqp_calibration_definition_signature(
+    const cqp_load_definition *definition, const cqp_load_qudit_lines *lines,
+    size_t line_count, cqp_buffer *out);
+
 /* Initialize out->size. The distinct call names are in first occurrence
  * order. Release the storage with cqp_buffer_free. */
 CQP_API cqp_status cqp_module_held_calls(cqp_module source,

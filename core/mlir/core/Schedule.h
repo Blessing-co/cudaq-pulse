@@ -18,15 +18,17 @@ class PassManager;
 
 namespace cudaq_pulse {
 
-/// The policy, four resource settings, and whether to check classical calls
-/// and place tone changes. Non-RCP policies use only the readout latency.
-using SchedulePipelineOptions =
-    std::tuple<std::string, int64_t, int64_t, int64_t, int64_t, bool, bool>;
+/// The policy, four resource settings, and whether to check classical calls,
+/// place tone changes, and fold a new numeric binding before scheduling.
+/// Non-RCP policies use only the readout latency.
+using SchedulePipelineOptions = std::tuple<std::string, int64_t, int64_t,
+                                           int64_t, int64_t, bool, bool, bool>;
 
 SchedulePipelineOptions schedulePipelineOptions(
     mlir::ModuleOp module, const std::string &policy, int64_t maxDrives,
     int64_t maxReadouts, int64_t readoutLatency, int64_t switchPenalty,
-    bool checkCalls, std::optional<bool> hasToneChanges = std::nullopt);
+    bool checkCalls, std::optional<bool> hasToneChanges = std::nullopt,
+    bool foldBoundValues = false);
 
 void addSchedulePasses(mlir::PassManager &pm,
                        const SchedulePipelineOptions &options);

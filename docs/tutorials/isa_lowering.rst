@@ -54,7 +54,7 @@ order:
      - Sets channel 0's oscillator to 5.002 GHz.
    * - ``shift_phase ch0 0.502655``
      - Adds 0.502655 rad to its phase.
-   * - ``play ch0 w0 0.25``
+   * - ``drive ch0 w0 0.25``
      - Starts waveform ``w0`` on channel 0, at gain 0.25.
    * - ``acquire ch1.0 w1 0.05 m4``
      - Starts ``w1`` on tone 0 of channel 1, and acquires into bit ``m4``.
@@ -75,7 +75,7 @@ order:
 
 A few rules complete the picture:
 
-- Only ``wait`` moves time. A ``play`` or ``acquire`` starts a pulse and
+- Only ``wait`` moves time. A ``drive`` or ``acquire`` starts a pulse and
   returns.
 - A channel that several qudits share has an oscillator per tone, such as
   ``ch1.0`` and ``ch1.1``.
@@ -100,7 +100,7 @@ are the toy model's limits:
    :start-at: # Pulses start and end
    :end-at: supports_timeouts
 
-The file also names the model and lists what it supports: plays,
+The file also names the model and lists what it supports: drives,
 readouts, waits, syncs, branches, forwarding outcomes, and decoder calls.
 Save it next to your code:
 
@@ -493,19 +493,21 @@ Waveforms that differ only in gain share a table entry, which
    :region: waveforms
    :example-source: src/toy_isa.rs
 
-Play and acquire
-~~~~~~~~~~~~~~~~
+.. _play-and-acquire:
 
-A drive becomes a ``play``. A readout becomes an ``acquire`` into the
+Drive and acquire
+~~~~~~~~~~~~~~~~~
+
+A drive becomes a ``drive`` instruction. A readout becomes an ``acquire`` into the
 bit named for its event index:
 
 .. literalinclude:: ../../examples/isa_lowering/toy_isa.py
    :language: python
    :class: fragment
-   :pyobject: play
+   :pyobject: drive_or_acquire
 
 .. rust-code:: tutorials/isa_lowering.rs
-   :region: play
+   :region: drive_or_acquire
    :example-source: src/toy_isa.rs
 
 The event index is the same in every controller's part of a program. So
@@ -678,11 +680,11 @@ The head names the channels and the waveform table:
    .wave w0 40
    .wave w1 200
    set_freq ch0 5000000000
-   play ch0 w0 0.25
+   drive ch0 w0 0.25
    wait 35
    set_freq ch0 5002000000
    shift_phase ch0 2.827433
-   play ch0 w0 0.25
+   drive ch0 w0 0.25
 
 What to notice:
 
@@ -712,7 +714,7 @@ The rest of the listing reads the qudit out and resets it:
    branch !m4 end0
    set_freq ch0 5000000000
    shift_phase ch0 0.502655
-   play ch0 w0 0.5
+   drive ch0 w0 0.5
    shift_phase ch0 -0.502655
    end0:
 
@@ -839,16 +841,16 @@ Check your own programs against their schedule the same way:
 
    from toy_isa import events
 
-   played = []
+   issued = []
    for event in events(toy):
-       played.append((event["kind"], event["line"], event["start_cycles"]))
+       issued.append((event["kind"], event["line"], event["start_cycles"]))
 
    expected = []
    for event in scheduled.schedule:
        if event.kind != "wait":
            expected.append((event.kind, event.line, event.start_cycles))
 
-   print("plays as scheduled:", sorted(played) == sorted(expected))
+   print("matches schedule:", sorted(issued) == sorted(expected))
 
 .. rust-code:: tutorials/isa_lowering.rs
    :region: own_program
@@ -856,7 +858,7 @@ Check your own programs against their schedule the same way:
 .. code-block:: text
    :class: output
 
-   plays as scheduled: True
+   matches schedule: True
 
 Then pin each listing with a golden copy in your tests.
 

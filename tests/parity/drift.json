@@ -1,4 +1,8 @@
 {
+  "drift_display": [
+    "Drift({}, seed=0)",
+    "Drift({6: {'frequency_hz': OrnsteinUhlenbeck(sigma=20000.0, correlation_time=2 s), 'drive': {'amplitude_scale_rad_per_ns': LogWalk(sigma=0.15, per=2 s)}, 'readout': {'linewidth_hz': RandomWalk(sigma=12.5, per=2 s), 'amplifiers': {2: {'gain_db': ConstantRate(sigma=0.3, per=2 s), 'noise_temperature_k': LogWalk(sigma=0.25, per=2 s)}, 0: {'noise_temperature_k': LogWalk(sigma=0.5, per=2 s)}}}}, (7, 2): {'strength_hz': ConstantRate(sigma=50.0, per=2 s)}, 0: {'t1_us': Telegraph(low_fraction=0.25, dwell_time=2 s)}}, seed=340282366920938463463374607431768211455)"
+  ],
   "law_display": [
     "Telegraph(low_fraction=0.25, dwell_time=1.230001 us)",
     "OrnsteinUhlenbeck(sigma=20000.0, correlation_time=1.230001 us)",

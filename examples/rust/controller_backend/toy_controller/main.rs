@@ -16,6 +16,7 @@ fn main() -> ExampleResult {
     backends.register("toy", || Ok(ToyBackend { qudits: 8 }))?;
     assert_eq!(backends.available(), ["toy"]);
     let backend = backends.get("toy")?;
+    assert_eq!(backend.name(), "toy");
     assert!(Arc::ptr_eq(&backend, &backends.get("toy")?));
 
     let program = demo(backend.as_ref(), false)?;

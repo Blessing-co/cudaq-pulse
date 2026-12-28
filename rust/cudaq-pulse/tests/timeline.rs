@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fs};
 
 use cudaq_pulse::{
     BuildResult, ClassicalAnswer, ClassicalArgument, ClassicalFunction, ClassicalType,
@@ -13,10 +13,13 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 struct Fixture {
     compiled: Oracle,
+    figure_size_inches: [f64; 2],
     events: Oracle,
     links: Oracle,
     linked: Oracle,
     linked_control: serde_json::Value,
+    named: Oracle,
+    named_control: serde_json::Value,
     link_events: Vec<(String, i64, i64, i64)>,
     empty: Oracle,
 }
@@ -225,6 +228,41 @@ fn compiled_and_event_only_timelines_match_python() {
 }
 
 #[test]
+fn timeline_matches_the_requested_python_figure_size() {
+    let oracle = fixture();
+    let timeline = Timeline::from_schedule(&scheduled_program(), 4).unwrap();
+    let title = &oracle.compiled.title;
+    let [width, height] = oracle.figure_size_inches;
+    let svg = timeline.to_svg_with_size(title, [width, height]).unwrap();
+    let header = svg.lines().next().unwrap();
+    assert_eq!(attr(header, "width"), format!("{width}in"));
+    assert_eq!(attr(header, "height"), format!("{height}in"));
+    assert_eq!(
+        attr(header, "viewBox"),
+        attr(timeline.to_svg(title).lines().next().unwrap(), "viewBox")
+    );
+    let path =
+        std::env::temp_dir().join(format!("cudaq-pulse-timeline-{}.svg", std::process::id()));
+    timeline
+        .save_schedule_with_size(&path, title, [width, height])
+        .unwrap();
+    let saved = fs::read_to_string(&path).unwrap();
+    fs::remove_file(&path).unwrap();
+    assert_eq!(saved, svg);
+    for size in [
+        [0.0, 1.0],
+        [1.0, -1.0],
+        [f64::NAN, 1.0],
+        [1.0, f64::INFINITY],
+    ] {
+        assert!(matches!(
+            timeline.to_svg_with_size(title, size),
+            Err(TimelineError::InvalidFigureSize)
+        ));
+    }
+}
+
+#[test]
 fn classical_marks_and_line_order_match_python() {
     let oracle = fixture();
     let events: Vec<_> = oracle
@@ -266,7 +304,6 @@ fn a_native_classical_call_matches_python_with_the_exported_link_name() {
         panic!("expected one link");
     };
     let link_id = link["id"].as_i64().unwrap();
-    let label = format!("link {}", link["name"].as_str().unwrap());
     document["control_system"] = oracle.linked_control;
 
     let target = Target::from_json(document.to_string()).unwrap();
@@ -304,10 +341,34 @@ fn a_native_classical_call_matches_python_with_the_exported_link_name() {
     )
     .unwrap();
     let scheduled = compiled.lower(&[]).unwrap();
-    let timeline = Timeline::from_schedule(&scheduled, 20)
-        .unwrap()
-        .with_labels(&BTreeMap::from([(TimelineLane::Link(link_id), label)]));
+    let timeline = Timeline::from_schedule(&scheduled, 20).unwrap();
     assert_plot(&timeline, &oracle.linked);
+}
+
+#[test]
+fn named_controller_output_matches_its_python_timeline_label() {
+    #[kernel]
+    fn named_line() -> BuildResult<()> {
+        let qudit = qudit(3)?;
+        let mut line = drive_line_named(&qudit, "auxiliary")?;
+        let pulse = square(40, 0.1)?;
+        drive(&mut line, pulse)
+    }
+
+    let oracle = fixture();
+    let mut settings: serde_json::Value = serde_json::from_str(&target().canonical_json()).unwrap();
+    settings["control_system"] = oracle.named_control;
+    let target = Target::from_json(settings.to_string()).unwrap();
+    let options = CompileOptions {
+        schedule: Schedule::Asap,
+        ..Default::default()
+    };
+    let scheduled = compile(&named_line(&target).unwrap(), &options)
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+    let timeline = Timeline::from_schedule(&scheduled, 8).unwrap();
+    assert_plot(&timeline, &oracle.named);
 }
 
 fn repeated(trips: i64) -> Scheduled {

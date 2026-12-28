@@ -3,72 +3,163 @@
 
 use std::fmt;
 
-use super::{ControllerUsage, ProcessorUsage};
-use crate::{classical::emulation::LinkSelector, formatting::PythonGeneral};
+use super::{ControllerProcessors, ControllerUsage, LinkUsage, ProcessorUsage, UsageReport};
+use crate::{
+    classical::emulation::LinkSelector,
+    formatting::{PythonFloat, PythonGeneral, PythonOption, PythonString, PythonTuple},
+};
+
+impl fmt::Display for ControllerProcessors<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "ControllerUsage(controller={}, model={}, processors={})",
+            self.controller,
+            PythonOption(self.model.map(PythonString)),
+            PythonTuple(self.processors),
+        )
+    }
+}
+
+impl fmt::Display for ProcessorUsage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let configuration = self.processor_configuration().ok();
+        let totals = self.static_cost().ok().flatten();
+        write!(
+            f,
+            concat!(
+                "ProcessorUsage(controller={}, index={}, processor={}, clock_ghz={}, ",
+                "functions={}, op_count={}, state_bytes={}, calls_per_shot={}, ",
+                "bytes_per_shot={}, peak_concurrent_calls={})",
+            ),
+            self.controller,
+            self.processor,
+            PythonOption(configuration),
+            PythonFloat(self.clock_ghz),
+            PythonTuple(&self.functions),
+            PythonOption(totals.as_ref().map(|cost| cost.op_count)),
+            PythonOption(totals.as_ref().map(|cost| cost.state_bytes)),
+            PythonOption(self.calls_per_shot().ok()),
+            PythonOption(self.bytes_per_shot().ok()),
+            self.peak_concurrent_calls,
+        )
+    }
+}
 
 impl fmt::Display for ControllerUsage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.write_usage(f, true)
+    }
+}
+
+impl ControllerUsage {
+    pub(crate) fn write_usage(
+        &self,
+        f: &mut fmt::Formatter<'_>,
+        show_violations: bool,
+    ) -> fmt::Result {
         let violations = match self.violations() {
             Ok(violations) => violations,
             Err(error) => return write!(f, "Controller usage: {error}"),
         };
-        f.write_str(if violations.is_empty() {
-            "Controller usage: within limits"
-        } else {
-            "Controller usage: over limits"
-        })?;
-        for processor in &self.processors {
-            processor.write_table(f)?;
-        }
-        let off_board = self.off_board_functions().collect::<Vec<_>>();
-        if !off_board.is_empty() {
-            write!(f, "\nOff the processors: {}", off_board.join(", "))?;
-        }
-        if !self.links.is_empty() {
-            write!(
-                f,
-                "\nLinks, per shot\n  {:<11} {:>5} {:>9} {:>9} {:>7}",
-                "link", "calls", "slots", "largest B", "bytes"
-            )?;
-        }
-        for link in &self.links {
-            let mut name = match link.selector() {
-                LinkSelector::Name(name) => name.to_owned(),
-                LinkSelector::Id(id) => id.to_string(),
-            };
-            if let Some(controller) = link.controller {
-                name.push('@');
-                name.push_str(&controller.to_string());
-            }
-            write!(
-                f,
-                "\n  {name:<11} {:>5} {:>4}/{:<4} {:>4}/{:<4} {:>7}",
-                link.calls_per_shot,
-                link.peak_slots_used,
-                link.slots,
-                link.largest_message_bytes,
-                link.slot_bytes,
-                link.bytes_per_shot,
-            )?;
-        }
-        if !violations.is_empty() {
-            f.write_str("\nExceeds:")?;
-            for violation in violations {
-                write!(f, "\n  {violation}")?;
-            }
-        }
-        Ok(())
+        let processors = self
+            .processors
+            .iter()
+            .map(|row| (row.controller, row.controller_model.as_deref(), row));
+        write_usage_table(
+            f,
+            processors,
+            self.off_board_functions(),
+            &self.links,
+            &violations,
+            show_violations,
+        )
     }
 }
 
+impl fmt::Display for UsageReport<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let processors = self.controllers.iter().flat_map(|row| {
+            row.processors
+                .iter()
+                .map(move |processor| (row.controller, row.model, processor))
+        });
+        write_usage_table(
+            f,
+            processors,
+            self.off_board.iter().map(String::as_str),
+            &self.links,
+            &self.violations,
+            true,
+        )
+    }
+}
+
+fn write_usage_table<'a>(
+    f: &mut fmt::Formatter<'_>,
+    processors: impl Iterator<Item = (usize, Option<&'a str>, &'a ProcessorUsage)>,
+    off_board: impl Iterator<Item = &'a str>,
+    links: &[LinkUsage],
+    violations: &[String],
+    show_violations: bool,
+) -> fmt::Result {
+    f.write_str(if violations.is_empty() {
+        "Controller usage: within limits"
+    } else {
+        "Controller usage: over limits"
+    })?;
+    for (controller, model, processor) in processors {
+        processor.write_table(f, controller, model)?;
+    }
+    let off_board = off_board.collect::<Vec<_>>();
+    if !off_board.is_empty() {
+        write!(f, "\nOff the processors: {}", off_board.join(", "))?;
+    }
+    if !links.is_empty() {
+        write!(
+            f,
+            "\nLinks, per shot\n  {:<11} {:>5} {:>9} {:>9} {:>7}",
+            "link", "calls", "slots", "largest B", "bytes"
+        )?;
+    }
+    for link in links {
+        let mut name = match link.selector() {
+            LinkSelector::Name(name) => name.to_owned(),
+            LinkSelector::Id(id) => id.to_string(),
+        };
+        if let Some(controller) = link.controller {
+            name.push('@');
+            name.push_str(&controller.to_string());
+        }
+        write!(
+            f,
+            "\n  {name:<11} {:>5} {:>4}/{:<4} {:>4}/{:<4} {:>7}",
+            link.calls_per_shot,
+            link.peak_slots_used,
+            link.slots,
+            link.largest_message_bytes,
+            link.slot_bytes,
+            link.bytes_per_shot,
+        )?;
+    }
+    if show_violations && !violations.is_empty() {
+        f.write_str("\nExceeds:")?;
+        for violation in violations {
+            write!(f, "\n  {violation}")?;
+        }
+    }
+    Ok(())
+}
+
 impl ProcessorUsage {
-    fn write_table(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "\ncontroller {}", self.controller)?;
-        if let Some(model) = self
-            .controller_model
-            .as_deref()
-            .filter(|model| !model.is_empty())
-        {
+    fn write_table(
+        &self,
+        f: &mut fmt::Formatter<'_>,
+        controller: usize,
+        model: Option<&str>,
+    ) -> fmt::Result {
+        write!(f, "\ncontroller {controller}")?;
+        if let Some(model) = model.filter(|model| !model.is_empty()) {
             write!(f, " ({model})")?;
         }
         write!(

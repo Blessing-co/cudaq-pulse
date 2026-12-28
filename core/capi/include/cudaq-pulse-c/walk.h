@@ -141,7 +141,8 @@ typedef struct {
   size_t body_end;
   size_t subtree_end;
   cqp_walk_range shifts;
-  /* A sync's line indices, or a move's carried qudits. */
+  /* A sync's line indices, a move's carried qudits, or a coupling drive
+   * or readout's carrier IDs. */
   cqp_walk_range operands;
   cqp_walk_range from_sites;
   cqp_walk_range to_sites;
@@ -331,7 +332,7 @@ typedef struct {
   int64_t start;
   int has_start;
   cqp_walk_range conditions;
-} cqp_detail_frame_update;
+} cqp_detail_tone_state_update;
 
 typedef struct {
   int64_t node;
@@ -360,6 +361,36 @@ typedef struct {
   int64_t tone;
   cqp_walk_range updates;
 } cqp_detail_tone;
+
+typedef struct {
+  /* Index in the event columns. Its body occupies the next body_count rows. */
+  size_t event;
+  int64_t trips;
+  int64_t first_iteration;
+  size_t body_count;
+} cqp_detail_loop;
+
+typedef struct {
+  /* Original, half-open indices in the complete timed event table. */
+  size_t begin, end;
+  int64_t copies, period_cycles, iteration_depth;
+  int64_t first_branch, branch_stride;
+  cqp_walk_range line_periods;
+} cqp_detail_timed_repeat;
+
+typedef struct {
+  int64_t cycles;
+  /* CQP_INDEX_NONE selects a physical line. Otherwise event is the
+   * classical submit or answer and line is -1. */
+  size_t event;
+  int64_t line;
+} cqp_detail_timed_line_period;
+
+typedef struct {
+  /* The number of boundary rows recorded before these copies were skipped. */
+  size_t boundaries_before;
+  int64_t first_segment, segments_per_copy, copies;
+} cqp_detail_timed_segment_skip;
 
 typedef struct {
   size_t size;
@@ -391,8 +422,8 @@ typedef struct {
   const size_t *callees;
   const size_t *wait_modes;
   const double *timeouts;
-  const size_t *frame_changes;
-  const int32_t *frame_values;
+  const size_t *tone_state_changes;
+  const int32_t *tone_state_values;
   const int64_t *segments;
   const int32_t *runtime_indices;
   const cqp_walk_range *acquisitions_by_event;
@@ -412,12 +443,12 @@ typedef struct {
   size_t expression_count;
   const cqp_detail_runtime_value *runtime_values;
   size_t runtime_value_count;
-  const cqp_detail_frame_update *frame_updates;
-  size_t frame_update_count;
+  const cqp_detail_tone_state_update *tone_state_updates;
+  size_t tone_state_update_count;
   const cqp_detail_waveform_operand *waveform_operands;
   size_t waveform_operand_count;
-  const cqp_detail_tone *final_frames;
-  size_t final_frame_count;
+  const cqp_detail_tone *final_tone_states;
+  size_t final_tone_state_count;
   const cqp_detail_tone *runtime_tones;
   size_t runtime_tone_count;
 
@@ -427,11 +458,44 @@ typedef struct {
   const int32_t *expression_indices;
   size_t expression_index_count;
   cqp_span_f64 numbers;
+  const cqp_detail_loop *loops;
+  size_t loop_count;
+  const cqp_detail_timed_repeat *timed_repeats;
+  size_t timed_repeat_count;
+  const cqp_detail_timed_line_period *timed_line_periods;
+  size_t timed_line_period_count;
+  /* Boundaries in the same walk as segments. Segment 0 precedes these rows. */
+  const cqp_segment *segment_boundaries;
+  size_t segment_boundary_count;
+  /* Timed-check skips in repeat order, including skips with no boundaries. */
+  const cqp_detail_timed_segment_skip *timed_segment_skips;
+  size_t timed_segment_skip_count;
 } cqp_detail_table;
 
 #define CQP_DETAIL_SEGMENTS UINT32_C(1)
 /* Keep loops in the detail walk, matching format /2 iteration coordinates. */
 #define CQP_DETAIL_ROLLED_LOOPS 2U
+/* Keep loops as the controller's instruction check sees them. Populates
+ * the loop column and omits waveform and acquisition payloads. */
+#define CQP_DETAIL_INSTRUCTIONS 4U
+/* Use the timed controller check walk. This mode keeps event indices and
+ * branch predicates and omits waveform, expression and acquisition payloads.
+ * The caller must supply the result prefix through timed_line_period_count. */
+#define CQP_DETAIL_TIMED_CHECK 8U
+/* Retain the timed walk's summaries in timed_repeats. A period of -1 selects
+ * the corresponding per-line period rows. */
+#define CQP_DETAIL_TIMED_REPEATS 16U
+/* Also summarize repeats whose lines advance at different periods. */
+#define CQP_DETAIL_TIMED_LINE_PERIODS 32U
+/* Walk every round with native event and round bounds. Includes segment IDs
+ * and their boundaries in the same buffer. Omits waveforms and acquisitions.
+ * The caller must supply the result prefix through segment_boundary_count. */
+#define CQP_DETAIL_BOUNDED_REPLAY 64U
+/* With TIMED_CHECK, include the wait boundaries the check walk visited and
+ * the segment ranges of the copies it skipped. Event segment IDs and boundary
+ * predecessors keep their full-walk numbering, including gaps. The caller
+ * must supply the result prefix through timed_segment_skip_count. */
+#define CQP_DETAIL_TIMED_SEGMENTS 128U
 
 typedef struct {
   int64_t tone;
@@ -456,9 +520,15 @@ CQP_API cqp_status cqp_module_duration_cycles(cqp_module module, int64_t *out);
 CQP_API cqp_status cqp_module_events(cqp_module module, int64_t inline_limit,
                                      cqp_event_table *out);
 /* Read allocation-order drive, readout, and coupling lines, including unused
- * lines. */
+ * lines and every carrier of a broadcast drive. */
 CQP_API cqp_status cqp_module_lines(cqp_module module,
                                     cqp_program_line_table *out);
+/* Count root event rows without allocating a table. Each timed row in a
+ * loop counts once per trip, with saturation at SIZE_MAX. For retained
+ * calls, sets *available to zero and leaves *out at zero. Otherwise
+ * sets *available to one. */
+CQP_API cqp_status cqp_module_root_event_count(cqp_module module, size_t *out,
+                                               uint8_t *available);
 /* Read each scheduled window once. Its end is in the first round of its
  * surrounding loops. The rounds are ordered from the outermost loop in. */
 CQP_API cqp_status cqp_module_acquisition_windows(
@@ -475,6 +545,12 @@ CQP_API cqp_status cqp_module_site_tree_with_tones(cqp_module module,
                                                    cqp_site_tone_table *out);
 CQP_API cqp_status cqp_module_detail(cqp_module module, uint32_t flags,
                                      cqp_detail_table *out);
+/* Read the detail projection in a controller's cycles. The JSON includes
+ * global line and event indices, pulse waveforms, and probe windows with
+ * integration weights. Free the returned storage with cqp_buffer_free. */
+CQP_API cqp_status cqp_module_controller_detail(cqp_module module,
+                                                int64_t controller_index,
+                                                cqp_buffer *out);
 CQP_API cqp_status cqp_module_timing(cqp_module module, cqp_timing_table *out);
 /* Read each scheduled classical submit, once per enclosing loop iteration.
  * The depletion span is in ns indexed by physical qudit. A missing entry is

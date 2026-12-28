@@ -24,6 +24,12 @@ def _time(nanoseconds):
     return Time(nanoseconds)
 
 
+@pytest.mark.parametrize("case", _CASES["nanoseconds"], ids=lambda case: case["name"])
+def test_exact_nanosecond_ratio(case):
+    duration = _time(case["input"]).exact_ns
+    assert [str(duration.numerator), str(duration.denominator)] == case["ratio"]
+
+
 @pytest.mark.parametrize("case", _CASES["exact"], ids=lambda case: case["name"])
 def test_exact_duration_cycles(case):
     attributes = {"duration": _time(case["nanoseconds"])}

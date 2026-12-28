@@ -52,6 +52,15 @@ impl MoveLine {
         self.name.as_deref()
     }
 
+    pub(crate) fn same_rules(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.timing, &other.timing)
+            && match (&self.trajectory, &other.trajectory) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+
     /// Give a trajectory for moves on this line, replacing linear interpolation.
     pub fn with_path(
         mut self,

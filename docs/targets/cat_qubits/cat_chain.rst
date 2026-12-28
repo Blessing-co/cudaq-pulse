@@ -403,16 +403,10 @@ for 2 us more while cat 0 waits:
 
 .. rust-output::
 
-   1000 3000 filled by explicit pump and buffer drive
+   1000 3000 filled by pump_on()
    C0 left alone: leakage 0.5326, coherence 0.410
    C0 pump_fill: leakage 0.0010, coherence 0.400
 
-.. lang-only:: rust
-
-   Rust reads the scheduled idle window, checks that the buffer drive is
-   free over the same interval, and places the pump and buffer drive in
-   the kernel. Automatic idle replacement with a fill spanning multiple
-   lines still requires Python.
 
 Held, the cat stays in its code states. The hold does not stop the
 parity flips of single-photon loss, at ``kappa_1 |alpha|^2``: a cat kept

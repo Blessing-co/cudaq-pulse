@@ -154,6 +154,169 @@
       "mode": "blocking"
     }
   ],
+  "public_declarations": {
+    "argument": 1.25,
+    "calls": [
+      {
+        "answer": 1.75,
+        "input": 1.25,
+        "name": "local_step"
+      },
+      {
+        "answer": 3.5,
+        "input": 1.75,
+        "name": "external_step"
+      }
+    ],
+    "external_options": {
+      "link": "random",
+      "max_latency_ns": 8.0,
+      "name": "external_step"
+    },
+    "host_answer": 1.75,
+    "host_options": {
+      "link": "control",
+      "max_latency_ns": 12.0,
+      "min_latency_ns": 3.0,
+      "name": "local_step",
+      "nominal_latency_ns": 7.0
+    },
+    "manifest": {
+      "format": "cudaq-pulse.call-manifest/1",
+      "functions": [
+        {
+          "answer_bytes": 32,
+          "argument_types": [
+            "f64"
+          ],
+          "deadline_ns": null,
+          "dispatch_key": 761098783,
+          "latency_mode": "bounded",
+          "latency_ns": {
+            "max": 12.0,
+            "min": 3.0,
+            "nominal": 7.0
+          },
+          "link": 0,
+          "link_name": "control",
+          "name": "local_step",
+          "random": null,
+          "request_bytes": 32,
+          "result_types": [
+            "f64"
+          ],
+          "schema": {
+            "args": [
+              {
+                "num_elements": 1,
+                "size_bytes": 8,
+                "type_id": 20
+              }
+            ],
+            "results": [
+              {
+                "num_elements": 1,
+                "size_bytes": 8,
+                "type_id": 20
+              }
+            ]
+          },
+          "slot_bytes": 128,
+          "slots": 3,
+          "submit": "eager",
+          "timeout_ns": null
+        },
+        {
+          "answer_bytes": 32,
+          "argument_types": [
+            "f64"
+          ],
+          "deadline_ns": null,
+          "dispatch_key": 2867970077,
+          "latency_mode": "bounded",
+          "latency_ns": {
+            "max": 8.0,
+            "min": 0.0,
+            "nominal": 8.0
+          },
+          "link": 1,
+          "link_name": "random",
+          "name": "external_step",
+          "random": null,
+          "request_bytes": 32,
+          "result_types": [
+            "f64"
+          ],
+          "schema": {
+            "args": [
+              {
+                "num_elements": 1,
+                "size_bytes": 8,
+                "type_id": 20
+              }
+            ],
+            "results": [
+              {
+                "num_elements": 1,
+                "size_bytes": 8,
+                "type_id": 20
+              }
+            ]
+          },
+          "slot_bytes": 64,
+          "slots": 2,
+          "submit": "eager",
+          "timeout_ns": null
+        }
+      ]
+    }
+  },
+  "random_index": {
+    "manifest": {
+      "format": "cudaq-pulse.call-manifest/1",
+      "functions": [
+        {
+          "answer_bytes": 32,
+          "argument_types": [],
+          "deadline_ns": null,
+          "dispatch_key": 1230423421,
+          "latency_mode": "bounded",
+          "latency_ns": {
+            "max": 20.0,
+            "min": 0.0,
+            "nominal": 20.0
+          },
+          "link": 1,
+          "link_name": "random",
+          "name": "gate_index",
+          "random": 4,
+          "request_bytes": 24,
+          "result_types": [
+            "i64"
+          ],
+          "schema": {
+            "args": [],
+            "results": [
+              {
+                "num_elements": 1,
+                "size_bytes": 8,
+                "type_id": 18
+              }
+            ]
+          },
+          "slot_bytes": 64,
+          "slots": 2,
+          "submit": "eager",
+          "timeout_ns": null
+        }
+      ]
+    },
+    "options": {
+      "link": "random",
+      "max_latency_ns": 20.0,
+      "name": "gate_index"
+    }
+  },
   "system": {
     "control_system": {
       "controllers": [
@@ -171,6 +334,10 @@
           "fixed_ns": 5.0,
           "slot_bytes": 128,
           "slots": 3
+        },
+        "random": {
+          "slot_bytes": 64,
+          "slots": 2
         }
       }
     },

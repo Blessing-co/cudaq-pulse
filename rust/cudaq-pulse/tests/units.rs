@@ -51,6 +51,22 @@ fn exact_cycles_match_python_oracle() {
 }
 
 #[test]
+fn exact_nanoseconds_match_python_oracle() {
+    let table: Value = serde_json::from_str(ROUNDING).unwrap();
+    for case in table["nanoseconds"].as_array().unwrap() {
+        let duration = time(&case["input"]).exact_ns();
+        assert_eq!(
+            duration.numer().to_string(),
+            case["ratio"][0].as_str().unwrap()
+        );
+        assert_eq!(
+            duration.denom().to_string(),
+            case["ratio"][1].as_str().unwrap()
+        );
+    }
+}
+
+#[test]
 fn line_grid_rounding_matches_python_oracle() {
     let table: Value = serde_json::from_str(ROUNDING).unwrap();
     for case in table["rounded"].as_array().unwrap() {

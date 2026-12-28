@@ -136,6 +136,37 @@ pub(crate) fn write_python_tuple(
     f.write_str(")")
 }
 
+/// Write keyword arguments while omitting fields at their defaults.
+#[derive(Default)]
+pub(crate) struct PythonArguments {
+    has_arguments: bool,
+}
+
+impl PythonArguments {
+    pub(crate) fn write(
+        &mut self,
+        f: &mut fmt::Formatter<'_>,
+        name: &str,
+        value: impl fmt::Display,
+    ) -> fmt::Result {
+        self.write_with(f, name, |f| value.fmt(f))
+    }
+
+    pub(crate) fn write_with(
+        &mut self,
+        f: &mut fmt::Formatter<'_>,
+        name: &str,
+        value: impl FnOnce(&mut fmt::Formatter<'_>) -> fmt::Result,
+    ) -> fmt::Result {
+        if self.has_arguments {
+            f.write_str(", ")?;
+        }
+        self.has_arguments = true;
+        write!(f, "{name}=")?;
+        value(f)
+    }
+}
+
 /// An optional value using Python's spelling for the missing case.
 pub(crate) struct PythonOption<T>(pub Option<T>);
 

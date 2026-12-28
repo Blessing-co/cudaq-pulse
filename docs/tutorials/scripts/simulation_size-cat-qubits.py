@@ -24,7 +24,7 @@ scale = system.drive_amplitude_scale(system.qudit("A01").index)
 quarter_rate = (math.pi / 2) / quarter_ns / scale
 
 
-def with_storage_levels(levels, buffer="modeled"):
+def with_storage_levels(levels, buffer="modeled", dense_up_to=512):
     """cat_chain:2 with the storage C0 cut off at *levels*."""
     model = system.model
     assert isinstance(model, CatModel)
@@ -35,6 +35,7 @@ def with_storage_levels(levels, buffer="modeled"):
             photons=model.photons,
             levels={**kept, 0: levels},
             buffer=buffer,
+            dense_up_to=dense_up_to,
         )
     )
 
@@ -174,3 +175,21 @@ print(
 print(
     16 * dimension, "bytes"
 )  # 640 bytes, for the mode and its ancilla
+
+
+trajectory_model = with_storage_levels(20, dense_up_to=1)
+trajectory_result = pulse.simulate(
+    displace,
+    trajectory_model.qudit("C0"),
+    t_end=40 * pulse.ns,
+    dt_ns=0.05,
+    shots_count=16,
+    seed=301,
+)
+print(
+    f"{len(trajectory_result.records)} trajectories, "
+    f"{math.prod(trajectory_result.dims)} levels"
+)
+
+# Prints:
+#   16 trajectories, 20 levels

@@ -12,7 +12,8 @@ extern "C" {
 
 #define CQP_CPU_SIMULATION_VERSION 1U
 #define CQP_CPU_MAX_DIMENSION 4U
-#define CQP_CPU_PROGRAM_MAX_DIMENSION 81U
+#define CQP_CPU_PROGRAM_MAX_DIMENSION 512U
+#define CQP_CPU_TRAJECTORY_MAX_DIMENSION 2147483647U
 
 typedef struct {
   double real;
@@ -124,6 +125,21 @@ typedef struct {
   double pump_hz_per_amplitude;
 } cqp_two_photon_coupling;
 
+/* Synchronously evaluate one waveform's amplitudes in order. Pump samples
+ * are complex. Baseband samples have zero imaginary part and require real
+ * rates. Write amplitudes.size rates and the rate at real amplitude zero.
+ * The buffers are borrowed only for this call. Return CQP_OK on success. */
+typedef cqp_status (*cqp_pair_control_evaluator)(
+    void *context, uint8_t pumped, cqp_span_complex_f64 amplitudes,
+    cqp_complex_f64 *rates_hz, cqp_complex_f64 *idle_hz);
+
+typedef struct {
+  size_t size;
+  int64_t carriers[2];
+  cqp_pair_control_evaluator evaluate;
+  void *context;
+} cqp_pair_control_callback;
+
 typedef struct {
   size_t size;
   uint32_t version;
@@ -157,7 +173,7 @@ typedef struct {
   /* Optional couplings that replace the program's exchange terms. */
   const cqp_exchange_coupling *exchange_couplings;
   size_t exchange_coupling_count;
-  /* Optional simulation frame frequencies indexed by physical carrier.
+  /* Optional simulation reference frequencies indexed by physical carrier.
    * Drive tones keep their frequencies from compilation. */
   cqp_span_f64 qudit_frequency_hz;
   /* Optional CPU tuning for individual carriers driven at baseband on their
@@ -170,6 +186,10 @@ typedef struct {
   /* Optional modeled storage-buffer couplings for CPU simulation. */
   const cqp_two_photon_coupling *two_photon_couplings;
   size_t two_photon_coupling_count;
+  /* ABI 0.54. Callbacks and contexts are caller-owned, synchronous, and
+   * never retained. Each pair may supply one evaluator. */
+  const cqp_pair_control_callback *pair_control_callbacks;
+  size_t pair_control_callback_count;
 } cqp_cpu_program_options;
 
 /* Evolve one interval of a concrete scheduled module along the given path.
@@ -179,6 +199,47 @@ typedef struct {
 CQP_API cqp_status cqp_module_simulate_cpu(
     cqp_module module, const cqp_cpu_program_options *options,
     cqp_complex_f64 *result, size_t result_count, size_t *dimension);
+
+/* Evolve one CPU trajectory through a concrete schedule interval of up to
+ * CQP_CPU_TRAJECTORY_MAX_DIMENSION register levels. State is a caller-owned
+ * ket with one element per register level. Its squared norm
+ * evolves without normalization between jumps. Start with a unit vector,
+ * a threshold in (0, 1), and an independent random state. On success all
+ * three inputs are updated for the next interval. Leave initial_density
+ * empty, since the initial state is the supplied ket. */
+CQP_API cqp_status cqp_module_evolve_cpu_trajectory(
+    cqp_module module, const cqp_cpu_program_options *options,
+    cqp_complex_f64 *state, size_t state_count, double *threshold,
+    uint64_t *random_state);
+
+typedef enum {
+  CQP_CPU_JUMP_OTHER = 0,
+  CQP_CPU_JUMP_DECAY,
+  CQP_CPU_JUMP_EXCITATION,
+  CQP_CPU_JUMP_DEPHASING
+} cqp_cpu_jump_kind;
+
+typedef struct {
+  double probability;
+  /* Index in the simulation's mode order, or -1 for a multi-mode jump. */
+  int64_t mode;
+  cqp_cpu_jump_kind kind;
+} cqp_cpu_first_jump;
+
+typedef struct {
+  size_t size;
+  /* The channel records borrow storage. Free it with cqp_buffer_free. */
+  cqp_buffer storage;
+  const cqp_cpu_first_jump *channels;
+  size_t count;
+} cqp_cpu_first_jumps;
+
+/* Integrate the probability of the first jump by each channel from the
+ * supplied initial ket. Use the same schedule interval and options as
+ * cqp_module_evolve_cpu_trajectory. Initialize result->size before calling. */
+CQP_API cqp_status cqp_module_cpu_trajectory_first_jumps(
+    cqp_module module, const cqp_cpu_program_options *options,
+    cqp_span_complex_f64 state, cqp_cpu_first_jumps *result);
 
 typedef struct {
   size_t size;

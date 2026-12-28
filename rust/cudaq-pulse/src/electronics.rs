@@ -22,7 +22,9 @@ mod measurements;
 mod ports;
 
 pub use analog::{Amplifier, Attenuator, Cable, Stage};
-pub use components::{Component, ComponentField, Part, Parts, replace, replace_many};
+pub use components::{
+    Component, ComponentDisplay, ComponentField, Part, Parts, replace, replace_many,
+};
 #[cfg(feature = "macros")]
 pub use cudaq_pulse_macros::Component;
 pub use digital::{DigitalLink, Wire, WireSource, WireTarget};

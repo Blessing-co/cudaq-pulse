@@ -12,6 +12,7 @@ use cudaq_pulse::{
     export::{ControllerProgram, ExportOptions},
     kernel, load, load_with_classical,
     simulation::{BranchCoverage, CpuProgramOptions, SimOptions, simulate},
+    system::QuantumSystem,
     wire::Value,
 };
 
@@ -57,6 +58,37 @@ fn answer(values: &[Value]) -> i64 {
         panic!("expected one i64 wire field, got {values:?}");
     };
     index[0]
+}
+
+#[test]
+fn random_index_options_match_the_python_manifest() -> Result<(), Box<dyn std::error::Error>> {
+    #[kernel]
+    fn scheduled(source: &ClassicalFunction) -> BuildResult<()> {
+        let mut line = drive_line(&qudit(0)?)?;
+        submit_classical(source, &[])?;
+        drive(&mut line, square(20, 0.25)?)
+    }
+
+    let reference: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/classical_declaration_options.json"
+    ))?;
+    let system = QuantumSystem::from_dict(&reference["system"])?;
+    let target = system.target()?;
+    let controls = system.control_configuration().unwrap();
+    let case = &reference["random_index"];
+    let options = &case["options"];
+    let mut source = random_index(4)?;
+    source.name = options["name"].as_str().unwrap().into();
+    source.maximum_ns = options["max_latency_ns"].as_f64().unwrap();
+    source.nominal_ns = source.maximum_ns;
+    source.link = controls
+        .link_index(options["link"].as_str().unwrap())
+        .unwrap();
+    assert_ne!(source.link, 0);
+    let kernel = scheduled(&target, &source)?;
+    let program = compile(&kernel, &CompileOptions::default())?.lower(&[])?;
+    assert_eq!(program.classical_manifest()?, case["manifest"]);
+    Ok(())
 }
 
 #[test]

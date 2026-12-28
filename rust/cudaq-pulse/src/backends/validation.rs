@@ -281,8 +281,8 @@ impl BackendValidator {
     ) -> Option<A> {
         let artifact = match emission {
             Ok(artifact) => artifact,
-            Err(BackendError::Incompatible(detail)) => {
-                self.push(name, ValidationStatus::Refused, Some(detail));
+            Err(error) if error.is_incompatible() => {
+                self.push(name, ValidationStatus::Refused, Some(error.to_string()));
                 return None;
             }
             Err(error) => {
@@ -312,7 +312,7 @@ impl BackendValidator {
     /// Check that an unsupported event or format was explicitly refused.
     pub fn check_probe<A>(&mut self, name: &str, feature: &str, emission: Result<A, BackendError>) {
         let detail = match emission {
-            Err(BackendError::Incompatible(_)) => {
+            Err(error) if error.is_incompatible() => {
                 self.push(name, ValidationStatus::Pass, None);
                 return;
             }
