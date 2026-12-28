@@ -13,7 +13,7 @@ use crate::export::ExportOptions;
 use crate::formatting::PythonString;
 use crate::{Error, ErrorCode, ErrorKind, Module, ReadoutResultWait, ResultWaitLine};
 
-use super::Scheduled;
+use super::{PreparedScheduleSource, Scheduled};
 
 const MAX_ROUNDS: usize = 64;
 type ReadoutKey = (i64, i64, Vec<i64>);
@@ -309,9 +309,13 @@ pub(super) fn settle(
             .as_ref()
             .expect("retained source")
             .with_result_waits(&native)?;
-        if scheduled.callback_source.is_some() {
-            scheduled.callback_source = Some(Arc::new(module.bind_values(&[])?));
-        }
+        scheduled.prepared_source = if scheduled.callback_source().is_some() {
+            Some(PreparedScheduleSource::for_callbacks(
+                module.bind_values(&[])?,
+            ))
+        } else {
+            None
+        };
         module.schedule(&scheduled.schedule)?;
         scheduled.module = Arc::new(module);
     }

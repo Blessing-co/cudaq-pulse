@@ -93,7 +93,7 @@ impl WindowCutter<'_> {
         piece.module = Arc::new(module);
         piece.loaded = None;
         piece.clear_compiled_binding();
-        piece.callback_source = None;
+        piece.prepared_source = None;
         Ok(piece)
     }
 }
