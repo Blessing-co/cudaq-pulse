@@ -42,7 +42,7 @@ jobs:
       - name: Verify the native archive and frozen inputs
         run: |
           set -euo pipefail
-          fixed=$(git rev-parse HEAD^)
+          fixed=$(git rev-parse HEAD^2)
           test "$(git rev-parse "$fixed^")" = "$BASE_SOURCE"
           test "$(git diff --name-only "$fixed" HEAD)" = .github/workflows/rust-compact-prepared-schedule.yml
           test "$(cat "$RUNNER_TEMP/rust-build-libraries/cqp-cabi-commit")" = "$ARCHIVE_SOURCE"
@@ -107,7 +107,7 @@ jobs:
               cd rust
               IAI_CALLGRIND_HOME="$result/$label" \
                 setarch "$(uname -m)" -R cargo bench --locked -p cudaq-pulse-bench \
-                --bench instructions -- bind_ --save-summary=json
+                --bench instructions -- lowering --save-summary=json
             ) 2>&1 | tee "$result/$label.log"
           }
           measure unpatched "$BASE_SOURCE"

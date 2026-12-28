@@ -310,7 +310,9 @@ pub(super) fn settle(
             .expect("retained source")
             .with_result_waits(&native)?;
         scheduled.prepared_source = if scheduled.callback_source().is_some() {
-            Some(PreparedScheduleSource::for_callbacks(module.bind_values(&[])?))
+            Some(PreparedScheduleSource::for_callbacks(
+                module.bind_values(&[])?,
+            ))
         } else {
             None
         };
