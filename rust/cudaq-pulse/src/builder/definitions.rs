@@ -140,7 +140,8 @@ fn signature(name: &str, source: &str, lines: &[(bool, bool)]) -> BuildResult<Si
 
 impl KernelBuilder<'_> {
     /// Whether the recorded kernel calls any calibration definitions.
-    pub fn has_definition_calls(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn has_definition_calls(&self) -> bool {
         self.has_definition_calls
     }
 

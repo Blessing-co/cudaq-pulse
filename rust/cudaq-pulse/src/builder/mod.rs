@@ -623,18 +623,15 @@ impl<'a> KernelBuilder<'a> {
         })
     }
 
-    /// Return the program clock frequency in GHz.
-    pub fn clock_ghz(&self) -> f64 {
-        self.clock_ghz
-    }
-
     /// Return the carrier count implied by the bound physical IDs.
-    pub fn qudit_count(&self) -> i64 {
+    #[cfg(test)]
+    pub(crate) fn qudit_count(&self) -> i64 {
         self.qudit_count
     }
 
     /// Return the number of operations recorded so far.
-    pub fn op_count(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn op_count(&self) -> usize {
         self.op_count
     }
 
@@ -642,8 +639,9 @@ impl<'a> KernelBuilder<'a> {
     ///
     /// Use an empty message for a bare assertion. Runtime conditions are
     /// recorded with [`Self::if_cond`].
+    #[cfg(test)]
     #[track_caller]
-    pub fn check(&self, condition: bool, message: impl Into<String>) -> BuildResult<()> {
+    pub(crate) fn check(&self, condition: bool, message: impl Into<String>) -> BuildResult<()> {
         self.ready()?;
         if condition {
             return Ok(());
@@ -655,18 +653,12 @@ impl<'a> KernelBuilder<'a> {
     }
 
     /// Borrow the completed recording as a packed word stream.
-    pub fn words(&self) -> BuildResult<&[i64]> {
+    pub(crate) fn words(&self) -> BuildResult<&[i64]> {
         self.ready()?;
         if self.scopes.len() != 1 || !self.stand_ins.is_empty() {
             return Err(BuildError::UnfinishedRegion);
         }
         Ok(&self.words)
-    }
-
-    /// Finish the recording and return its packed words.
-    pub fn into_words(self) -> BuildResult<Vec<i64>> {
-        self.words()?;
-        Ok(self.words)
     }
 
     /// Record a target's longest supported program duration. A later limit

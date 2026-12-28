@@ -331,7 +331,8 @@ pub(super) type NumericKey = (usize, NumericType);
 
 impl KernelBuilder<'_> {
     /// Iterate over the numeric parameters recorded so far.
-    pub fn parameters(&self) -> impl Iterator<Item = &ParameterInfo> {
+    #[cfg(test)]
+    pub(crate) fn parameters(&self) -> impl Iterator<Item = &ParameterInfo> {
         self.parameters.values().map(|(info, _)| info)
     }
 

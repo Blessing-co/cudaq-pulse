@@ -199,8 +199,9 @@ impl KernelBuilder<'_> {
 
     /// Record a loop and retain the measurement of its last iteration.
     /// The empty range has no measurement.
+    #[cfg(test)]
     #[track_caller]
-    pub fn repeat_measurement(
+    pub(crate) fn repeat_measurement(
         &mut self,
         lower: i64,
         upper: i64,
