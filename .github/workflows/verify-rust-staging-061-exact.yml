@@ -1,0 +1,97 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+name: Replay the exact Rust staging draft on ABI 0.61
+
+on:
+  push:
+    branches: [verify/rust-staging-061-exact]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    concurrency:
+      group: rust-abi061-exact-staging
+      queue: max
+    env:
+      CANDIDATE: a8b2d8fc840aded25b13a3c208ece9b752a010ce
+      NATIVE_COMMIT: f44d5c1ebee32df0dbcc8c2233d3f7b3cd74c8df
+      CUDAQ_PULSE_BUILD_DIR: ${{ github.workspace }}/build/dev
+      CARGO_BUILD_JOBS: '4'
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select the exact Rust candidate
+        run: |
+          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
+          git checkout --detach "$CANDIDATE"
+          git diff --exit-code "$NATIVE_COMMIT" HEAD -- core cmake CMakeLists.txt CMakePresets.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cqp-abi-061-replay
+          path: ${{ runner.temp }}/cqp-archive
+          run-id: 52400520780
+          github-token: ${{ github.token }}
+      - name: Verify and unpack the exact native archive
+        id: unpack
+        run: |
+          test "$(cat "$RUNNER_TEMP/cqp-archive/cqp-cabi-commit")" = "$NATIVE_COMMIT"
+          tar -xf "$RUNNER_TEMP/cqp-archive/cqp-cabi-replay.tar"
+          library=build/dev/core/capi/libcudaq_pulse_c.so
+          soname=$(readelf -d "$library" | sed -n 's/.*(SONAME).*\[\([^]]*\)\].*/\1/p')
+          test "$soname" = libcudaq_pulse_c.so.0.61
+          ln -s libcudaq_pulse_c.so "$(dirname "$library")/$soname"
+      - name: Run unit coverage and the public CPU integration cases
+        id: linked
+        working-directory: rust
+        shell: bash
+        run: |
+          cargo test --locked -p cudaq-pulse --features linked-backends --no-fail-fast --tests \
+            |& tee "$RUNNER_TEMP/rust-linked.log"
+      - if: ${{ !cancelled() && steps.linked.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-linked-abi061-log
+          path: ${{ runner.temp }}/rust-linked.log
+          if-no-files-found: error
+          retention-days: 4
+      - name: Run the documentation and standalone example tests
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
+        working-directory: rust
+        run: |
+          cargo test --locked --no-fail-fast -p cudaq-pulse-docs-snippets --tests
+      - name: Run standalone examples and Rust doctests
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
+        working-directory: rust
+        run: |
+          cargo test --locked --no-fail-fast -p cudaq-pulse-examples --examples --tests
+          cargo test --locked --workspace --doc --no-fail-fast
+      - name: Record opcode coverage through the kernel language
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
+        working-directory: rust
+        shell: bash
+        env:
+          CUDAQ_PULSE_REPORT_PACKED_OPCODES: '1'
+        run: |
+          cargo test --locked -p cudaq-pulse --lib builder_corpus:: -- --nocapture \
+            | tee "$RUNNER_TEMP/rust-builder-opcodes.log"
+          cargo test --locked -p cudaq-pulse --lib kernel_macro_corpus:: -- --nocapture \
+            | tee "$RUNNER_TEMP/rust-macro-opcodes.log"
+          python3 ../tools/check-kernel-language.py --strict \
+            --builder-log "$RUNNER_TEMP/rust-builder-opcodes.log" \
+            --macro-log "$RUNNER_TEMP/rust-macro-opcodes.log"
+      - name: Verify the macro and minimal API builds
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
+        working-directory: rust
+        run: |
+          cargo clippy --locked -p cudaq-pulse --all-targets --features linked-backends -- -D warnings
+          cargo clippy --locked -p cudaq-pulse --no-default-features -- -D warnings
+          cargo fmt --all --check
