@@ -1248,6 +1248,25 @@ impl Scheduled {
             shared.violations.append(&mut report.violations);
             report.violations = shared.violations;
             report.unresolved.extend(shared.unresolved);
+            // A native sampled walk can decline before looking at its limits.
+            // After shared output checking, only keep that retry if a native
+            // check can still affect the result. The site tree stays compact
+            // and protects the automatic acquisition and spacing checks.
+            if report.needs_summary
+                && !shared.needs_summary
+                && !limits.has_native_constraints()
+                && self.module.site_tree().is_ok_and(|tree| {
+                    tree.sites.iter().all(|site| match site.operation.as_str() {
+                        "probe" => false,
+                        "drive" | "readout" => {
+                            site.duration_cycles.is_some_and(|cycles| cycles > 0)
+                        }
+                        _ => true,
+                    })
+                })
+            {
+                report.needs_summary = false;
+            }
             report.needs_summary |= shared.needs_summary;
         }
         if let Some(configuration) = limits.analog_lines {

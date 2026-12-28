@@ -128,6 +128,18 @@ impl Default for ControllerLimits<'_> {
 }
 
 impl ControllerLimits<'_> {
+    pub(crate) fn has_native_constraints(&self) -> bool {
+        self.issue_cycles != 1
+            || self.gap_cycles != 1
+            || self.waveform_samples.is_some()
+            || self.max_frequencies_per_line.is_some()
+            || self.max_events.is_some()
+            || self.max_amplitude.is_some()
+            || !self.detectors.is_empty()
+            || self.feedback_latency_cycles != 0
+            || !self.supports_answer_timeouts
+    }
+
     /// Which lines share the configured waveform memory limit.
     pub const fn waveform_memory_scope(&self) -> WaveformMemoryScope {
         if self.shared_waveform_memory {
