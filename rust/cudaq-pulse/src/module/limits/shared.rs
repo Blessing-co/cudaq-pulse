@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::{ControllerLimitReport, Module, WaveformMemoryScope, ratio};
 use crate::{
-    Detail, Error, ErrorKind, Pulse, PulseKind, Site, SiteKind,
+    Detail, DetailCondition, Error, Pulse, PulseKind,
     compiler::waveform_samples,
     export::LineRole,
     system::{ControllerConfiguration, controller_ratio},
@@ -18,9 +18,10 @@ use crate::{
 };
 
 mod branches;
+mod periodic;
+mod timed;
 
-const MAX_WALKED_LOOP_COPIES: usize = 1 << 20;
-const MAX_WALKED_SITES: usize = 1 << 22;
+const COUNT_OVERFLOW: Error = Error::UnsupportedControllerReport("shared tone count overflows");
 
 impl Module {
     pub(crate) fn check_shared_output_capacity(
@@ -47,11 +48,7 @@ impl Module {
         }
         let detail = self.summary_detail(true, true)?;
         let pulses = groups.pulses(&detail, outputs.lines.len());
-        let expanded = groups.expand_branch_tones(self, &detail, &pulses)?;
-        let tone_detail = expanded.as_ref().unwrap_or(&detail);
-        let expanded_pulses = expanded
-            .as_ref()
-            .map(|detail| groups.pulses(detail, outputs.lines.len()));
+        let tones = groups.check_tones(self, &outputs.lines, &detail, &pulses)?;
         let [num, den] = if memory.is_some() {
             let controller_ghz = limits["clock_ghz"].as_f64().unwrap_or(clock_ghz);
             let rate = limits["sample_rate_ghz"].as_f64().unwrap_or(controller_ghz);
@@ -61,16 +58,11 @@ impl Module {
         } else {
             [1, 1]
         };
-        for (group, handles) in groups.order {
+        for (group, tones) in tones {
             let output = &outputs.lines[group];
             let label = &output.label;
             let pulses = &pulses[group];
-            if handles > 1 {
-                let active = expanded_pulses
-                    .as_ref()
-                    .map_or(pulses, |pulses| &pulses[group]);
-                check_active_tones(&mut report, tone_detail, output, active, expanded.is_some())?;
-            }
+            tones.append(&mut report, output);
             if max_frequencies.is_none() && memory.is_none() {
                 continue;
             }
@@ -105,23 +97,38 @@ fn empty_report() -> ControllerLimitReport {
     }
 }
 
+enum ToneCheck {
+    Counted(ToneSweep),
+    Unresolved { rolled: bool },
+}
+
+impl ToneCheck {
+    fn append(self, report: &mut ControllerLimitReport, output: &SharedOutput) {
+        match self {
+            Self::Counted(sweep) => {
+                report.violations.extend(sweep.violation(output));
+            }
+            Self::Unresolved { rolled } => {
+                report
+                    .unresolved
+                    .push(format!("{}: concurrent tones", output.label));
+                report.needs_summary |= rolled;
+            }
+        }
+    }
+}
+
 fn check_active_tones(
-    report: &mut ControllerLimitReport,
     detail: &Detail,
     output: &SharedOutput,
     pulses: &[&Pulse],
     expanded: bool,
-) -> Result<(), Error> {
+) -> Result<ToneCheck, Error> {
     let rolled = !expanded && pulses.iter().any(|pulse| !pulse.iteration.is_empty());
     if rolled || !fixed_tone_timing(detail, pulses) {
-        report
-            .unresolved
-            .push(format!("{}: concurrent tones", output.label));
-        report.needs_summary |= rolled;
-        return Ok(());
+        return Ok(ToneCheck::Unresolved { rolled });
     }
     let mut played = Vec::with_capacity(pulses.len());
-    let mut conditioned = false;
     for &pulse in pulses {
         if let Some((start, duration)) = pulse.start_cycles.zip(pulse.duration_cycles) {
             let end = start
@@ -129,31 +136,94 @@ fn check_active_tones(
                 .ok_or(Error::UnsupportedControllerReport(
                     "shared tone end overflows",
                 ))?;
-            conditioned |= !pulse.conditions.is_empty();
-            played.push((start, end, pulse));
+            played.push(Tone {
+                start,
+                end,
+                index: pulse.index,
+                kind: pulse.kind,
+                qudit: pulse.qudit,
+                conditions: &pulse.conditions,
+                iteration: None,
+                weight: 1,
+            });
         }
     }
-    played.sort_unstable_by_key(|&(start, _, pulse)| (start, pulse.index));
-    let paths = conditioned.then(|| {
-        played
-            .iter()
-            .map(|(_, _, pulse)| {
-                pulse
-                    .conditions
-                    .iter()
-                    .map(|condition| (condition.branch, condition.arm))
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>()
-    });
+    sweep_tones(played, output).map(ToneCheck::Counted)
+}
+
+#[derive(Clone, Copy)]
+struct Tone<'a> {
+    start: i64,
+    end: i64,
+    index: usize,
+    kind: PulseKind,
+    qudit: Option<i64>,
+    conditions: &'a [DetailCondition],
+    iteration: Option<(usize, u64)>,
+    weight: u64,
+}
+
+type ToneOrder = (i64, usize, u64, usize);
+
+impl Tone<'_> {
+    fn order(&self) -> ToneOrder {
+        let (begin, copy) = self.iteration.unwrap_or((self.index, 0));
+        (self.start, begin, copy, self.index)
+    }
+}
+
+#[derive(Default)]
+struct ToneSweep {
+    count: u64,
+    first: Option<(ToneOrder, String)>,
+}
+
+impl ToneSweep {
+    fn violation(self, output: &SharedOutput) -> Option<String> {
+        let (_, first) = self.first?;
+        let again = match self.count - 1 {
+            0 => String::new(),
+            1 => ", and does so 1 more time".to_owned(),
+            more => format!(", and does so {more} more times"),
+        };
+        Some(format!(
+            "{first}{again}; it plays at most {} (max_concurrent_tones): play some after the others end (a sync of their lines between them), or raise its max_concurrent_tones",
+            output.tones
+        ))
+    }
+}
+
+fn sweep_tones(mut played: Vec<Tone<'_>>, output: &SharedOutput) -> Result<ToneSweep, Error> {
+    played.sort_unstable_by_key(Tone::order);
+    let paths = played
+        .iter()
+        .any(|tone| !tone.conditions.is_empty())
+        .then(|| {
+            let mut branches = BTreeMap::new();
+            played
+                .iter()
+                .map(|tone| {
+                    tone.conditions
+                        .iter()
+                        .map(|condition| {
+                            let next = branches.len() as i64;
+                            let branch = branches
+                                .entry((tone.iteration, condition.branch))
+                                .or_insert(next);
+                            (*branch, condition.arm)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        });
     let mut active = BinaryHeap::<Reverse<(i64, usize)>>::new();
-    let mut first = None;
-    let mut count = 0;
-    for (index, &(start, end, pulse)) in played.iter().enumerate() {
+    let mut sweep = ToneSweep::default();
+    for (index, &tone) in played.iter().enumerate() {
+        let Tone { start, end, .. } = tone;
         while active.peek().is_some_and(|Reverse((end, _))| *end <= start) {
             active.pop();
         }
-        if active.len() >= output.tones {
+        if tone.weight != 0 && active.len() >= output.tones {
             let compatible = paths.as_ref().map(|paths| {
                 branches::compatible_tones(
                     active.iter().map(|&Reverse((_, position))| position),
@@ -168,8 +238,8 @@ fn check_active_tones(
                 active.push(Reverse((end, index)));
                 continue;
             }
-            count += 1;
-            first.get_or_insert_with(|| {
+            sweep.count = sweep.count.checked_add(tone.weight).ok_or(COUNT_OVERFLOW)?;
+            sweep.first.get_or_insert_with(|| {
                 let previous = compatible.unwrap_or_else(|| {
                     let mut previous = active
                         .iter()
@@ -182,8 +252,8 @@ fn check_active_tones(
                 let mut kinds = BTreeSet::new();
                 let qudits = previous
                     .into_iter()
-                    .map(|position| played[position].2)
-                    .chain(std::iter::once(pulse))
+                    .map(|position| played[position])
+                    .chain(std::iter::once(tone))
                     .map(|pulse| {
                         kinds.insert(match pulse.kind {
                             PulseKind::Drive => "drives",
@@ -195,26 +265,18 @@ fn check_active_tones(
                     .collect::<Vec<_>>()
                     .join(", ");
                 let kinds = kinds.into_iter().collect::<Vec<_>>().join(" and ");
-                format!(
-                    "{} plays {} tones at once from cycle {start} (the {kinds} of qudits {qudits})",
-                    output.label, tone_count
+                (
+                    tone.order(),
+                    format!(
+                        "{} plays {} tones at once from cycle {start} (the {kinds} of qudits {qudits})",
+                        output.label, tone_count
+                    ),
                 )
             });
         }
         active.push(Reverse((end, index)));
     }
-    if let Some(first) = first {
-        let again = match count - 1 {
-            0 => String::new(),
-            1 => ", and does so 1 more time".to_owned(),
-            more => format!(", and does so {more} more times"),
-        };
-        report.violations.push(format!(
-            "{first}{again}; it plays at most {} (max_concurrent_tones): play some after the others end (a sync of their lines between them), or raise its max_concurrent_tones",
-            output.tones
-        ));
-    }
-    Ok(())
+    Ok(sweep)
 }
 
 fn fixed_tone_timing(detail: &Detail, pulses: &[&Pulse]) -> bool {
@@ -274,38 +336,51 @@ struct SharedGroups {
 }
 
 impl SharedGroups {
-    fn expand_branch_tones(
+    fn check_tones(
         &self,
         module: &Module,
+        outputs: &[SharedOutput],
         detail: &Detail,
         pulses: &[Vec<&Pulse>],
-    ) -> Result<Option<Detail>, Error> {
+    ) -> Result<Vec<(usize, ToneCheck)>, Error> {
+        let check_detail = |detail: &Detail, pulses: &[Vec<&Pulse>], expanded| {
+            self.order
+                .iter()
+                .map(|&(group, handles)| {
+                    let checked = if handles > 1 {
+                        check_active_tones(detail, &outputs[group], &pulses[group], expanded)?
+                    } else {
+                        ToneCheck::Counted(ToneSweep::default())
+                    };
+                    Ok((group, checked))
+                })
+                .collect()
+        };
+
         if !self.order.iter().any(|&(group, handles)| {
             handles > 1
                 && pulses[group]
                     .iter()
                     .any(|pulse| !pulse.iteration.is_empty())
-                && pulses[group]
-                    .iter()
-                    .any(|pulse| !pulse.conditions.is_empty())
                 && fixed_tone_timing(detail, &pulses[group])
         }) {
-            return Ok(None);
+            return check_detail(detail, pulses, false);
         }
-        let sites = match module.site_tree() {
-            Ok(tree) => tree.sites,
-            Err(error) if error.kind() == ErrorKind::Unsupported => return Ok(None),
-            Err(error) => return Err(error),
-        };
-        if !fits_walk_budget(&sites) {
-            return Ok(None);
-        }
-        // The full native walk gives each execution of a branch its own ID,
-        // while iterations inside an arm retain their enclosing branch's ID.
-        match module.summary_detail(false, true) {
-            Ok(detail) => Ok(Some(detail)),
-            Err(error) if error.kind() == ErrorKind::Unsupported => Ok(None),
-            Err(error) => Err(error),
+
+        use crate::module::detail::timed::retry::{self, RetryError, RetryResult};
+        match retry::module_retry(module, |preview| timed::summarize(self, outputs, preview)) {
+            Ok(RetryResult::Summary(checked)) => Ok(checked),
+            Ok(RetryResult::Full(full)) => {
+                let pulses = self.pulses(&full, outputs.len());
+                check_detail(&full, &pulses, true)
+            }
+            Ok(RetryResult::Pending) => check_detail(detail, pulses, false),
+            Err(RetryError::Native(error)) => Err(error),
+            Err(error @ RetryError::Budget(_)) => Err(Error::Diagnostic {
+                kind: crate::ErrorKind::Unsupported,
+                message: error.to_string(),
+                problems: Vec::new(),
+            }),
         }
     }
 
@@ -321,37 +396,6 @@ impl SharedGroups {
         }
         pulses
     }
-}
-
-// The site tree includes the trips already visited by Python's summary walk,
-// so the total here bounds its remaining copies from above.
-fn fits_walk_budget(sites: &[Site]) -> bool {
-    let mut loops = Vec::new();
-    let mut iterations = 1_usize;
-    let mut copies = 0_usize;
-    let mut walked_sites = 0_usize;
-    for (index, site) in sites.iter().enumerate() {
-        while let Some(&(end, outer)) = loops.last()
-            && end == index
-        {
-            iterations = outer;
-            loops.pop();
-        }
-        if let SiteKind::Loop { trips, .. } = site.kind {
-            let Ok(trips) = usize::try_from(trips) else {
-                return false;
-            };
-            loops.push((site.subtree_end, iterations));
-            iterations = iterations.saturating_mul(trips);
-            copies = copies.saturating_add(iterations);
-        } else {
-            walked_sites = walked_sites.saturating_add(iterations);
-        }
-        if copies > MAX_WALKED_LOOP_COPIES || walked_sites > MAX_WALKED_SITES {
-            return false;
-        }
-    }
-    true
 }
 
 fn is_shared(line: &Value) -> bool {
@@ -392,22 +436,9 @@ impl SharedOutputs {
         }
         let detail = module.summary_detail(true, true)?;
         let pulses = groups.pulses(&detail, self.lines.len());
-        let expanded = groups.expand_branch_tones(module, &detail, &pulses)?;
-        let detail = expanded.as_ref().unwrap_or(&detail);
-        let pulses = expanded
-            .as_ref()
-            .map_or(pulses, |detail| groups.pulses(detail, self.lines.len()));
         let mut report = empty_report();
-        for (group, handles) in groups.order {
-            if handles > 1 {
-                check_active_tones(
-                    &mut report,
-                    detail,
-                    &self.lines[group],
-                    &pulses[group],
-                    expanded.is_some(),
-                )?;
-            }
+        for (group, checked) in groups.check_tones(module, &self.lines, &detail, &pulses)? {
+            checked.append(&mut report, &self.lines[group]);
         }
         Ok(report.violations)
     }
@@ -484,51 +515,5 @@ impl SharedOutputs {
             }
         }
         Self { lines, locations }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::ops::Range;
-
-    use super::{MAX_WALKED_LOOP_COPIES, Site, SiteKind, fits_walk_budget};
-
-    fn loop_site(trips: usize, body: Range<usize>) -> Site {
-        let subtree_end = body.end;
-        Site {
-            kind: SiteKind::Loop {
-                trips: trips.try_into().unwrap(),
-                body,
-            },
-            operation: "for".into(),
-            number: None,
-            line: None,
-            tone: None,
-            start_cycles: None,
-            duration_cycles: None,
-            shifts: Vec::new(),
-            variable: false,
-            subtree_end,
-        }
-    }
-
-    #[test]
-    fn full_walk_budget_includes_nested_loop_copies() {
-        let limit = MAX_WALKED_LOOP_COPIES;
-        assert!(fits_walk_budget(&[loop_site(limit, 1..1)]));
-        assert!(!fits_walk_budget(&[loop_site(limit + 1, 1..1)]));
-        assert!(fits_walk_budget(&[
-            loop_site(2, 1..2),
-            loop_site(limit / 2 - 1, 2..2)
-        ]));
-        assert!(!fits_walk_budget(&[
-            loop_site(2, 1..2),
-            loop_site(limit / 2, 2..2)
-        ]));
-        assert!(fits_walk_budget(&[
-            loop_site(2, 1..2),
-            loop_site(1, 2..2),
-            loop_site(limit - 4, 3..3)
-        ]));
     }
 }

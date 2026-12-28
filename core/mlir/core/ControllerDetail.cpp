@@ -205,8 +205,9 @@ ControllerDetail readDetail(mlir::ModuleOp module,
                     : options.sampleLoops ? ControllerWalk::Walk::Sampled
                                           : ControllerWalk::Walk::Every;
   const bool probes = holdsProbe(module);
-  const bool segments =
-      options.segments || (rolled && classical::declaresClassicalCalls(module));
+  const bool segments = options.segments || options.boundedReplay ||
+                        (rolled && classical::declaresClassicalCalls(module));
+  const bool payloads = !options.instructions && !options.boundedReplay;
   auto setup = [&](ControllerWalk &walk) {
     walk.holdsProbe = probes;
     walk.runTime = options.runtime;
@@ -223,10 +224,24 @@ ControllerDetail readDetail(mlir::ModuleOp module,
   out.clockGHz = classical::moduleClockGHz(module);
   ControllerWalk initial(module, mode);
   setup(initial);
+  if (options.boundedReplay) {
+    initial.recordLimit = ControllerEventWalk::kMaxEvents;
+    initial.remainingRounds = ControllerEventWalk::kMaxEvents;
+  }
   ControllerWaveforms waveforms;
-  walkControllerRecords(module, initial, out.lines,
-                        options.instructions ? nullptr : &waveforms,
-                        &out.slots);
+  try {
+    walkControllerRecords(module, initial, out.lines,
+                          payloads ? &waveforms : nullptr, &out.slots);
+  } catch (const ControllerWalk::TooLong &) {
+    throw Unsupported(
+        "the bounded controller replay exceeds its event or round budget");
+  }
+  if (options.boundedReplay) {
+    if (initial.result.size() > initial.recordLimit)
+      throw Unsupported(
+          "the bounded controller replay exceeds its event budget");
+    out.segmentBoundaries = std::move(initial.segments->boundaries);
+  }
   std::unique_ptr<ControllerWalk> promoted;
   if (options.instructions && !initial.readLoose.empty()) {
     const auto unknown = [](const ControllerWalk &walk) {
@@ -304,7 +319,7 @@ ControllerDetail readDetail(mlir::ModuleOp module,
         0,
         0,
         record.op ? classical::intAttr(record.op, "pulse.op_id", -1) : -1};
-    if (!options.instructions) {
+    if (payloads) {
       if (record.played())
         event.waveform = static_cast<size_t>(waveforms.of.lookup(record.op));
       if (isKind(record.kind, "probe"))
@@ -558,20 +573,115 @@ private:
 std::string checkPulseMemory(mlir::ModuleOp module, bool runtime,
                              const PulseMemorySpec &limits) {
   ControllerEventWalk walk(module.getContext(), module);
-  walk.holdsProbe = holdsProbe(module);
-  walk.summarize = true;
-  walk.unsynced = true;
-  walk.trackFrames = false;
-  if (classical::declaresClassicalCalls(module)) {
-    walk.segmentWalk.emplace(module);
-    walk.followSegments();
-  }
+  configureControllerTimedWalk(module, walk,
+                               {.holdsProbe = holdsProbe(module),
+                                .summarize = true,
+                                .unsynced = true,
+                                .trackFrames = false});
   std::vector<ControllerLine> lines;
   if (runtime)
     walkControllerEvents<true>(module, walk, lines, nullptr);
   else
     walkControllerEvents<false>(module, walk, lines, nullptr);
   return PulseMemoryCount(walk, limits).violation();
+}
+
+ControllerDetail readTimedDetail(mlir::ModuleOp module,
+                                 const ControllerTimedOptions &options) {
+  ControllerEventWalk walk(module.getContext(), module);
+  configureControllerTimedWalk(module, walk,
+                               {.holdsProbe = holdsProbe(module),
+                                .summarize = options.summarize,
+                                .unsynced = options.unsynced,
+                                .trackFrames = false});
+
+  ControllerDetail out;
+  out.clockGHz = classical::moduleClockGHz(module);
+  if (options.runtime)
+    walkControllerEvents<true>(module, walk, out.lines, &out.slots);
+  else
+    walkControllerEvents<false>(module, walk, out.lines, &out.slots);
+  out.events.reserve(walk.result.size());
+  for (size_t index = 0; index < walk.result.size(); ++index) {
+    const auto &[kind, line, qudit, start, duration, iteration, nodes,
+                 frequency, phase, branches, joined, refs, callee, mode,
+                 timeout] = walk.result[index];
+    auto end = start && duration ? checkedAdd(*start, *duration) : std::nullopt;
+    if (start && duration && !end)
+      throw std::overflow_error("timed controller event end overflows");
+    std::vector<ControllerCondition> conditions;
+    conditions.reserve(branches.size());
+    for (const auto &[branch, arm, readouts, answers, test] : branches) {
+      auto found = walk.measurementsOfBranch.find(branch);
+      conditions.push_back({branch, arm != 0, readouts, answers, test, -1, -1,
+                            found == walk.measurementsOfBranch.end()
+                                ? std::nullopt
+                                : std::optional(found->second)});
+    }
+    out.events.push_back({kind,
+                          line,
+                          qudit,
+                          start,
+                          duration,
+                          end,
+                          std::nullopt,
+                          iteration,
+                          frequency,
+                          phase,
+                          std::move(conditions),
+                          joined,
+                          refs,
+                          callee,
+                          mode,
+                          timeout,
+                          {},
+                          -1,
+                          walk.segmentWalk && start ? walk.segments[index] : 0,
+                          -1,
+                          0,
+                          0,
+                          -1});
+  }
+
+  size_t nextPeriod = 0;
+  for (size_t index = 0; index < walk.repeats.size(); ++index) {
+    const auto &[begin, end, copies, period, depth, branch, stride] =
+        walk.repeats[index];
+    if (begin < 0 || end < begin ||
+        static_cast<size_t>(end) > out.events.size())
+      throw InvalidValue("timed controller repeat has an invalid event range");
+    const size_t firstPeriod = out.timedLinePeriods.size();
+    while (nextPeriod < walk.linePeriods.size()) {
+      const auto &[repeat, line, cycles] = walk.linePeriods[nextPeriod];
+      if (repeat != static_cast<int64_t>(index))
+        break;
+      if (line <= ControllerEventWalk::kCallLine) {
+        auto event = checkedAdd(begin, ControllerEventWalk::kCallLine - line);
+        if (!event || *event >= end)
+          throw InvalidValue(
+              "timed controller repeat has an invalid call period");
+        const auto &kind = out.events[static_cast<size_t>(*event)].kind;
+        if (kind != "submit" && kind != "answer")
+          throw InvalidValue(
+              "timed controller repeat period is not for a call");
+        out.timedLinePeriods.push_back(
+            {cycles, static_cast<size_t>(*event), -1});
+      } else {
+        if (line < 0 || static_cast<size_t>(line) >= out.lines.size())
+          throw InvalidValue(
+              "timed controller repeat has an invalid line period");
+        out.timedLinePeriods.push_back({cycles, std::nullopt, line});
+      }
+      ++nextPeriod;
+    }
+    out.timedRepeats.push_back({static_cast<size_t>(begin),
+                                static_cast<size_t>(end), copies, period, depth,
+                                branch, stride, firstPeriod,
+                                out.timedLinePeriods.size() - firstPeriod});
+  }
+  if (nextPeriod != walk.linePeriods.size())
+    throw InvalidValue("timed controller line period has no repeat");
+  return out;
 }
 
 #include "ControllerDriveLimits.inc"
@@ -712,6 +822,12 @@ ControllerDetail readControllerDetail(mlir::ModuleOp module,
   return readDetail(module, options);
 }
 
+ControllerDetail
+readControllerTimedDetail(mlir::ModuleOp module,
+                          const ControllerTimedOptions &options) {
+  return readTimedDetail(module, options);
+}
+
 ControllerLimitResult checkControllerProgram(mlir::ModuleOp module,
                                              ControllerLimitSpec limits,
                                              bool resolve) {
@@ -747,6 +863,9 @@ controller_export::Value exportControllerV2(
 
 ControllerDetail readControllerDetail(mlir::ModuleOp module,
                                       const ControllerDetailOptions &options);
+ControllerDetail
+readControllerTimedDetail(mlir::ModuleOp module,
+                          const ControllerTimedOptions &options);
 ControllerLimitResult checkControllerProgram(mlir::ModuleOp module,
                                              ControllerLimitSpec limits,
                                              bool resolve);
@@ -1270,6 +1389,14 @@ ControllerDetail readControllerDetail(mlir::ModuleOp module,
   if (pulse::holdsCouplingLine(module))
     return coupled_controller::readControllerDetail(module, options);
   return readDetail(module, options);
+}
+
+ControllerDetail
+readControllerTimedDetail(mlir::ModuleOp module,
+                          const ControllerTimedOptions &options) {
+  if (pulse::holdsCouplingLine(module))
+    return coupled_controller::readControllerTimedDetail(module, options);
+  return readTimedDetail(module, options);
 }
 
 ControllerLimitResult checkControllerProgram(mlir::ModuleOp module,

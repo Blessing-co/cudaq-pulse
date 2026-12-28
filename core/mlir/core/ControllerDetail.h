@@ -14,6 +14,8 @@
 #include <tuple>
 #include <vector>
 
+#include "EventTiming.h"
+
 namespace mlir {
 class ModuleOp;
 }
@@ -111,6 +113,18 @@ struct ControllerDetailLoop {
   size_t bodyCount;
 };
 
+struct ControllerTimedRepeat {
+  size_t begin, end;
+  int64_t copies, period, depth, branch, stride;
+  size_t periodBegin, periodCount;
+};
+
+struct ControllerTimedLinePeriod {
+  int64_t cycles;
+  std::optional<size_t> event;
+  int64_t line;
+};
+
 struct ControllerDetail {
   double clockGHz;
   std::vector<ControllerLine> lines;
@@ -125,6 +139,9 @@ struct ControllerDetail {
   std::vector<ControllerRuntimeValues> runtimeValues;
   std::vector<ControllerTone> finalFrames, runtimeTones;
   std::vector<ControllerDetailLoop> loops;
+  std::vector<ControllerTimedRepeat> timedRepeats;
+  std::vector<ControllerTimedLinePeriod> timedLinePeriods;
+  std::vector<SegmentBoundary> segmentBoundaries;
 };
 
 struct ControllerDetailOptions {
@@ -133,12 +150,26 @@ struct ControllerDetailOptions {
   bool sampleLoops = false;
   bool rolledLoops = false;
   bool instructions = false;
+  bool boundedReplay = false;
 };
 
 /// Walk occurrences in program cycles. The caller holds the module's lock.
 /// All result fields are owned and remain valid independently of the module.
 ControllerDetail readControllerDetail(mlir::ModuleOp module,
                                       const ControllerDetailOptions &options);
+
+struct ControllerTimedOptions {
+  bool runtime = true;
+  bool summarize = false;
+  bool unsynced = false;
+};
+
+/// Read the timing and branch projection of the check walk. Repeat indices
+/// refer to this walk's events, including non-pulses. The caller holds the
+/// module lock and owns the result.
+ControllerDetail
+readControllerTimedDetail(mlir::ModuleOp module,
+                          const ControllerTimedOptions &options);
 
 /// What a controller checks on the schedule. A value of -1 disables a limit
 /// in fields whose defaults are -1.

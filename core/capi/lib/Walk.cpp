@@ -342,13 +342,20 @@ void collectClassicalReport(
   storage.finish(out.storage);
 }
 
-void collectSegments(const std::vector<SegmentBoundary> &source,
-                     cqp_segment_table &out) {
-  StringTable strings;
+std::vector<cqp_segment> segmentRows(const std::vector<SegmentBoundary> &source,
+                                     StringTable &strings) {
   std::vector<cqp_segment> rows;
+  rows.reserve(source.size());
   for (const auto &[kind, line, start, lowest, highest, previous] : source)
     rows.push_back(
         {strings.index(kind), line, start, lowest, highest, previous});
+  return rows;
+}
+
+void collectSegments(const std::vector<SegmentBoundary> &source,
+                     cqp_segment_table &out) {
+  StringTable strings;
+  auto rows = segmentRows(source, strings);
   TableStorage storage;
   strings.pack(storage, out.strings);
   storage.add(out.segments, rows);
@@ -538,6 +545,18 @@ public:
       addEvent(event);
     for (const auto &[event, trips, first, body] : source.loops)
       loops.push_back({event, trips, first, body});
+    for (const auto &repeat : source.timedRepeats)
+      repeats.push_back({repeat.begin,
+                         repeat.end,
+                         repeat.copies,
+                         repeat.period,
+                         repeat.depth,
+                         repeat.branch,
+                         repeat.stride,
+                         {repeat.periodBegin, repeat.periodCount}});
+    for (const auto &[cycles, event, line] : source.timedLinePeriods)
+      linePeriods.push_back({cycles, event.value_or(CQP_INDEX_NONE), line});
+    boundaries = segmentRows(source.segmentBoundaries, strings);
     for (const auto &tree : source.waveforms) {
       size_t begin = waveformNodes.size();
       for (const auto &[name, values, children] : tree)
@@ -708,6 +727,12 @@ private:
     out.numbers.size = numbers.size();
     storage.add(out.loops, loops);
     out.loop_count = loops.size();
+    storage.add(out.timed_repeats, repeats);
+    out.timed_repeat_count = repeats.size();
+    storage.add(out.timed_line_periods, linePeriods);
+    out.timed_line_period_count = linePeriods.size();
+    storage.add(out.segment_boundaries, boundaries);
+    out.segment_boundary_count = boundaries.size();
     storage.finish(out.storage);
   }
 
@@ -731,6 +756,9 @@ private:
   std::vector<cqp_detail_waveform_operand> waveformOperands;
   std::vector<cqp_detail_tone> finalToneStates, runtimeTones;
   std::vector<cqp_detail_loop> loops;
+  std::vector<cqp_detail_timed_repeat> repeats;
+  std::vector<cqp_detail_timed_line_period> linePeriods;
+  std::vector<cqp_segment> boundaries;
 };
 
 } // namespace
@@ -842,19 +870,47 @@ cqp_status cqp_module_detail(cqp_module module, uint32_t flags,
     cqp_detail_table view{};
     view.size = prepare<end>(module, out);
     constexpr uint32_t accepted =
-        CQP_DETAIL_SEGMENTS | CQP_DETAIL_ROLLED_LOOPS | CQP_DETAIL_INSTRUCTIONS;
+        CQP_DETAIL_SEGMENTS | CQP_DETAIL_ROLLED_LOOPS |
+        CQP_DETAIL_INSTRUCTIONS | CQP_DETAIL_TIMED_CHECK |
+        CQP_DETAIL_TIMED_REPEATS | CQP_DETAIL_TIMED_LINE_PERIODS |
+        CQP_DETAIL_BOUNDED_REPLAY;
     if (flags & ~accepted)
       throw std::invalid_argument("unknown controller detail flags");
     const bool instructions = (flags & CQP_DETAIL_INSTRUCTIONS) != 0;
+    const bool timed = (flags & CQP_DETAIL_TIMED_CHECK) != 0;
+    const bool summarize = (flags & CQP_DETAIL_TIMED_REPEATS) != 0;
+    const bool unsynced = (flags & CQP_DETAIL_TIMED_LINE_PERIODS) != 0;
+    const bool replay = (flags & CQP_DETAIL_BOUNDED_REPLAY) != 0;
+    if ((!timed && (summarize || unsynced)) || (unsynced && !summarize) ||
+        (timed &&
+         (flags & (CQP_DETAIL_ROLLED_LOOPS | CQP_DETAIL_INSTRUCTIONS))))
+      throw std::invalid_argument("incompatible timed controller detail flags");
+    if (replay && (timed || instructions || (flags & CQP_DETAIL_ROLLED_LOOPS)))
+      throw std::invalid_argument(
+          "incompatible bounded controller replay flags");
+    if (timed && view.size < CQP_ABI_SIZE_THROUGH(cqp_detail_table,
+                                                  timed_line_period_count))
+      throw capi::AbiError(
+          "controller detail result has no timed repeat columns");
+    if (replay && view.size < CQP_ABI_SIZE_THROUGH(cqp_detail_table,
+                                                   segment_boundary_count))
+      throw capi::AbiError(
+          "controller replay result has no segment boundaries");
     if (instructions &&
         view.size < CQP_ABI_SIZE_THROUGH(cqp_detail_table, loop_count))
       throw capi::AbiError("controller detail result has no loop column");
     auto detail = readModule(module, [&](mlir::ModuleOp ir) {
+      if (timed)
+        return readControllerTimedDetail(ir,
+                                         {.runtime = module->decoded.runTime,
+                                          .summarize = summarize,
+                                          .unsynced = unsynced});
       ControllerDetailOptions options;
       options.runtime = module->decoded.runTime;
       options.segments = (flags & CQP_DETAIL_SEGMENTS) != 0;
       options.rolledLoops = (flags & CQP_DETAIL_ROLLED_LOOPS) != 0;
       options.instructions = instructions;
+      options.boundedReplay = replay;
       return readControllerDetail(ir, options);
     });
     DetailColumns{}.collect(detail, view);

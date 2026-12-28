@@ -4614,15 +4614,12 @@ public:
     std::lock_guard<std::recursive_mutex> guard(*lock_);
     auto walk = std::make_unique<ControllerEventWalk>(ctx_.get(), *module_);
     // Its conditions name the windows they read (measurements).
-    walk->holdsProbe = holds_probes();
-    walk->summarize = summarize;
-    walk->exactPhases = exactPhases;
-    walk->unsynced = unsynced;
-    walk->trackFrames = trackFrames;
-    if (classical::declaresClassicalCalls(*module_)) {
-      walk->segmentWalk.emplace(*module_);
-      walk->followSegments();
-    }
+    configureControllerTimedWalk(*module_, *walk,
+                                 {.holdsProbe = holds_probes(),
+                                  .summarize = summarize,
+                                  .unsynced = unsynced,
+                                  .trackFrames = trackFrames,
+                                  .exactPhases = exactPhases});
     if (runTime_)
       controllerEvents<true>(*walk, lines, slots);
     else

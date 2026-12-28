@@ -1,10 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    ops::Range,
-};
+use std::{collections::BTreeMap, ops::Range};
 
 use super::{
     Argument, CompileError, CompileOptions, CompiledKernel, ConfiguredControllerLimitReport,
@@ -13,10 +10,15 @@ use super::{
 };
 use crate::{
     Detail, DetailCondition, Error, ErrorKind, Kernel, LineRole, PulseKind, Site, SiteKind,
-    SiteLineRole, SiteTree, Target, controller::LinkUsage,
+    SiteLineRole, SiteTree, Target,
+    controller::LinkUsage,
+    module::{ControlAttributes, independent_timelines},
 };
 
 pub(super) mod limits;
+mod sliding;
+
+pub(crate) use sliding::SlidingLaneLimits;
 
 pub use limits::{ScheduleLimitValue, ScheduleLimitViolation};
 
@@ -559,45 +561,18 @@ enum LaneWindow<'a> {
 }
 
 fn lanes_slide(detail: &Detail) -> bool {
-    for kind in [PulseKind::Drive, PulseKind::Readout] {
-        let mut roots: Vec<_> = (0..detail.lines.len()).collect();
-        let mut used = BTreeSet::new();
-        let mut segments = BTreeMap::new();
-        for pulse in detail.pulses.iter().filter(|pulse| pulse.kind == kind) {
-            let (Some(line), Some(segment)) = (pulse.line, detail.event_segment(pulse.index))
-            else {
-                return true;
-            };
-            used.insert(line);
-            if segment > 0 {
-                // Every segment after the first belongs to one timing timeline.
-                let other = *segments.entry(segment).or_insert(line);
-                let a = timeline_root(&mut roots, line);
-                let b = timeline_root(&mut roots, other);
-                roots[a] = b;
-            }
-        }
-        if !segments.is_empty()
-            && let Some(&first) = used.first()
-        {
-            let root = timeline_root(&mut roots, first);
-            if used
-                .into_iter()
-                .any(|line| timeline_root(&mut roots, line) != root)
-            {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-fn timeline_root(roots: &mut [usize], mut line: usize) -> usize {
-    while roots[line] != line {
-        roots[line] = roots[roots[line]];
-        line = roots[line];
-    }
-    line
+    [PulseKind::Drive, PulseKind::Readout]
+        .into_iter()
+        .any(|kind| {
+            independent_timelines(
+                detail.lines.len(),
+                detail
+                    .pulses
+                    .iter()
+                    .filter(|pulse| pulse.kind == kind)
+                    .map(|pulse| Some((pulse.line?, detail.event_segment(pulse.index)?))),
+            )
+        })
 }
 
 fn isolated_round<'a>(tree: &'a SiteTree, loops: &[ScheduleLoopUsage]) -> Option<LaneWindow<'a>> {
@@ -641,11 +616,9 @@ fn lane_span(
     duration: Option<i64>,
     qudit: Option<i64>,
     role: usize,
-    target: &Target,
+    control: &ControlAttributes,
 ) -> Result<(i64, i64), Error> {
-    let delay = target
-        .native_control()
-        .line_delay_cycles(role == 1, qudit.ok_or(UNSUPPORTED)?);
+    let delay = control.line_delay_cycles(role == 1, qudit.ok_or(UNSUPPORTED)?);
     let start = start
         .ok_or(UNSUPPORTED)?
         .checked_sub(delay)
@@ -700,8 +673,13 @@ fn summarize_lanes(
                 .line
                 .and_then(|line| tree.lines.get(line))
                 .and_then(|line| line.carrier);
-            let (start, end) =
-                lane_span(site.start_cycles, site.duration_cycles, qudit, role, target)?;
+            let (start, end) = lane_span(
+                site.start_cycles,
+                site.duration_cycles,
+                qudit,
+                role,
+                target.native_control(),
+            )?;
             if start < end {
                 let unconditional: &[DetailCondition] = &[];
                 edges[role].extend([(start, 1, unconditional), (end, -1, unconditional)]);
@@ -738,7 +716,7 @@ fn summarize_lanes(
                 pulse.duration_cycles,
                 pulse.qudit,
                 role,
-                target,
+                target.native_control(),
             )?;
             if start < end {
                 let path = pulse.conditions.as_slice();

@@ -53,6 +53,8 @@ path = [
   "tests/parity/fixtures/controller_unroll*.json",
   "tests/parity/fixtures/frontend_error_classes.json",
   "tests/parity/fixtures/frontend_system_file_diagnostics.json",
+  "tests/parity/fixtures/sliding_order_full_walk.json",
+  "tests/parity/fixtures/sliding_order_system.json",
   "tests/parity/fixtures/system_name_layout_replacement.json",
   "tests/parity/fixtures/system_replacement.json",
   "tests/parity/inferred_coupling_pump.json",

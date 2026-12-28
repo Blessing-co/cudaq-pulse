@@ -125,6 +125,130 @@ fn a_new_branch_per_round() -> BuildResult<()> {
     Ok(())
 }
 
+#[kernel]
+fn branch_across_periods() -> BuildResult<()> {
+    let mut feed = readout_line(&qudit(0)?)?;
+    let mut other = readout_line(&qudit(2)?)?;
+    let mut trigger = readout_line(&qudit(1)?)?;
+    let outcome = readout(&mut trigger, square(100, 0.05)?)?;
+    sync(&mut feed, &mut other)?;
+    if outcome {
+        repeat(0..1000, LoopMode::Recorded, {
+            readout(&mut feed, square(100, 0.05)?)?;
+            readout(&mut other, square(160, 0.05)?)?;
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_branch_across_different_periods_matches_python() {
+    let systems: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/controller_instruction_placement.json"
+    ))
+    .unwrap();
+    let dedicated = &systems["shared_output_active_tones"]["system"];
+    let target = QuantumSystem::from_dict(dedicated)
+        .unwrap()
+        .target()
+        .unwrap();
+    let mut shared = dedicated.clone();
+    shared["control_system"]["controllers"][0]["readout_lines"] =
+        json!([{"qudits": [0, 2], "max_concurrent_tones": 1}, 1, 3]);
+    let shared = QuantumSystem::from_dict(&shared).unwrap();
+    let configuration = shared
+        .control_configuration()
+        .unwrap()
+        .controllers()
+        .next()
+        .unwrap();
+    let limits = ControllerLimits {
+        shared_output_lines: Some(configuration),
+        ..ControllerLimits::default()
+    };
+    let options = CompileOptions {
+        schedule: Schedule::Asap,
+        passes: &[],
+        ..CompileOptions::default()
+    };
+    let program = compile(&branch_across_periods(&target).unwrap(), &options)
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+    let report = program.check_limits(&limits).unwrap();
+    assert!(report.unresolved.is_empty(), "{report:?}");
+    assert!(!report.needs_summary);
+    assert_eq!(report.violations.len(), 1);
+    let expected = "plays 2 tones at once from cycle 100 (the readouts of qudits 0, 2), and does so 1499 more times";
+    assert!(report.violations[0].contains(expected), "{report:?}");
+    let target = shared.target().unwrap();
+    let error = compile(&branch_across_periods(&target).unwrap(), &options)
+        .and_then(|compiled| compiled.lower(&[]))
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::ControllerLimit);
+    assert!(error.to_string().contains(expected), "{error}");
+}
+
+#[kernel]
+fn drifting_readouts(trips: i64) -> BuildResult<()> {
+    let mut feed = readout_line(&qudit(0)?)?;
+    let mut other = readout_line(&qudit(2)?)?;
+    repeat(0..trips, LoopMode::Recorded, {
+        readout(&mut feed, square(100, 0.05)?)?;
+        readout(&mut other, square(160, 0.05)?)?;
+    })?;
+    Ok(())
+}
+
+#[test]
+fn a_large_mixed_period_feedline_matches_python_without_replay() {
+    let systems: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/controller_instruction_placement.json"
+    ))
+    .unwrap();
+    let dedicated = &systems["shared_output_active_tones"]["system"];
+    let target = QuantumSystem::from_dict(dedicated)
+        .unwrap()
+        .target()
+        .unwrap();
+    let mut shared = dedicated.clone();
+    shared["control_system"]["controllers"][0]["readout_lines"] =
+        json!([{"qudits": [0, 2], "max_concurrent_tones": 1}, 1, 3]);
+    let shared = QuantumSystem::from_dict(&shared).unwrap();
+    let configuration = shared
+        .control_configuration()
+        .unwrap()
+        .controllers()
+        .next()
+        .unwrap();
+    let limits = ControllerLimits {
+        shared_output_lines: Some(configuration),
+        ..ControllerLimits::default()
+    };
+    let options = CompileOptions {
+        schedule: Schedule::Asap,
+        passes: &[],
+        ..CompileOptions::default()
+    };
+    let trips = 2_700_000_000;
+    let program = compile(&drifting_readouts(&target, trips).unwrap(), &options)
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+    let report = program.check_limits(&limits).unwrap();
+    assert!(report.unresolved.is_empty(), "{report:?}");
+    assert!(!report.needs_summary);
+    assert_eq!(report.violations.len(), 1);
+    let expected = "plays 2 tones at once from cycle 0 (the readouts of qudits 0, 2), and does so 4049999999 more times";
+    assert!(report.violations[0].contains(expected), "{report:?}");
+    let target = shared.target().unwrap();
+    let error = compile(&drifting_readouts(&target, trips).unwrap(), &options)
+        .and_then(|compiled| compiled.lower(&[]))
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::ControllerLimit);
+    assert!(error.to_string().contains(expected), "{error}");
+}
+
 #[test]
 fn the_full_walk_gives_each_iteration_its_own_branch_identity() {
     let target = cudaq_pulse::Target::from_json(include_str!(

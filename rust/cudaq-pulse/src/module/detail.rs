@@ -1,21 +1,67 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::{collections::BTreeMap, mem, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    mem,
+    sync::Arc,
+};
 
 use cudaq_pulse_sys as sys;
 use serde::Deserialize;
 
 use super::{AllocatedLine, Buffer, Module, TableStrings, check_status, controller_selector};
 use crate::{
-    Error, LineRole,
+    Error, LineRole, Segment,
     export::{ExportOptions, Expression, LineRole as ExportLineRole, Scalar, Waveform},
 };
 
 mod display;
 mod instructions;
+// Keep the full validated summary for parity with the native check walk.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) mod timed;
 
 pub(crate) use instructions::{InstructionEvent, InstructionKind};
+
+pub(crate) fn independent_timelines(
+    line_count: usize,
+    pulses: impl Iterator<Item = Option<(usize, i64)>>,
+) -> bool {
+    let mut roots: Vec<_> = (0..line_count).collect();
+    let mut used = BTreeSet::new();
+    let mut segments = BTreeMap::new();
+    for pulse in pulses {
+        let Some((line, segment)) = pulse.filter(|&(line, _)| line < line_count) else {
+            return true;
+        };
+        used.insert(line);
+        if segment > 0 {
+            // Noninitial segments identify lines that can wait together.
+            let other = *segments.entry(segment).or_insert(line);
+            let root = timeline_root(&mut roots, line);
+            let other = timeline_root(&mut roots, other);
+            roots[root] = other;
+        }
+    }
+    if !segments.is_empty()
+        && let Some(&first) = used.first()
+    {
+        let root = timeline_root(&mut roots, first);
+        return used
+            .into_iter()
+            .any(|line| timeline_root(&mut roots, line) != root);
+    }
+    false
+}
+
+fn timeline_root(roots: &mut [usize], mut line: usize) -> usize {
+    while roots[line] != line {
+        roots[line] = roots[roots[line]];
+        line = roots[line];
+    }
+    line
+}
 
 /// An owned snapshot of controller events and acquisitions in a scheduled program.
 #[derive(Clone, Debug, PartialEq)]
@@ -744,6 +790,29 @@ impl Module {
     }
 
     fn detail_with_flags(&self, flags: u32) -> Result<Detail, Error> {
+        let (raw, storage) = self.native_detail(flags)?;
+        copy_detail(&raw, &storage, flags & sys::CQP_DETAIL_SEGMENTS != 0)
+    }
+
+    pub(crate) fn bounded_timing_replay(&self) -> Result<(Detail, Vec<Segment>), Error> {
+        let (raw, storage) = self.native_detail(sys::CQP_DETAIL_BOUNDED_REPLAY)?;
+        // SAFETY: Both views are initialized in the successful replay's buffer.
+        let (strings, rows) = unsafe {
+            (
+                storage.table_strings(raw.strings, OPERATION)?,
+                storage.column(
+                    raw.segment_boundaries,
+                    raw.segment_boundary_count,
+                    OPERATION,
+                )?,
+            )
+        };
+        let segments = super::timing::copy_segments(&strings, rows)?;
+        let detail = copy_detail(&raw, &storage, true)?;
+        Ok((detail, segments))
+    }
+
+    fn native_detail(&self, flags: u32) -> Result<(sys::cqp_detail_table, Buffer), Error> {
         // SAFETY: Every field has a valid zero value. The ABI receives the output size.
         let mut raw: sys::cqp_detail_table = unsafe { mem::zeroed() };
         raw.size = mem::size_of::<sys::cqp_detail_table>();
@@ -751,7 +820,7 @@ impl Module {
         let status = unsafe { sys::cqp_module_detail(self.raw.as_ptr(), flags, &mut raw) };
         let storage = Buffer(raw.storage);
         check_status(status)?;
-        copy_detail(&raw, &storage, flags & sys::CQP_DETAIL_SEGMENTS != 0)
+        Ok((raw, storage))
     }
 
     pub(crate) fn controller_detail_part(&self, controller: usize) -> Result<Buffer, Error> {

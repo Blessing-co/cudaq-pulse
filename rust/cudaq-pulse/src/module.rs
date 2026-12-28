@@ -27,7 +27,7 @@ pub use detail::{
     Acquisition, Detail, DetailCondition, DetailEvent, DetailExpression, DetailLine, DetailWait,
     Pulse, PulseKind, ToneChange,
 };
-pub(crate) use detail::{InstructionEvent, InstructionKind};
+pub(crate) use detail::{InstructionEvent, InstructionKind, independent_timelines};
 pub(crate) use limits::TargetControllerLimits;
 pub use limits::{ControllerLimitReport, ControllerLimits};
 pub(crate) use lines::AllocatedLine;
