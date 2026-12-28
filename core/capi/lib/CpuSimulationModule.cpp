@@ -221,6 +221,16 @@ void applyTwoPhotonCouplings(mlir::ModuleOp program,
   }
   program->setAttr("pulse.operator_terms",
                    mlir::DenseF64ArrayAttr::get(program.getContext(), encoded));
+  // The operator lowering visits custom terms alongside exchange metadata.
+  // An explicit empty pair table enables that visit without adding exchange.
+  if (!program->hasAttr("pulse.coupling_pairs") &&
+      !program->hasAttr("pulse.coupling_strength_hz")) {
+    auto *context = program.getContext();
+    program->setAttr("pulse.coupling_pairs",
+                     mlir::DenseI64ArrayAttr::get(context, {}));
+    program->setAttr("pulse.coupling_strength_hz",
+                     mlir::DenseF64ArrayAttr::get(context, {}));
+  }
 }
 
 using TuningPoint = cqp_flux_tuning_point;
