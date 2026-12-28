@@ -12,6 +12,10 @@ use cudaq_pulse::{
 use serde_json::{Value, json};
 
 fn feedline_targets() -> (Target, QuantumSystem) {
+    feedline_targets_with_capacity(1)
+}
+
+fn feedline_targets_with_capacity(tones: u64) -> (Target, QuantumSystem) {
     let systems: Value = serde_json::from_str(include_str!(
         "../../../tests/parity/controller_instruction_placement.json"
     ))
@@ -23,7 +27,7 @@ fn feedline_targets() -> (Target, QuantumSystem) {
         .unwrap();
     let mut shared = dedicated.clone();
     shared["control_system"]["controllers"][0]["readout_lines"] =
-        json!([{"qudits": [0, 2], "max_concurrent_tones": 1}, 1, 3]);
+        json!([{"qudits": [0, 2], "max_concurrent_tones": tones}, 1, 3]);
     let shared = QuantumSystem::from_dict(&shared).unwrap();
     (target, shared)
 }
@@ -312,6 +316,87 @@ fn nested_feedline_replay_and_summary_match_python() {
         .unwrap()
         .lower(&[])
         .unwrap();
+}
+
+#[kernel]
+fn crowded_nested_readouts() -> BuildResult<()> {
+    let mut feed = readout_line(&qudit(0)?)?;
+    let mut other = readout_line(&qudit(2)?)?;
+    readout(&mut other, square(40000, 0.05)?)?;
+    repeat(0..101, LoopMode::Recorded, {
+        repeat(0..71, LoopMode::Recorded, {
+            readout(&mut feed, square(100, 0.05)?)?;
+        })?;
+    })?;
+    Ok(())
+}
+
+#[kernel]
+fn crowded_nested_branches() -> BuildResult<()> {
+    let mut feed = readout_line(&qudit(0)?)?;
+    let mut other = readout_line(&qudit(2)?)?;
+    let mut trigger = readout_line(&qudit(1)?)?;
+    let outcome = readout(&mut trigger, square(100, 0.05)?)?;
+    readout(&mut other, square(40000, 0.05)?)?;
+    repeat(0..101, LoopMode::Recorded, {
+        repeat(0..71, LoopMode::Recorded, {
+            if outcome {
+                readout(&mut feed, square(100, 0.05)?)?;
+            } else {
+                readout(&mut feed, square(100, 0.08)?)?;
+            }
+        })?;
+    })?;
+    Ok(())
+}
+
+#[test]
+fn crowded_nested_feedlines_match_python() {
+    let options = CompileOptions {
+        schedule: Schedule::Asap,
+        passes: &[],
+        ..CompileOptions::default()
+    };
+    for branched in [false, true] {
+        let (target, shared) = feedline_targets_with_capacity(if branched { 2 } else { 1 });
+        let configuration = shared
+            .control_configuration()
+            .unwrap()
+            .controllers()
+            .next()
+            .unwrap();
+        let limits = ControllerLimits {
+            shared_output_lines: Some(configuration),
+            ..ControllerLimits::default()
+        };
+        let build = if branched {
+            crowded_nested_branches
+        } else {
+            crowded_nested_readouts
+        };
+        let placed = compile(&build(&target).unwrap(), &options)
+            .unwrap()
+            .lower(&[])
+            .unwrap();
+        let report = placed.check_limits(&limits).unwrap();
+        assert!(report.unresolved.is_empty(), "{report:?}");
+        assert!(!report.needs_summary);
+
+        let configured = shared.target().unwrap();
+        let checked = compile(&build(&configured).unwrap(), &options)
+            .and_then(|compiled| compiled.lower(&[]));
+        if branched {
+            assert!(report.violations.is_empty(), "{report:?}");
+            checked.unwrap();
+        } else {
+            let expected = "plays 2 tones at once from cycle 0 (the readouts of qudits 2, 0), and does so 399 more times";
+            assert_eq!(report.violations.len(), 1);
+            assert!(report.violations[0].contains(expected), "{report:?}");
+            let error = checked.unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::ControllerLimit);
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+    }
 }
 
 #[test]

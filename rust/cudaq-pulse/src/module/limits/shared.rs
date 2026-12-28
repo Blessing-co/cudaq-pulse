@@ -4,6 +4,7 @@
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet, BinaryHeap},
+    sync::Arc,
 };
 
 use serde_json::Value;
@@ -145,7 +146,7 @@ fn check_active_tones(
                 kind: pulse.kind,
                 qudit: pulse.qudit,
                 conditions: &pulse.conditions,
-                iteration: None,
+                path: None,
                 weight: 1,
             });
         }
@@ -153,7 +154,7 @@ fn check_active_tones(
     sweep_tones(played, output).map(ToneCheck::Counted)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Tone<'a> {
     start: i64,
     end: i64,
@@ -161,16 +162,21 @@ struct Tone<'a> {
     kind: PulseKind,
     qudit: Option<i64>,
     conditions: &'a [DetailCondition],
-    iteration: Option<(usize, u64)>,
+    path: CopyPath,
     weight: u64,
 }
 
-type ToneOrder = (i64, usize, u64, usize);
+type CopyPath = Option<Arc<[(usize, u64)]>>;
+type ToneOrder = (i64, Vec<u64>);
 
 impl Tone<'_> {
-    fn order(&self) -> ToneOrder {
-        let (begin, copy) = self.iteration.unwrap_or((self.index, 0));
-        (self.start, begin, copy, self.index)
+    fn order_path(&self) -> impl Iterator<Item = u64> + '_ {
+        self.path
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .flat_map(|&(begin, copy)| [begin as u64, copy])
+            .chain(std::iter::once(self.index as u64))
     }
 }
 
@@ -196,7 +202,11 @@ impl ToneSweep {
 }
 
 fn sweep_tones(mut played: Vec<Tone<'_>>, output: &SharedOutput) -> Result<ToneSweep, Error> {
-    played.sort_unstable_by_key(Tone::order);
+    played.sort_unstable_by(|left, right| {
+        left.start
+            .cmp(&right.start)
+            .then_with(|| left.order_path().cmp(right.order_path()))
+    });
     let paths = played
         .iter()
         .any(|tone| !tone.conditions.is_empty())
@@ -210,7 +220,7 @@ fn sweep_tones(mut played: Vec<Tone<'_>>, output: &SharedOutput) -> Result<ToneS
                         .map(|condition| {
                             let next = branches.len() as i64;
                             let branch = branches
-                                .entry((tone.iteration, condition.branch))
+                                .entry((tone.path.clone(), condition.branch))
                                 .or_insert(next);
                             (*branch, condition.arm)
                         })
@@ -220,8 +230,8 @@ fn sweep_tones(mut played: Vec<Tone<'_>>, output: &SharedOutput) -> Result<ToneS
         });
     let mut active = BinaryHeap::<Reverse<(i64, usize)>>::new();
     let mut sweep = ToneSweep::default();
-    for (index, &tone) in played.iter().enumerate() {
-        let Tone { start, end, .. } = tone;
+    for (index, tone) in played.iter().enumerate() {
+        let (start, end) = (tone.start, tone.end);
         while active.peek().is_some_and(|Reverse((end, _))| *end <= start) {
             active.pop();
         }
@@ -254,7 +264,7 @@ fn sweep_tones(mut played: Vec<Tone<'_>>, output: &SharedOutput) -> Result<ToneS
                 let mut kinds = BTreeSet::new();
                 let qudits = previous
                     .into_iter()
-                    .map(|position| played[position])
+                    .map(|position| &played[position])
                     .chain(std::iter::once(tone))
                     .map(|pulse| {
                         kinds.insert(match pulse.kind {
@@ -268,7 +278,7 @@ fn sweep_tones(mut played: Vec<Tone<'_>>, output: &SharedOutput) -> Result<ToneS
                     .join(", ");
                 let kinds = kinds.into_iter().collect::<Vec<_>>().join(" and ");
                 (
-                    tone.order(),
+                    (start, tone.order_path().collect()),
                     format!(
                         "{} plays {} tones at once from cycle {start} (the {kinds} of qudits {qudits})",
                         output.label, tone_count

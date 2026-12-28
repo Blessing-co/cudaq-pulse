@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-const MAX_SWEEP_EVENTS: usize = 1 << 22;
+pub(super) const MAX_SWEEP_EVENTS: usize = 1 << 22;
 
 /// One timed tone in the first copy, or one tone outside any loop.
 #[derive(Clone, Copy, Debug)]
