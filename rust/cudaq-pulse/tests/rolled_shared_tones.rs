@@ -592,9 +592,7 @@ fn three_million_waits_check_global_drive_and_readout_limits_without_replay() {
         "../../../tests/parity/fixtures/sliding_order_system.json"
     ))
     .unwrap();
-    let control = &mut data["control_system"];
-    control["controllers"][0]["readout_lines"] = json!([0, 1]);
-    control["max_concurrent_drives"] = Value::Null;
+    data["control_system"]["max_concurrent_drives"] = Value::Null;
     let options = CompileOptions {
         schedule: Schedule::Asap,
         passes: &[],
@@ -605,43 +603,52 @@ fn three_million_waits_check_global_drive_and_readout_limits_without_replay() {
     next_tau.results = vec![ClassicalType::F64];
     next_tau.nominal_ns = 0.0;
 
-    for (readout, label, field) in [
-        (false, "drives", "max_concurrent_drives"),
-        (true, "readouts", "max_concurrent_readouts"),
-    ] {
-        let mut lower = |limit| {
-            data["control_system"][field] = json!(limit);
-            let target = QuantumSystem::from_dict(&data).unwrap().target().unwrap();
-            let kernel = if readout {
-                many_rolled_waits(&target, &next_tau)
-            } else {
-                many_rolled_drive_waits(&target, &next_tau)
-            }
-            .unwrap();
-            compile(&kernel, &options).and_then(|compiled| compiled.lower(&[]))
-        };
-        let refused = lower(1).unwrap_err();
-        assert_eq!(refused.kind(), ErrorKind::ControllerLimit, "{refused}");
-        let diagnostic = refused.to_string();
-        assert!(
-            diagnostic.contains(&format!("2 {label} can play at once from cycle 9000")),
-            "{diagnostic}"
-        );
-        assert!(
-            diagnostic.contains("2999996 more such waits"),
-            "{diagnostic}"
-        );
-        assert!(
-            diagnostic.contains(&format!("at most 1 ({field})")),
-            "{diagnostic}"
-        );
-        assert!(
-            check(&lower(2).unwrap(), None)
-                .unwrap()
-                .violations
-                .is_empty()
-        );
-        data["control_system"][field] = Value::Null;
+    for delayed in [false, true] {
+        let controller = &mut data["control_system"]["controllers"][0];
+        let drive_delay = if delayed { 7.0 } else { 0.0 };
+        let readout_delay = if delayed { 3.0 } else { 0.0 };
+        controller["drive_lines"] = json!([0, {"qudit": 1, "delay_ns": drive_delay}, 2]);
+        controller["readout_lines"] = json!([0, {"qudit": 1, "delay_ns": readout_delay}]);
+        for (readout, label, field) in [
+            (false, "drives", "max_concurrent_drives"),
+            (true, "readouts", "max_concurrent_readouts"),
+        ] {
+            let mut lower = |limit| {
+                data["control_system"][field] = json!(limit);
+                let target = QuantumSystem::from_dict(&data).unwrap().target().unwrap();
+                let kernel = if readout {
+                    many_rolled_waits(&target, &next_tau)
+                } else {
+                    many_rolled_drive_waits(&target, &next_tau)
+                }
+                .unwrap();
+                compile(&kernel, &options).and_then(|compiled| compiled.lower(&[]))
+            };
+            let refused = lower(1).unwrap_err();
+            assert_eq!(refused.kind(), ErrorKind::ControllerLimit, "{refused}");
+            let diagnostic = refused.to_string();
+            // Python counts the undelayed placement even when the controller
+            // moves the second drive to cycle 9014 or readout to cycle 9006.
+            assert!(
+                diagnostic.contains(&format!("2 {label} can play at once from cycle 9000")),
+                "delayed={delayed}: {diagnostic}"
+            );
+            assert!(
+                diagnostic.contains("2999996 more such waits"),
+                "{diagnostic}"
+            );
+            assert!(
+                diagnostic.contains(&format!("at most 1 ({field})")),
+                "{diagnostic}"
+            );
+            assert!(
+                check(&lower(2).unwrap(), None)
+                    .unwrap()
+                    .violations
+                    .is_empty()
+            );
+            data["control_system"][field] = Value::Null;
+        }
     }
 }
 
