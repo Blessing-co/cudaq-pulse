@@ -64,6 +64,7 @@ path = [
   "tests/parity/tuning_curves.json",
   "tests/parity/two_qubit_gate_metrics.json",
   "tests/parity/waveform_memory_scope.json",
+  "rust/cudaq-pulse/src/compiler/idle/fixtures/*.mlirbc",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved."
