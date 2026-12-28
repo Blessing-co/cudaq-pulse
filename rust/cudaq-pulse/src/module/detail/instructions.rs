@@ -79,7 +79,7 @@ impl Module {
                 storage.column(raw.present, raw.count, OPERATION)?,
                 storage.column(raw.conditions, raw.count, OPERATION)?,
                 storage.column(raw.condition_rows, raw.condition_count, OPERATION)?,
-                storage.column(raw.integers.data, raw.integers.size, OPERATION)?,
+                storage.column(raw.integers.data, raw.integers.count, OPERATION)?,
             )
         };
         let line_at = |index: usize| {
@@ -267,7 +267,7 @@ fn read_events(
             storage.column(raw.iterations, raw.count, OPERATION)?,
             storage.column(raw.joined, raw.count, OPERATION)?,
             storage.column(raw.refs, raw.count, OPERATION)?,
-            storage.column(raw.integers.data, raw.integers.size, OPERATION)?,
+            storage.column(raw.integers.data, raw.integers.count, OPERATION)?,
             storage.column(raw.loops, raw.loop_count, OPERATION)?,
         )
     };

@@ -16,11 +16,30 @@
 
 namespace cudaq_pulse::capi {
 
+struct AbiError : std::invalid_argument {
+  using std::invalid_argument::invalid_argument;
+};
+
 // Size of a released prefix, including the existing struct's tail padding.
 // Later fields must preserve the alignment and start after that padding.
 template <typename T>
 constexpr std::size_t prefixSize(std::size_t end) noexcept {
   return (end + alignof(T) - 1) / alignof(T) * alignof(T);
+}
+
+// The caller provides the size word and at least that many readable bytes.
+// Keep the advertised size for complete-field checks on optional suffixes.
+template <std::size_t Minimum, typename T>
+T readSizedInput(const T *input, const char *shortInputMessage) {
+  static_assert(std::is_trivially_copyable_v<T> && offsetof(T, size) == 0);
+  static_assert(Minimum >= sizeof(std::size_t) && Minimum <= sizeof(T));
+  std::size_t capacity;
+  std::memcpy(&capacity, input, sizeof(capacity));
+  if (capacity < Minimum)
+    throw AbiError(shortInputMessage);
+  T result{};
+  std::memcpy(&result, input, std::min(capacity, sizeof(T)));
+  return result;
 }
 
 // The caller's capacity has already been checked against the released prefix.

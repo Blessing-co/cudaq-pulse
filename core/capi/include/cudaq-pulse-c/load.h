@@ -14,16 +14,19 @@ extern "C" {
 #define CQP_LOAD_COPY_CALLED_FUNCTIONS 1U
 
 typedef struct {
-  const char *data;
   size_t size;
+  const char *data;
+  size_t length; /* Byte count. An omitted input can be all zero. */
 } cqp_load_text;
 
 typedef struct {
+  size_t size;
   cqp_load_text name;
   cqp_load_text module;
 } cqp_load_definition;
 
 typedef struct {
+  size_t size;
   uint8_t drive;
   uint8_t readout;
 } cqp_load_qudit_lines;
@@ -43,6 +46,7 @@ typedef struct {
 #define CQP_LOAD_WAVEFORM 2U
 
 typedef struct {
+  size_t size;
   cqp_load_text name;
   uint32_t kind;
   double floating;
@@ -51,6 +55,7 @@ typedef struct {
 } cqp_load_value;
 
 typedef struct {
+  size_t size;
   cqp_load_text name;
   double minimum_ns;
   double nominal_ns;
@@ -58,11 +63,13 @@ typedef struct {
 } cqp_load_latency;
 
 typedef struct {
+  size_t size;
   cqp_load_text name;
   int64_t key;
 } cqp_load_dispatch_key;
 
 typedef struct {
+  size_t size;
   int64_t written_id;
   int64_t device_id;
 } cqp_load_link_id;
@@ -119,8 +126,9 @@ typedef struct {
 } cqp_loaded_argument_table;
 
 typedef struct {
-  const cqp_load_text *data;
   size_t size;
+  const cqp_load_text *data;
+  size_t count;
 } cqp_load_text_span;
 
 typedef struct {
@@ -140,7 +148,9 @@ typedef struct {
 
 /* Read verified MLIR assembly or bytecode of exactly byte_count bytes.
  * The library acquires a loader context and the returned handle owns it.
- * Options may be NULL. Set size and version on any input options. */
+ * Options may be NULL. Set their version and set size to sizeof(record)
+ * for the options, each definition, each line row and each supplied text
+ * record. */
 CQP_API cqp_status cqp_module_read(const void *data, size_t byte_count,
                                    const cqp_read_options *options,
                                    cqp_module *out);
@@ -158,8 +168,10 @@ CQP_API cqp_status cqp_module_swap_definitions(
     cqp_module *out);
 
 /* Select an entry and apply the loader's values and link overrides on a
- * copy of source. Request a new module, bytecode, or both. Release outputs
- * with cqp_module_free and cqp_buffer_free, respectively. */
+ * copy of source. Set the options' version and set size to sizeof(record)
+ * for the options, each supplied row and each supplied text record.
+ * Request a new module, bytecode, or both. Release outputs with
+ * cqp_module_free and cqp_buffer_free, respectively. */
 CQP_API cqp_status cqp_module_load_function(cqp_module source,
                                             const cqp_load_options *options,
                                             cqp_module *out,
@@ -172,15 +184,17 @@ CQP_API cqp_status cqp_module_loaded_arguments(cqp_module loaded,
                                                cqp_loaded_argument_table *out);
 
 /* Check a borrowed calibration module as a named callee on clock_ghz.
+ * Set size to sizeof(record) for the definition and its text records.
  * An invalid definition returns CQP_ERR_INVALID_VALUE with its diagnostic. */
 CQP_API cqp_status cqp_check_calibration_definition(
     const cqp_load_definition *definition, double clock_ghz);
 
 /* Describe arguments and line state for a named calibration call. Optional
- * qudit line flags follow argument order. The UTF-8 JSON result records values
- * as [name, type, length kind], qudit line flags, coupling positions, readout
- * count, returned readout indices and named length defaults. Release the
- * result with cqp_buffer_free. */
+ * qudit line flags follow argument order. Set size to sizeof(record) for the
+ * definition, its text records and each supplied line. The UTF-8 JSON result
+ * records values as [name, type, length kind], qudit line flags, coupling
+ * positions, readout count, returned readout indices and named length
+ * defaults. Release the result with cqp_buffer_free. */
 CQP_API cqp_status cqp_calibration_definition_signature(
     const cqp_load_definition *definition, const cqp_load_qudit_lines *lines,
     size_t line_count, cqp_buffer *out);

@@ -41,6 +41,7 @@ typedef enum {
 } cqp_export_symbol_kind;
 
 typedef struct {
+  size_t size;
   const char *name;
   const char *parameter;
   cqp_export_symbol_kind kind;
@@ -54,6 +55,7 @@ typedef struct {
   cqp_module symbolic_module;
   const char *program_id;
   cqp_span_i64 slot_carriers;
+  /* Set each symbol's size to sizeof(cqp_export_symbol). */
   const cqp_export_symbol *symbols;
   size_t symbol_count;
 } cqp_export_role;
@@ -81,6 +83,7 @@ CQP_API cqp_status cqp_export_controller_v2_with_role(
     const cqp_export_role *role, cqp_buffer *out, cqp_buffer *line_places);
 
 typedef struct {
+  size_t size;
   const char *name;
   double value;
 } cqp_waveform_parameter;
@@ -102,6 +105,7 @@ CQP_API cqp_status cqp_module_classical_metadata(cqp_module module,
                                                  cqp_buffer *out);
 
 typedef struct {
+  size_t size;
   const char *shape;
   const char *name;
   const cqp_waveform_parameter *parameters;
@@ -111,9 +115,9 @@ typedef struct {
   cqp_span_i64 children;
 } cqp_waveform_input_node;
 
-/* Sample a postorder waveform tree. The output buffer contains first the
- * real samples then the imaginary samples as native doubles. Call
- * cqp_buffer_free to release it. */
+/* Sample a postorder waveform tree. Set size to sizeof(record) for each node
+ * and parameter. The output buffer contains first the real samples then the
+ * imaginary samples as native doubles. Call cqp_buffer_free to release it. */
 CQP_API cqp_status cqp_sample_waveform(const cqp_waveform_input_node *nodes,
                                        size_t node_count, int64_t duration,
                                        int64_t rate_num, int64_t rate_den,
