@@ -59,6 +59,7 @@
 #include "llvm/ADT/SmallBitVector.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <functional>
 #include <limits>
@@ -203,11 +204,13 @@ namespace {
 constexpr int64_t kNever = std::numeric_limits<int64_t>::max() / 4;
 
 /// These maps look up times by SSA value identity on every scheduling round.
-/// Use the pointer hash for that identity, as DenseMap does for raw pointers.
+/// Keep address bit 3 in the hash so adjacent eight-byte-aligned SSA values
+/// can start in different buckets.
 struct ValueTimeKey : llvm::DenseMapInfo<mlir::Value> {
   static unsigned getHashValue(mlir::Value value) {
-    return llvm::DenseMapInfo<const void *>::getHashValue(
-        value.getAsOpaquePointer());
+    auto address = static_cast<unsigned>(
+        reinterpret_cast<std::uintptr_t>(value.getAsOpaquePointer()));
+    return (address >> 3) ^ (address >> 9);
   }
 };
 using ValueTimes = llvm::DenseMap<mlir::Value, int64_t, ValueTimeKey>;
