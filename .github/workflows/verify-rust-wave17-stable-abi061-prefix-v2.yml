@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+name: Sanitize stable C ABI record prefixes
+
+on:
+  push:
+    branches: [verify/rust-wave17-stable-abi061-prefix-v2]
+
+permissions:
+  contents: read
+
+jobs:
+  prefix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    concurrency:
+      group: pulse-rust-staging-native-4
+      queue: max
+    env:
+      CANDIDATE: 313d8aa6a905ed5762769e80b1e47299aa267141
+      CMAKE_BUILD_PARALLEL_LEVEL: '4'
+      ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:strict_string_checks=1:allow_user_poisoning=0:detect_container_overflow=0
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select the exact stable candidate
+        run: |
+          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
+          git checkout --detach "$CANDIDATE"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: '3.12'
+      - run: uv sync --locked --only-group build
+      - uses: ./.github/actions/mlir-toolchain
+      - name: Narrow mmap randomization for the sanitizer runtime
+        run: sudo sysctl -w vm.mmap_rnd_bits=28
+      - name: Build the stable C library under ASan and UBSan
+        run: |
+          uv run --no-sync cmake --preset asan \
+            -DCUDAQ_PULSE_BUILD_PYTHON=OFF -DCUDAQ_PULSE_BUILD_OPT=OFF \
+            -DCUDAQ_PULSE_BUILD_TESTS=OFF
+          uv run --no-sync cmake --build --preset asan --target cudaq_pulse_c
+      - name: Run short-prefix, relocation-independent caller checks
+        run: |
+          cc -std=c11 -UNDEBUG -Wall -Wextra -Werror -pedantic -pthread \
+            -fsanitize=address,undefined -I core/capi/include test/CAPI/module.c \
+            -L build/asan/core/capi -lcudaq_pulse_c -lm \
+            -Wl,-rpath,"$GITHUB_WORKSPACE/build/asan/core/capi" -o "$RUNNER_TEMP/cqp-module-test"
+          "$RUNNER_TEMP/cqp-module-test"
