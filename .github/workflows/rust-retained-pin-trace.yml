@@ -1,0 +1,89 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Retained request pin proof
+
+on:
+  push:
+    branches: [verify/rust-retained-pin-trace]
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    name: Trace pinned request sample reconstruction
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    concurrency:
+      group: pulse-rust-staging-native-4
+      queue: max
+    defaults:
+      run:
+        shell: bash
+    env:
+      BASE_SOURCE: 156342024d142659126ac7042d676a55d660e169
+      DIAGNOSTIC_SOURCE: c6a6f35597b6f88c717d70919c34f976644c1fe7
+      PYTHONPATH: ${{ github.workspace }}/build/dev/python
+      CMAKE_BUILD_PARALLEL_LEVEL: "2"
+      REPLAY_REPORTS: ${{ github.workspace }}/build/retained-pin-trace
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact source and prepare the reduced input
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$DIAGNOSTIC_SOURCE"
+          test "$(git rev-parse HEAD^^)" = "$BASE_SOURCE"
+          test "$(git diff --name-only "$BASE_SOURCE" "$DIAGNOSTIC_SOURCE")" = \
+            core/mlir/transforms/ScheduleAlap.cpp
+          mkdir -p "$REPLAY_REPORTS"
+          cp test/Dialect/Classical/retained_pin_trace.mlir "$REPLAY_REPORTS/input.mlir"
+          cp tools/replay-retained-pin-trace.py "$REPLAY_REPORTS/replay.py"
+          git rev-parse HEAD HEAD^ HEAD^^ > "$REPLAY_REPORTS/provenance.txt"
+          git switch --detach "$DIAGNOSTIC_SOURCE"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.23"
+          python-version: "3.12.15"
+      - run: uv sync --locked
+      - uses: ./.github/actions/mlir-toolchain
+      - uses: ./.github/actions/ccache
+        with:
+          step: setup
+          key: linux-x86_64-py3.12
+          save: "false"
+      - name: Build the instrumented Python native extension
+        run: |
+          set -euo pipefail
+          uv run --no-sync cmake --preset dev \
+            -DCUDAQ_PULSE_BUILD_PYTHON=ON -DCUDAQ_PULSE_BUILD_CAPI=OFF \
+            -DCUDAQ_PULSE_BUILD_OPT=OFF -DCUDAQ_PULSE_BUILD_TESTS=OFF
+          uv run --no-sync cmake --build --preset dev
+      - name: Trace recorded and reconstructed pinned requests
+        run: |
+          set -euo pipefail
+          replay() {
+            local mode="$1"
+            shift
+            env CUDAQ_PULSE_TEST_COUNT_SKIPS=1 CUDAQ_PULSE_TEST_JUMP_CHECKS=1 \
+              CUDAQ_PULSE_TEST_TRACE_PINNED_REQUESTS=1 "$@" \
+              uv run --no-sync python "$REPLAY_REPORTS/replay.py" "$REPLAY_REPORTS/input.mlir" \
+              "$REPLAY_REPORTS/$mode" "$mode" alap kept > "$REPLAY_REPORTS/$mode.log" 2>&1
+          }
+          replay kept
+          replay walk-backward CUDAQ_PULSE_TEST_WALK_BACKWARD_REQUESTS=1
+          replay walk-forward CUDAQ_PULSE_TEST_WALK_FORWARD_REQUESTS=1
+          for mode in kept walk-backward walk-forward; do
+            tail -n 1 "$REPLAY_REPORTS/$mode.log"
+          done
+      - name: Upload forward snapshots and backward proofs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-free-retained-pin-trace
+          path: ${{ env.REPLAY_REPORTS }}
+          if-no-files-found: error
+          retention-days: 7
