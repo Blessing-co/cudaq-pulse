@@ -1,0 +1,47 @@
+diff --git a/pulse-lab/native/capi.py b/pulse-lab/native/capi.py
+--- a/pulse-lab/native/capi.py
++++ b/pulse-lab/native/capi.py
+@@ -560,7 +560,7 @@
+ 
+ class PulseABI:
+     MINIMUM_MINOR = 33
+-    MAXIMUM_MINOR = 57
++    MAXIMUM_MINOR = 58
+ 
+     def __init__(self, library):
+         self.library = C.CDLL(str(library))
+diff --git a/pulse-lab/console/src/pulse/browser/buildPackedMlir.ts b/pulse-lab/console/src/pulse/browser/buildPackedMlir.ts
+--- a/pulse-lab/console/src/pulse/browser/buildPackedMlir.ts
++++ b/pulse-lab/console/src/pulse/browser/buildPackedMlir.ts
+@@ -42,7 +42,9 @@
+       return instance.exports;
+     },
+   });
+-  if (!memory || cabi._cqp_abi_version() !== 57) throw new Error("This compiler requires browser Pulse C ABI 0.57.");
++  if (!memory || ![57, 58].includes(cabi._cqp_abi_version())) {
++    throw new Error("This compiler requires browser Pulse C ABI 0.57 or 0.58.");
++  }
+   return { cabi, memory };
+ }
+ 
+@@ -91,7 +93,7 @@
+       u32(names + 4 * index, string(name));
+       u32(types + 4 * index, string(type));
+     });
+-    // The wasm32 layout of cqp_build_inputs in the pinned 0.57 ABI.
++    // The wasm32 layout of cqp_build_inputs shared by ABI 0.57 and 0.58.
+     const packed = allocate(88);
+     u32(packed, 88);
+     u32(packed + 4, 1);
+diff --git a/pulse-lab/native/README.md b/pulse-lab/native/README.md
+--- a/pulse-lab/native/README.md
++++ b/pulse-lab/native/README.md
+@@ -4,7 +4,7 @@
+ 
+ ## Pulse MLIR and packed input
+ 
+-The default `mlir`, `packed`, and `native` routine kinds use `worker.py`, which loads the selected CUDA-Q Pulse C library directly. Configure `environment.capi_library` or `CUDAQ_PULSE_CAPI_LIBRARY` with the absolute library path. The adapter accepts public ABI 0.33 through 0.57. The loaded library checks MLIR dialects and rejects incompatible bytecode or packed schema. Use assembly for portable fixtures and preserve the bytecode and runtime build stamp with runs.
++The default `mlir`, `packed`, and `native` routine kinds use `worker.py`, which loads the selected CUDA-Q Pulse C library directly. Configure `environment.capi_library` or `CUDAQ_PULSE_CAPI_LIBRARY` with the absolute library path. The adapter accepts public ABI 0.33 through 0.58. The loaded library checks MLIR dialects and rejects incompatible bytecode or packed schema. Use assembly for portable fixtures and preserve the bytecode and runtime build stamp with runs.
+ 
+ For MLIR, name the desired function in `routine.entry` and the numeric inputs in the module's `pulse.param_names`. The default worker binds named `f64` and `i64` scalars, places runtime qudits, specializes each point, schedules it, and checks the native program limits. Configure hardware-independent target facts in `routine.options`: `clock_ghz`, `carriers`, `drive_frequencies_hz`, `readout_frequencies_hz`, and optional native scheduler and CPU simulation settings. Numeric bindings are in Hz and nanoseconds where the name includes those units. Set `concrete: true` when importing an already scheduled physical program, such as a Pulse Lab `schedule.mlirbc` artifact, and use an empty parameter object. Retained waveform inputs use the language frontend workers.
+ 

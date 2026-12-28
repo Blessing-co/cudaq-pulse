@@ -1,0 +1,93 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+name: Qualify Pulse Lab with the C SDK
+
+on:
+  push:
+    branches: [verify/pulse-lab-sdk-058]
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    concurrency:
+      group: pulse-rust-staging-native-1
+      queue: max
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: "4"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      SDK_REVISION: 59927e529fddfbe7423423fb271f71ddd6e7d3ea
+      LAB_REVISION: e4076bc4f2aac207af70bfc4ee2817caea412439
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: e4076bc4f2aac207af70bfc4ee2817caea412439
+          path: lab
+          sparse-checkout: pulse-lab
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+      - name: Stage exact sources
+        run: |
+          test "$(git rev-parse HEAD^)" = "$SDK_REVISION"
+          test "$(git -C lab rev-parse HEAD)" = "$LAB_REVISION"
+          git worktree add --detach "$RUNNER_TEMP/sdk" "$SDK_REVISION"
+          git -C lab apply "$GITHUB_WORKSPACE/tools/ci/lab-058-gates.patch"
+      - name: Install native toolchain
+        uses: ./.github/actions/mlir-toolchain
+      - name: Build the C and Python SDK
+        working-directory: ${{ runner.temp }}/sdk
+        run: |
+          uv sync --locked
+          uv run --no-sync cmake --preset dev -DCUDAQ_PULSE_BUILD_CAPI=ON
+          uv run --no-sync cmake --build build/dev --target check-pulse-capi check-pulse-mlir
+      - name: Verify local Python and MLIR workers
+        run: |
+          sdk="$RUNNER_TEMP/sdk"
+          "$sdk/.venv/bin/python" -B tools/ci/lab-worker-smoke.py \
+            --lab "$GITHUB_WORKSPACE/lab/pulse-lab" \
+            --python-package "$sdk/build/dev/python" \
+            --capi "$sdk/build/dev/core/capi/libcudaq_pulse_c.so"
+          cd lab/pulse-lab
+          PYTHONPATH="$sdk/build/dev/python" "$sdk/.venv/bin/python" -B -m tests.check_native_expectation_stops \
+            --capi "$sdk/build/dev/core/capi/libcudaq_pulse_c.so"
+  browser:
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    concurrency:
+      group: pulse-rust-staging-native-1
+      queue: max
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: "4"
+      SDK_REVISION: 59927e529fddfbe7423423fb271f71ddd6e7d3ea
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: e4076bc4f2aac207af70bfc4ee2817caea412439
+          path: lab
+          sparse-checkout: pulse-lab
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.24.0"
+      - name: Build and verify the WebAssembly engine
+        run: |
+          mkdir -p "$RUNNER_TEMP/lab-wrapper"
+          sed "s/^pulse_revision=.*/pulse_revision=$SDK_REVISION/" \
+            lab/pulse-lab/tools/pages/build-browser-engine.sh > "$RUNNER_TEMP/lab-wrapper/build-browser-engine.sh"
+          cp tools/ci/lab-browser-058.patch "$RUNNER_TEMP/lab-wrapper/cudaq-pulse-browser-runtime.patch"
+          bash "$RUNNER_TEMP/lab-wrapper/build-browser-engine.sh" "$RUNNER_TEMP/engine"
+          node lab/pulse-lab/tools/pages/check-visual-lowerings.mjs "$RUNNER_TEMP/engine/install/lib/pulse_engine.mjs"
