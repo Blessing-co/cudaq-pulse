@@ -20,7 +20,7 @@ pub(crate) fn project_layout_frequencies(
         return Ok(None);
     }
     let mut targets = dressed.to_vec();
-    targets.sort_by(f64::total_cmp);
+    targets.sort_unstable_by(f64::total_cmp);
     let mut current = single_excitation_fit(frequencies, &targets, exchange)?;
     let mut damping = 1e-9;
     for _ in 0..200 {

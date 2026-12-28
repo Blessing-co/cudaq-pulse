@@ -813,8 +813,11 @@ impl Target {
 
     /// Read target JSON and validate the tables passed to the native compiler.
     pub fn from_json(json: impl AsRef<[u8]>) -> Result<Self, TargetError> {
-        let mut document: Value =
-            serde_json::from_slice(json.as_ref()).map_err(TargetError::Json)?;
+        Self::from_json_bytes(json.as_ref())
+    }
+
+    fn from_json_bytes(json: &[u8]) -> Result<Self, TargetError> {
+        let mut document: Value = serde_json::from_slice(json).map_err(TargetError::Json)?;
         let format = document
             .get("format")
             .and_then(Value::as_str)

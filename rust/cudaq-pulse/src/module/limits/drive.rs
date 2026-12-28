@@ -12,6 +12,10 @@ use super::{
 };
 use crate::{Error, Time, system::ControllerConfiguration};
 
+pub(super) fn order_drive_diagnostics(violations: &mut [(usize, String)]) {
+    violations.sort_by_key(|(line, _)| *line);
+}
+
 pub(super) fn diagnostic_line(message: &str) -> Result<usize, Error> {
     // Both ABI checks name the logical line before the drive's start.
     let line = message
@@ -292,7 +296,7 @@ impl Module {
             unresolved.extend(report.unresolved);
             needs_summary |= report.needs_summary;
         }
-        violations.sort_by_key(|(line, _)| *line);
+        order_drive_diagnostics(&mut violations);
         Ok(ControllerLimitReport {
             violation_count: violations.len() as u64,
             violations: violations.into_iter().map(|(_, message)| message).collect(),
