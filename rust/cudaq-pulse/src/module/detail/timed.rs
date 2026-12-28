@@ -14,41 +14,44 @@ use crate::{
 use cudaq_pulse_sys as sys;
 
 pub(in crate::module) mod retry;
+mod segments;
+pub(crate) use segments::TimedSegments;
 
 const OPERATION: &str = "read timed controller detail";
 
 #[derive(Debug, PartialEq)]
-pub(in crate::module) struct TimedDetail {
+pub(crate) struct TimedDetail {
     clock_ghz: f64,
-    lines: Vec<DetailLine>,
+    pub(crate) lines: Vec<DetailLine>,
     // The index is the original walk ordinal, including syncs and calls.
-    pub(in crate::module) events: Vec<TimedEvent>,
-    pub(in crate::module) repeats: Vec<TimedRepeat>,
+    pub(crate) events: Vec<TimedEvent>,
+    pub(crate) repeats: Vec<TimedRepeat>,
+    pub(crate) segments: Option<TimedSegments>,
 }
 
 #[derive(Debug, PartialEq)]
-pub(in crate::module) struct TimedEvent {
-    pub(in crate::module) kind: String,
-    pub(in crate::module) line: Option<i64>,
+pub(crate) struct TimedEvent {
+    pub(crate) kind: String,
+    pub(crate) line: Option<i64>,
     pub(in crate::module) qudit: Option<i64>,
-    pub(in crate::module) timing: Timing,
+    pub(crate) timing: Timing,
     iteration: Vec<i64>,
     frequency_hz: Option<f64>,
     phase: Option<f64>,
-    pub(in crate::module) conditions: Vec<DetailCondition>,
+    pub(crate) conditions: Vec<DetailCondition>,
     joined: Vec<i64>,
     refs: Vec<i64>,
     callee: String,
     wait_mode: String,
     timeout: Option<f64>,
-    pub(in crate::module) segment: i64,
+    pub(crate) segment: i64,
 }
 
 #[derive(Debug, PartialEq)]
-pub(in crate::module) struct Timing {
-    pub(in crate::module) start: Option<i64>,
+pub(crate) struct Timing {
+    pub(crate) start: Option<i64>,
     duration: Option<i64>,
-    pub(in crate::module) end: Option<i64>,
+    pub(crate) end: Option<i64>,
 }
 
 impl Timing {
@@ -75,11 +78,11 @@ impl Timing {
 }
 
 #[derive(Debug, PartialEq)]
-pub(in crate::module) struct TimedRepeat {
-    pub(in crate::module) range: Range<usize>,
-    pub(in crate::module) copies: i64,
-    period_cycles: Option<i64>,
-    iteration_depth: usize,
+pub(crate) struct TimedRepeat {
+    pub(crate) range: Range<usize>,
+    pub(crate) copies: i64,
+    pub(crate) period_cycles: Option<i64>,
+    pub(crate) iteration_depth: usize,
     first_branch: i64,
     branch_stride: i64,
     line_periods: Vec<TimedLinePeriod>,
@@ -109,12 +112,8 @@ impl TimedRepeat {
 }
 
 impl Module {
-    pub(in crate::module) fn has_bounded_shared_tone_replay(&self) -> Result<bool, Error> {
-        match self.timed_detail(TimedSummary::LinePeriods) {
-            Ok(summary) => Ok(fits_sliding_budget(&summary.repeats)),
-            Err(error) if error.kind() == crate::ErrorKind::Unsupported => Ok(false),
-            Err(error) => Err(error),
-        }
+    pub(in crate::module) fn shared_sliding_preview(&self) -> Result<TimedDetail, Error> {
+        self.timed_detail_with_segments(TimedSummary::LinePeriods, true)
     }
 
     pub(crate) fn has_bounded_sliding_lanes(
@@ -141,6 +140,14 @@ impl Module {
     }
 
     fn timed_detail(&self, summary: TimedSummary) -> Result<TimedDetail, Error> {
+        self.timed_detail_with_segments(summary, false)
+    }
+
+    fn timed_detail_with_segments(
+        &self,
+        summary: TimedSummary,
+        segments: bool,
+    ) -> Result<TimedDetail, Error> {
         let flags = sys::CQP_DETAIL_TIMED_CHECK
             | match summary {
                 TimedSummary::Full => 0,
@@ -148,9 +155,14 @@ impl Module {
                 TimedSummary::LinePeriods => {
                     sys::CQP_DETAIL_TIMED_REPEATS | sys::CQP_DETAIL_TIMED_LINE_PERIODS
                 }
+            }
+            | if segments {
+                sys::CQP_DETAIL_TIMED_SEGMENTS
+            } else {
+                0
             };
         let (raw, storage) = self.native_detail(flags)?;
-        copy_timed_detail(&raw, &storage, summary)
+        copy_timed_detail(&raw, &storage, summary, segments)
     }
 }
 
@@ -172,6 +184,10 @@ impl TimedDetail {
                             }),
                     )
             })
+    }
+
+    pub(in crate::module) fn fits_replay_budget(&self) -> bool {
+        fits_sliding_budget(&self.repeats)
     }
 }
 
@@ -215,6 +231,7 @@ fn copy_timed_detail(
     raw: &sys::cqp_detail_table,
     storage: &Buffer,
     summary: TimedSummary,
+    with_segments: bool,
 ) -> Result<TimedDetail, Error> {
     if raw.size < mem::size_of::<sys::cqp_detail_table>() {
         return Err(invalid("timed detail result is too small"));
@@ -329,11 +346,15 @@ fn copy_timed_detail(
         });
     }
     let repeats = copy_repeats(repeats, periods, &events, lines.len())?;
+    let segments = with_segments
+        .then(|| segments::copy(raw, storage, &strings, &events))
+        .transpose()?;
     Ok(TimedDetail {
         clock_ghz: raw.clock_ghz,
         lines,
         events,
         repeats,
+        segments,
     })
 }
 
@@ -554,6 +575,54 @@ mod tests {
             assert_eq!(bounded.start_cycles, regular.start_cycles);
             assert_eq!(bounded.duration_cycles, regular.duration_cycles);
         }
+    }
+
+    #[test]
+    fn three_million_rolled_waits_keep_compact_native_segments() {
+        use crate::compiler::{RolledSharedTones, rolled_shared_tone_violation};
+
+        let module = Module::read(
+            include_bytes!(
+                "../../../../../tests/parity/fixtures/shared_sliding_three_million.mlir"
+            ),
+            &ReadOptions::default(),
+        )
+        .unwrap();
+        let preview = module.shared_sliding_preview().unwrap();
+        drop(module);
+        assert_eq!(preview.events.len(), 14);
+        assert!(!preview.fits_replay_budget());
+        let metadata = preview.segments.as_ref().unwrap();
+        assert_eq!(
+            metadata.boundaries.keys().copied().collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+        let [skip] = &metadata.skips[..] else {
+            panic!("expected one segment skip")
+        };
+        assert_eq!((skip.first, skip.step, skip.copies), (4, 1, 2_999_997));
+
+        let pulses: Vec<_> = preview
+            .events
+            .iter()
+            .enumerate()
+            .filter_map(|(index, event)| (event.kind == "readout").then_some(index))
+            .collect();
+        let label = "the readout line of qudits 0..1 (controllers[0].readout_lines[0])";
+        let RolledSharedTones::Counted(Some(violation)) =
+            rolled_shared_tone_violation(&preview, &pulses, label, 1).unwrap()
+        else {
+            panic!("the summary should report the violation without replay");
+        };
+        assert!(
+            violation.contains("can play 2 tones at once from cycle 9000"),
+            "{violation}"
+        );
+        assert!(violation.contains("2999996 more such waits"), "{violation}");
+        assert!(matches!(
+            rolled_shared_tone_violation(&preview, &pulses, label, 2).unwrap(),
+            RolledSharedTones::Counted(None)
+        ));
     }
 
     #[test]

@@ -198,6 +198,7 @@ mod tests {
             lines: Vec::new(),
             events: Vec::new(),
             repeats,
+            segments: None,
         }
     }
 

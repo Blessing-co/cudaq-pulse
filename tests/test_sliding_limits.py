@@ -273,6 +273,10 @@ def test_tones_of_a_shared_line_in_a_long_loop_are_counted_too(trips):
     message = str(refused.value)
     assert "can play 2 tones at once from cycle 9000" in message
     assert f"{trips - 4} more such waits" in message
+    if trips == 3_000_000:
+        explicit = Controller(readout_lines=[ReadoutLine([0, 1], max_concurrent_tones=1)])
+        [violation] = pulse.controller.check(_compiled(body), explicit)
+        assert violation in message
     alone = body[:3]
     assert list(pulse.controller.check(_compiled(alone, shared=True))) == []
 

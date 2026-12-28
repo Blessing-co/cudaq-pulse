@@ -12,9 +12,13 @@ use serde_json::Value;
 use super::{ControllerLimitReport, Module, WaveformMemoryScope, ratio};
 use crate::{
     Detail, DetailCondition, Error, ErrorKind, Pulse, PulseKind,
-    compiler::{sliding_shared_tone_violation, waveform_samples},
+    compiler::{
+        RolledSharedTones, rolled_shared_tone_violation, sliding_shared_tone_violation,
+        waveform_samples,
+    },
     export::LineRole,
     module::{
+        TimedDetail,
         detail::timed::retry::{self, CheckScope, RetryError, RetryResult},
         independent_timelines,
     },
@@ -393,10 +397,35 @@ impl SharedGroups {
                     .collect()
             };
 
-        let timeline: Vec<_> = pulses
+        let mut timeline: Vec<_> = pulses
             .iter()
             .map(|pulses| slides_apart(detail, pulses))
             .collect();
+        let has_rolled_or_sliding = self.order.iter().any(|&(group, handles)| {
+            handles > 1
+                && (timeline[group] == Some(true)
+                    || pulses[group]
+                        .iter()
+                        .any(|pulse| !pulse.iteration.is_empty()))
+        });
+        let preview = if has_rolled_or_sliding && !module.classical_declarations()?.is_empty() {
+            match module.shared_sliding_preview() {
+                Ok(preview) => Some(preview),
+                Err(error) if error.kind() == ErrorKind::Unsupported => None,
+                Err(error) => return Err(error),
+            }
+        } else {
+            None
+        };
+        let selected = preview.as_ref().map(|preview| {
+            let selected = self.timed_pulse_indices(preview, outputs.len());
+            for (group, indices) in selected.iter().enumerate() {
+                if !indices.is_empty() {
+                    timeline[group] = timed_timelines(preview, indices);
+                }
+            }
+            selected
+        });
         let static_summary = self.order.iter().any(|&(group, handles)| {
             handles > 1
                 && timeline[group] == Some(false)
@@ -430,12 +459,39 @@ impl SharedGroups {
             check_detail(detail, pulses, false)?
         };
 
-        if self
-            .order
-            .iter()
-            .any(|&(group, handles)| handles > 1 && timeline[group] == Some(true))
-        {
-            if replay.is_none() && module.has_bounded_shared_tone_replay()? {
+        let mut pending = BTreeSet::new();
+        for (group, outcome) in &mut checked {
+            if timeline[*group] != Some(true) {
+                continue;
+            }
+            let output = &outputs[*group];
+            if let Some((preview, selected)) = preview.as_ref().zip(selected.as_ref())
+                && !preview.repeats.is_empty()
+            {
+                match rolled_shared_tone_violation(
+                    preview,
+                    &selected[*group],
+                    &output.label,
+                    output.tones,
+                ) {
+                    Ok(RolledSharedTones::Counted(violation)) => {
+                        *outcome = ToneCheck::Sliding(violation);
+                        continue;
+                    }
+                    Ok(RolledSharedTones::NeedsReplay) => (),
+                    Err(error) if error.kind() == ErrorKind::Unsupported => (),
+                    Err(error) => return Err(error),
+                }
+            }
+            *outcome = ToneCheck::Unresolved { rolled: false };
+            pending.insert(*group);
+        }
+        if !pending.is_empty() {
+            if replay.is_none()
+                && preview
+                    .as_ref()
+                    .is_some_and(TimedDetail::fits_replay_budget)
+            {
                 match module.bounded_timing_replay() {
                     Ok(full) => replay = Some(full),
                     Err(error) if error.kind() == ErrorKind::Unsupported => (),
@@ -445,7 +501,7 @@ impl SharedGroups {
             if let Some((full, segments)) = replay {
                 let full_pulses = self.pulses(&full, outputs.len());
                 for (group, outcome) in &mut checked {
-                    if timeline[*group] != Some(true) {
+                    if !pending.contains(group) {
                         continue;
                     }
                     let pulse_group = &full_pulses[*group];
@@ -480,6 +536,19 @@ impl SharedGroups {
         Ok(checked)
     }
 
+    fn timed_pulse_indices(&self, detail: &TimedDetail, groups: usize) -> Vec<Vec<usize>> {
+        let mut selected = vec![Vec::new(); groups];
+        for (index, event) in detail.events.iter().enumerate() {
+            if matches!(event.kind.as_str(), "drive" | "readout" | "probe")
+                && let Some(line) = event.line.and_then(|line| usize::try_from(line).ok())
+                && let Some(group) = self.by_handle.get(line).copied().flatten()
+            {
+                selected[group].push(index);
+            }
+        }
+        selected
+    }
+
     fn pulses<'a>(&self, detail: &'a Detail, group_count: usize) -> Vec<Vec<&'a Pulse>> {
         let mut pulses = vec![Vec::new(); group_count];
         for pulse in &detail.pulses {
@@ -492,6 +561,17 @@ impl SharedGroups {
         }
         pulses
     }
+}
+
+fn timed_timelines(detail: &TimedDetail, indices: &[usize]) -> Option<bool> {
+    let events = || indices.iter().map(|&index| &detail.events[index]);
+    if events().any(|event| event.timing.end.is_none()) {
+        return None;
+    }
+    Some(independent_timelines(
+        detail.lines.len(),
+        events().map(|event| Some((usize::try_from(event.line?).ok()?, event.segment))),
+    ))
 }
 
 fn is_shared(line: &Value) -> bool {

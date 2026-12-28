@@ -557,6 +557,8 @@ public:
     for (const auto &[cycles, event, line] : source.timedLinePeriods)
       linePeriods.push_back({cycles, event.value_or(CQP_INDEX_NONE), line});
     boundaries = segmentRows(source.segmentBoundaries, strings);
+    for (const auto &[before, first, step, copies] : source.timedSegmentSkips)
+      segmentSkips.push_back({before, first, step, copies});
     for (const auto &tree : source.waveforms) {
       size_t begin = waveformNodes.size();
       for (const auto &[name, values, children] : tree)
@@ -733,6 +735,8 @@ private:
     out.timed_line_period_count = linePeriods.size();
     storage.add(out.segment_boundaries, boundaries);
     out.segment_boundary_count = boundaries.size();
+    storage.add(out.timed_segment_skips, segmentSkips);
+    out.timed_segment_skip_count = segmentSkips.size();
     storage.finish(out.storage);
   }
 
@@ -759,6 +763,7 @@ private:
   std::vector<cqp_detail_timed_repeat> repeats;
   std::vector<cqp_detail_timed_line_period> linePeriods;
   std::vector<cqp_segment> boundaries;
+  std::vector<cqp_detail_timed_segment_skip> segmentSkips;
 };
 
 } // namespace
@@ -873,7 +878,7 @@ cqp_status cqp_module_detail(cqp_module module, uint32_t flags,
         CQP_DETAIL_SEGMENTS | CQP_DETAIL_ROLLED_LOOPS |
         CQP_DETAIL_INSTRUCTIONS | CQP_DETAIL_TIMED_CHECK |
         CQP_DETAIL_TIMED_REPEATS | CQP_DETAIL_TIMED_LINE_PERIODS |
-        CQP_DETAIL_BOUNDED_REPLAY;
+        CQP_DETAIL_BOUNDED_REPLAY | CQP_DETAIL_TIMED_SEGMENTS;
     if (flags & ~accepted)
       throw std::invalid_argument("unknown controller detail flags");
     const bool instructions = (flags & CQP_DETAIL_INSTRUCTIONS) != 0;
@@ -881,6 +886,7 @@ cqp_status cqp_module_detail(cqp_module module, uint32_t flags,
     const bool summarize = (flags & CQP_DETAIL_TIMED_REPEATS) != 0;
     const bool unsynced = (flags & CQP_DETAIL_TIMED_LINE_PERIODS) != 0;
     const bool replay = (flags & CQP_DETAIL_BOUNDED_REPLAY) != 0;
+    const bool timedSegments = (flags & CQP_DETAIL_TIMED_SEGMENTS) != 0;
     if ((!timed && (summarize || unsynced)) || (unsynced && !summarize) ||
         (timed &&
          (flags & (CQP_DETAIL_ROLLED_LOOPS | CQP_DETAIL_INSTRUCTIONS))))
@@ -888,10 +894,18 @@ cqp_status cqp_module_detail(cqp_module module, uint32_t flags,
     if (replay && (timed || instructions || (flags & CQP_DETAIL_ROLLED_LOOPS)))
       throw std::invalid_argument(
           "incompatible bounded controller replay flags");
+    if (timedSegments && !timed)
+      throw std::invalid_argument(
+          "timed segment boundaries need the timed check walk");
     if (timed && view.size < CQP_ABI_SIZE_THROUGH(cqp_detail_table,
                                                   timed_line_period_count))
       throw capi::AbiError(
           "controller detail result has no timed repeat columns");
+    if (timedSegments &&
+        view.size <
+            CQP_ABI_SIZE_THROUGH(cqp_detail_table, timed_segment_skip_count))
+      throw capi::AbiError(
+          "controller detail result has no timed segment columns");
     if (replay && view.size < CQP_ABI_SIZE_THROUGH(cqp_detail_table,
                                                    segment_boundary_count))
       throw capi::AbiError(
@@ -904,7 +918,8 @@ cqp_status cqp_module_detail(cqp_module module, uint32_t flags,
         return readControllerTimedDetail(ir,
                                          {.runtime = module->decoded.runTime,
                                           .summarize = summarize,
-                                          .unsynced = unsynced});
+                                          .unsynced = unsynced,
+                                          .segments = timedSegments});
       ControllerDetailOptions options;
       options.runtime = module->decoded.runTime;
       options.segments = (flags & CQP_DETAIL_SEGMENTS) != 0;

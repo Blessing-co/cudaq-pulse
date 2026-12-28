@@ -16,7 +16,10 @@ use crate::{
 pub(super) mod limits;
 mod sliding;
 
-pub(crate) use sliding::{SlidingLaneLimits, sliding_shared_tone_violation};
+pub(crate) use sliding::{
+    RolledSharedTones, SlidingLaneLimits, rolled_shared_tone_violation,
+    sliding_shared_tone_violation,
+};
 
 pub use limits::{ScheduleLimitValue, ScheduleLimitViolation};
 

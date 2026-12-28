@@ -8,12 +8,15 @@ use std::{
 
 use super::{LaneActivity, lane_span};
 use crate::{
-    Detail, DetailCondition, Error, Pulse, PulseKind, Segment, Target,
+    Detail, DetailCondition, DetailLine, Error, Pulse, PulseKind, Segment, Target,
     module::{ControlAttributes, Module},
 };
 
 type Steps = Vec<(i128, i64)>;
 type Changes = BTreeMap<i128, i64>;
+
+mod rolled;
+pub(crate) use rolled::{RolledSharedTones, rolled_shared_tone_violation};
 
 const UNSUPPORTED: Error =
     Error::UnsupportedControllerReport("sliding lane timing cannot be resolved");
@@ -104,31 +107,12 @@ fn wait_cause(found: &LaneWitness, detail: &Detail, segments: &[Segment]) -> Str
     let mut waits = Vec::new();
     for id in found.waits.iter().take(3).copied() {
         let segment = &segments[id];
-        let start = segment.start_cycles;
-        let on = if segment.opened_by == "answer" {
-            format!(
-                "the blocking wait on link {}",
-                segment.line_or_link.unwrap_or(-1)
-            )
-        } else {
-            segment
-                .line_or_link
-                .and_then(|line| detail.lines.get(line as usize))
-                .and_then(|line| {
-                    Some(format!(
-                        "the wait on {}{}",
-                        line.role.chars().next()?,
-                        line.qudit?
-                    ))
-                })
-                .unwrap_or_else(|| "the wait".to_owned())
-        };
-        let later = local_range(segment, &segments[segment.previous.unwrap_or(0)]).map_or_else(
-            || "any number of".to_owned(),
-            |range| format!("up to {range}"),
-        );
-        waits.push(format!(
-            "{on} that ends at cycle {start} ({later} cycles later)"
+        waits.push(describe_wait(
+            &segment.opened_by,
+            segment.line_or_link.unwrap_or(-1),
+            segment.start_cycles,
+            local_range(segment, &segments[segment.previous.unwrap_or(0)]),
+            &detail.lines,
         ));
     }
     if found.waits.len() > waits.len() {
@@ -137,6 +121,38 @@ fn wait_cause(found: &LaneWitness, detail: &Detail, segments: &[Segment]) -> Str
             found.waits.len() - waits.len()
         ));
     }
+    describe_waits(&waits)
+}
+
+fn describe_wait(
+    kind: &str,
+    line: i64,
+    start: i64,
+    range: Option<i128>,
+    lines: &[DetailLine],
+) -> String {
+    let on = if kind == "answer" {
+        format!("the blocking wait on link {line}")
+    } else {
+        lines
+            .get(line as usize)
+            .and_then(|line| {
+                Some(format!(
+                    "the wait on {}{}",
+                    line.role.chars().next()?,
+                    line.qudit?
+                ))
+            })
+            .unwrap_or_else(|| "the wait".to_owned())
+    };
+    let later = range.map_or_else(
+        || "any number of".to_owned(),
+        |range| format!("up to {range}"),
+    );
+    format!("{on} that ends at cycle {start} ({later} cycles later)")
+}
+
+fn describe_waits(waits: &[String]) -> String {
     let waits = waits.join(", ");
     format!(
         "what follows {waits} starts later in a run than it is placed, each wait's length counted as independent of the others'"
@@ -176,15 +192,21 @@ pub(crate) fn sliding_shared_tone_violation(
             })
         })
         .collect::<Result<Vec<_>, Error>>()?;
-    Ok(sweep(&windows, segments, limit, REPLAY_WORK)?.map(|found| {
-        let first = found.first;
-        let count = found.at_first;
-        let more = if found.most > count { format!(", and up to {}", found.most) } else { String::new() };
-        let waits = wait_cause(&found, detail, segments);
-        format!(
-            "{label} can play {count} tones at once from cycle {first}{more}: {waits}; it plays at most {limit} (max_concurrent_tones): sync the lines after the wait, so that they wait together, give the wait bounds that keep them apart, or raise its max_concurrent_tones"
-        )
-    }))
+    Ok(sweep(&windows, segments, limit, REPLAY_WORK)?
+        .map(|found| shared_message(&found, label, limit, &wait_cause(&found, detail, segments))))
+}
+
+fn shared_message(found: &LaneWitness, label: &str, limit: i64, waits: &str) -> String {
+    let first = found.first;
+    let count = found.at_first;
+    let more = if found.most > count {
+        format!(", and up to {}", found.most)
+    } else {
+        String::new()
+    };
+    format!(
+        "{label} can play {count} tones at once from cycle {first}{more}: {waits}; it plays at most {limit} (max_concurrent_tones): sync the lines after the wait, so that they wait together, give the wait bounds that keep them apart, or raise its max_concurrent_tones"
+    )
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -195,6 +217,7 @@ pub(super) struct LaneWitness {
     pub waits: Vec<usize>,
 }
 
+#[derive(Clone, Copy)]
 struct Window<'a> {
     segment: usize,
     start: i64,
@@ -298,14 +321,23 @@ fn sweep(
     windows: &[Window<'_>],
     segments: &[Segment],
     limit: i64,
-    mut budget: usize,
+    budget: usize,
 ) -> Result<Option<LaneWitness>, Error> {
     if segments.is_empty() {
         return Err(UNSUPPORTED);
     }
-    spend(&mut budget, segments.len())?;
+    sweep_projected(windows, topology(segments)?, BTreeMap::new(), limit, budget)
+}
+
+fn sweep_projected(
+    windows: &[Window<'_>],
+    mut slides: Vec<Slide>,
+    mut counted: BTreeMap<usize, Steps>,
+    limit: i64,
+    mut budget: usize,
+) -> Result<Option<LaneWitness>, Error> {
+    spend(&mut budget, slides.len())?;
     spend(&mut budget, windows.len())?;
-    let mut slides = topology(segments)?;
     let mut by_segment: BTreeMap<usize, Vec<_>> = BTreeMap::new();
     for window in windows {
         let slide = slides.get(window.segment).ok_or(UNSUPPORTED)?;
@@ -313,13 +345,16 @@ fn sweep(
             by_segment.entry(slide.home).or_default().push(window);
         }
     }
-    let waits = merge_chains(&mut slides, &mut by_segment);
-    let mut remaining: BTreeSet<_> = by_segment.keys().copied().collect();
+    let waits = merge_chains(&mut slides, &mut by_segment, &counted);
+    let mut remaining: BTreeSet<_> = by_segment.keys().chain(counted.keys()).copied().collect();
     let mut descendant = BTreeMap::<usize, Changes>::new();
     while let Some(segment) = remaining.pop_last() {
         let mut changes = descendant.remove(&segment).unwrap_or_default();
         if let Some(pulses) = by_segment.remove(&segment) {
             add(&mut changes, local(pulses));
+        }
+        if let Some(steps) = counted.remove(&segment) {
+            add(&mut changes, steps);
         }
         spend(&mut budget, changes.len())?;
         let steps = sum(changes);
@@ -360,9 +395,10 @@ fn add_shift(first: Option<i128>, second: Option<i128>) -> Option<i128> {
 fn merge_chains<'a>(
     slides: &mut [Slide],
     local: &mut BTreeMap<usize, Vec<&Window<'a>>>,
+    kept: &BTreeMap<usize, Steps>,
 ) -> Vec<usize> {
     let mut needed = BTreeSet::new();
-    for &segment in local.keys() {
+    for &segment in local.keys().chain(kept.keys()) {
         let mut current = Some(segment);
         while let Some(at) = current {
             if !needed.insert(at) {
@@ -391,12 +427,18 @@ fn merge_chains<'a>(
         let Some(&[first]) = following.get(&head).map(Vec::as_slice) else {
             continue;
         };
+        if kept.contains_key(&first) {
+            continue;
+        }
         let mut last = first;
         let mut block = local.remove(&first).unwrap_or_default();
         let mut end = block.iter().map(|window| window.end).max();
         let mut total = slides[first].range;
         let mut within = Some(0);
         while let Some(&[next]) = following.get(&last).map(Vec::as_slice) {
+            if kept.contains_key(&next) {
+                break;
+            }
             if let Some(windows) = local.get(&next) {
                 let start = windows.iter().map(|window| window.start).min();
                 if end.zip(start).is_some_and(|(end, start)| start < end) {

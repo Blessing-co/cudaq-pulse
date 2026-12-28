@@ -681,6 +681,17 @@ ControllerDetail readTimedDetail(mlir::ModuleOp module,
   }
   if (nextPeriod != walk.linePeriods.size())
     throw InvalidValue("timed controller line period has no repeat");
+  if (options.segments && walk.segmentWalk) {
+    out.segmentBoundaries = std::move(walk.segmentWalk->boundaries);
+    for (const auto &[before, first, step, copies] : walk.segmentWalk->skips) {
+      if (before < 0 ||
+          static_cast<size_t>(before) > out.segmentBoundaries.size())
+        throw InvalidValue(
+            "timed controller segment skip has an invalid boundary index");
+      out.timedSegmentSkips.push_back(
+          {static_cast<size_t>(before), first, step, copies});
+    }
+  }
   return out;
 }
 

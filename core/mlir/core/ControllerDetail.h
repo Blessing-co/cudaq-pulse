@@ -125,6 +125,11 @@ struct ControllerTimedLinePeriod {
   int64_t line;
 };
 
+struct ControllerTimedSegmentSkip {
+  size_t boundariesBefore;
+  int64_t firstSegment, segmentsPerCopy, copies;
+};
+
 struct ControllerDetail {
   double clockGHz;
   std::vector<ControllerLine> lines;
@@ -142,6 +147,7 @@ struct ControllerDetail {
   std::vector<ControllerTimedRepeat> timedRepeats;
   std::vector<ControllerTimedLinePeriod> timedLinePeriods;
   std::vector<SegmentBoundary> segmentBoundaries;
+  std::vector<ControllerTimedSegmentSkip> timedSegmentSkips;
 };
 
 struct ControllerDetailOptions {
@@ -162,6 +168,7 @@ struct ControllerTimedOptions {
   bool runtime = true;
   bool summarize = false;
   bool unsynced = false;
+  bool segments = false;
 };
 
 /// Read the timing and branch projection of the check walk. Repeat indices

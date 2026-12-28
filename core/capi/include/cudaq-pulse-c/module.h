@@ -59,6 +59,22 @@ typedef struct {
   int64_t end_cycles;
 } cqp_idle_fill;
 
+typedef struct {
+  size_t size;
+  const char *bytecode;
+  size_t bytecode_size;
+  int64_t qudit;
+  /* The traced source site. -1 means the end of the entry function. */
+  int64_t site;
+  /* Zero-based occurrence of that site in the prepared source. */
+  size_t occurrence;
+  uint32_t after;
+  /* A marker n is exported by the site table as site -n-1. */
+  uint32_t marker;
+  int64_t wait_before_cycles;
+  int64_t wait_after_cycles;
+} cqp_idle_source_drive;
+
 /* Caller owns each acquired handle. Calls on one handle are serialized.
  * Release and free require all prior uses of that handle to have finished. */
 CQP_API cqp_status cqp_context_acquire(cqp_context *out);
@@ -149,6 +165,14 @@ CQP_API cqp_status cqp_module_insert_idle_fills(cqp_module module,
                                                 const cqp_idle_fill *fills,
                                                 size_t fill_count,
                                                 cqp_module *out);
+/* Copy a prepared program and insert ordinary drives with their padding.
+ * Apply the program's scheduling policy to the returned module separately.
+ * All input buffers are borrowed for this call. Release *out with
+ * cqp_module_free on success. */
+CQP_API cqp_status cqp_module_splice_idle_drives(
+    cqp_module module, const cqp_idle_source_drive *drives, size_t count,
+    cqp_module *out);
+
 CQP_API cqp_status cqp_module_serialize(cqp_module module, cqp_buffer *out);
 CQP_API cqp_status cqp_module_bind(cqp_module module, const double *values,
                                    size_t count, cqp_module *out);

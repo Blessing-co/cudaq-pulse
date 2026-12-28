@@ -1221,7 +1221,240 @@ void placeIdleReset(mlir::func::FuncOp main, mlir::func::FuncOp donor,
     readoutCut.split.erase();
 }
 
-void placeRetainedIdleDrive(mlir::ModuleOp base, mlir::scf::ForOp loop,
+/// Add the selected line's tone to a loop that previously only waited or
+/// synchronized on its line. Every later use resumes from the loop's tone.
+mlir::Value carryIdleTone(mlir::scf::ForOp &loop, pulse::GetDriveLineOp host) {
+  if (host->getBlock() != loop->getBlock() || !host->isBeforeInBlock(loop))
+    throw Unsupported("a retained idle fill needs a tone from before the loop");
+  mlir::Value tone = host.getTone();
+  auto *after = nextIdleUse(tone);
+  while (after) {
+    auto *user = after->getOwner();
+    if (user == loop.getOperation() || user->getBlock() != loop->getBlock())
+      throw Unsupported(
+          "a retained idle fill needs a linear tone outside the loop");
+    if (!user->isBeforeInBlock(loop))
+      break;
+    tone = nextIdleValue(*after);
+    after = nextIdleUse(tone);
+  }
+  auto extended = pulse::carryLoopValue(loop, tone);
+  if (!extended)
+    throw Unsupported(
+        "a retained idle fill could not carry its tone through the loop");
+  loop = extended;
+  if (after)
+    after->set(loop.getResults().back());
+  return loop.getRegionIterArgs().back();
+}
+
+// Candidate helper for Module.cpp. The caller owns a clone of the prepared
+// source, has resolved every insertion point on that clone, and will run its
+// original scheduler after splicing all the fills.
+
+struct IdleSourcePoint {
+  // A negative site names the function's end. Occurrences distinguish
+  // several copies of a source site present in the prepared program.
+  int64_t site;
+  size_t occurrence;
+  bool after;
+};
+
+mlir::Operation *idleSourceAnchor(mlir::func::FuncOp main,
+                                  IdleSourcePoint point) {
+  if (point.site < 0)
+    return main.getBody().front().getTerminator();
+  mlir::Operation *anchor = nullptr;
+  main.walk([&](mlir::Operation *op) {
+    auto loc = mlir::dyn_cast<mlir::FileLineColLoc>(op->getLoc());
+    if (!loc || loc.getFilename().getValue() != "pulse.site" ||
+        static_cast<int64_t>(loc.getLine()) != point.site ||
+        loc.getColumn() != 0)
+      return mlir::WalkResult::advance();
+    if (point.occurrence > 0) {
+      --point.occurrence;
+      return mlir::WalkResult::advance();
+    }
+    anchor = point.after ? op->getNextNode() : op;
+    return mlir::WalkResult::interrupt();
+  });
+  if (!anchor)
+    throw Unsupported(
+        "an idle tile has no matching point in the prepared source");
+  return anchor;
+}
+
+/// The linear line or tone from `root` that is current immediately before
+/// `anchor`. A retained loop must explicitly carry any resource used inside.
+mlir::Value idleInputAt(mlir::Operation *anchor, pulse::GetDriveLineOp root,
+                        mlir::Type type) {
+  auto matches = [&](mlir::Value value) {
+    return value.getType() == type && idleResourceRoot(value) == root;
+  };
+  for (auto *before = anchor->getPrevNode(); before;
+       before = before->getPrevNode()) {
+    auto found = llvm::find_if(before->getResults(), matches);
+    if (found != before->getResults().end())
+      return *found;
+  }
+  auto arguments = anchor->getBlock()->getArguments();
+  auto found = llvm::find_if(arguments, matches);
+  return found != arguments.end() ? *found : mlir::Value();
+}
+
+mlir::OpOperand *idleSuccessorAt(mlir::Operation *anchor, mlir::Value input) {
+  auto *use = nextIdleUse(input);
+  if (use && (use->getOwner()->getBlock() != anchor->getBlock() ||
+              use->getOwner()->isBeforeInBlock(anchor)))
+    throw Unsupported(
+        "an idle tile needs a linear successor at its source point");
+  return use;
+}
+
+void spliceIdleDrive(mlir::Operation *anchor, pulse::GetDriveLineOp root,
+                     pulse::DriveOp donor, int64_t waitBefore,
+                     int64_t waitAfter, uint32_t marker) {
+  const auto padding = checkedAdd(waitBefore, waitAfter);
+  const auto span =
+      padding ? checkedAdd(*padding, pulse::durationCycles(donor).value_or(0))
+              : std::nullopt;
+  if (waitBefore < 0 || waitAfter < 0 || !span ||
+      *span > pulse::kScheduleCycleLimit ||
+      marker > uint32_t{std::numeric_limits<int32_t>::max()})
+    throw InvalidValue("an idle tile has an invalid wait or source number");
+  auto loop = mlir::dyn_cast<mlir::scf::ForOp>(anchor->getParentOp());
+  if (!mlir::isa<mlir::func::FuncOp>(anchor->getParentOp()) &&
+      (!loop || !mlir::isa<mlir::func::FuncOp>(loop->getParentOp())))
+    throw Unsupported(
+        "a source idle drive needs a fixed entry or top-level loop body");
+  const auto lineType = root.getLine().getType();
+  const auto toneType = root.getTone().getType();
+  auto line = idleInputAt(anchor, root, lineType);
+  if (!line)
+    throw Unsupported(
+        "an idle drive's line is unavailable at its source point");
+  auto tone = idleInputAt(anchor, root, toneType);
+  if (!tone && loop) {
+    tone = carryIdleTone(loop, root);
+    line = idleInputAt(anchor, root, lineType);
+  }
+  if (!tone || !line)
+    throw Unsupported(
+        "an idle drive's tone cannot be carried at its source point");
+  auto *lineUse = idleSuccessorAt(anchor, line);
+  auto *toneUse = idleSuccessorAt(anchor, tone);
+  mlir::OpBuilder builder(anchor);
+  auto loc =
+      mlir::FileLineColLoc::get(builder.getContext(), "pulse.site", marker, 1);
+  auto written = [&](mlir::Operation *op) {
+    pulse::setTiming(op, std::nullopt, std::nullopt, {});
+    op->setLoc(loc);
+    op->setAttr("pulse.written", builder.getUnitAttr());
+  };
+  auto wait = [&](mlir::Value input, int64_t cycles) {
+    if (!cycles)
+      return input;
+    auto result = idleWait(builder, input, 0, cycles);
+    written(result.getDefiningOp());
+    return result;
+  };
+  mlir::IRMapping map;
+  cloneIdleWaveform(builder, map, donor.getPulse());
+  map.map(donor.getLine(), wait(line, waitBefore));
+  map.map(donor.getTone(), tone);
+  auto drive = mlir::cast<pulse::DriveOp>(builder.clone(*donor, map));
+  written(drive);
+  auto last = wait(drive.getUpdatedLine(), waitAfter);
+  if (lineUse)
+    lineUse->set(last);
+  if (toneUse)
+    toneUse->set(drive.getUpdatedTone());
+}
+
+/// One ordinary drive with the padding set by the planner. The donor stays
+/// live until its waveform and drive have been cloned into this module.
+struct IdleSourceDrive {
+  IdleSourcePoint point;
+  int64_t qudit;
+  pulse::DriveOp drive;
+  int64_t waitBefore;
+  int64_t waitAfter;
+  uint32_t marker;
+};
+
+void spliceIdleDrives(mlir::ModuleOp base,
+                      llvm::ArrayRef<IdleSourceDrive> drives) {
+  auto main = idleMain(base);
+  if (pulse::saysCouplingLines(base) ||
+      pulse::scheduleStateOf(main) != pulse::ScheduleState::Unscheduled)
+    throw Unsupported(
+        "source idle drives need ordinary lines in an unscheduled program");
+  auto verified = main.walk([](mlir::Operation *op) {
+    if (mlir::isa<mlir::scf::IfOp, pulse::CallOp, pulse::ScheduleBlockOp>(op))
+      return mlir::WalkResult::interrupt();
+    return mlir::WalkResult::advance();
+  });
+  if (verified.wasInterrupted())
+    throw Unsupported("source idle drives need a prepared program without "
+                      "retained calls or branches");
+
+  llvm::DenseMap<int64_t, pulse::GetDriveLineOp> roots;
+  for (auto root : main.getBody().front().getOps<pulse::GetDriveLineOp>()) {
+    auto qudit = idleCarrier(root.getQudit());
+    auto [found, unique] = roots.try_emplace(qudit, root);
+    if (!unique || !root.getOthers().empty())
+      found->second = {};
+  }
+
+  llvm::SmallVector<mlir::Operation *> anchors;
+  for (const IdleSourceDrive &drive : drives)
+    anchors.push_back(idleSourceAnchor(main, drive.point));
+  for (auto [drive, anchor] : llvm::zip(drives, anchors)) {
+    auto root = roots.lookup(drive.qudit);
+    auto donorRoot =
+        drive.drive.getLine().getDefiningOp<pulse::GetDriveLineOp>();
+    if (!root || !donorRoot ||
+        pulse::lineNumberOf(root) != pulse::lineNumberOf(donorRoot))
+      throw Unsupported(
+          "an idle tile needs an unshared drive line in the prepared source");
+    spliceIdleDrive(anchor, root, drive.drive, drive.waitBefore,
+                    drive.waitAfter, drive.marker);
+  }
+}
+
+/// The ordinary drive of a donor module. The donor owns its waveform SSA
+/// values until the caller has spliced its tiles into the new source.
+pulse::DriveOp idleSourceDonor(mlir::ModuleOp donor, double clockGHz,
+                               int64_t qudit) {
+  if (pulse::saysCouplingLines(donor) || pulse::clockGHz(donor) != clockGHz)
+    throw Unsupported("a source idle drive needs a donor at the program clock");
+  auto main = flatIdleMain(donor);
+  pulse::DriveOp result;
+  for (auto &op : main.getBody().front()) {
+    if (auto drive = mlir::dyn_cast<pulse::DriveOp>(op)) {
+      if (result)
+        throw Unsupported("a source idle tile needs one ordinary drive");
+      result = drive;
+    } else if (!mlir::isa<pulse::QuditAllocOp, pulse::GetDriveLineOp,
+                          mlir::func::ReturnOp>(&op) &&
+               !mlir::isPure(&op)) {
+      throw Unsupported("a source idle tile needs one ordinary drive");
+    }
+  }
+  auto root = result ? result.getLine().getDefiningOp<pulse::GetDriveLineOp>()
+                     : pulse::GetDriveLineOp();
+  if (!root || !root.getOthers().empty() ||
+      idleCarrier(root.getQudit()) != qudit ||
+      result.getTone() != root.getTone() || result->hasAttr("phase_offset") ||
+      result->hasAttr("frame_phase_offset") ||
+      pulse::startCycles(result) != 0 ||
+      pulse::durationCycles(result).value_or(0) <= 0)
+    throw Unsupported(
+        "a source idle tile needs the selected drive line's ordinary tone");
+  return result;
+}
+
+void placeRetainedIdleDrive(mlir::ModuleOp base, mlir::scf::ForOp &loop,
                             const cqp_idle_fill &fill) {
   if (pulse::saysCouplingLines(base) ||
       pulse::constantTripCount(loop).value_or(0) < 2)
@@ -1273,9 +1506,9 @@ void placeRetainedIdleDrive(mlir::ModuleOp base, mlir::scf::ForOp loop,
     else if (mlir::isa<pulse::ToneType>(argument.getType()))
       tone = argument;
   }
-  if (!line || !tone)
+  if (!line || !host)
     throw Unsupported(
-        "a retained idle fill needs a drive line and tone carried by the loop");
+        "a retained idle fill needs a drive line carried by the loop");
 
   auto donor = loader::read(base.getContext(),
                             {fill.bytecode, fill.bytecode_size}, true);
@@ -1314,8 +1547,13 @@ void placeRetainedIdleDrive(mlir::ModuleOp base, mlir::scf::ForOp loop,
   if (!offset || *offset < 0 || !length || *length <= 0 || !end ||
       *end > fill.end_cycles)
     throw InvalidValue("a retained idle drive is outside its available window");
+  if (!tone) {
+    const auto argument = mlir::cast<mlir::BlockArgument>(line).getArgNumber();
+    tone = carryIdleTone(loop, host);
+    line = loop.getBody()->getArgument(argument);
+  }
   const auto stride = *period;
-  insertIdleDrive(body, line, tone, drive, *start, *end, roundEnd,
+  insertIdleDrive(*loop.getBody(), line, tone, drive, *start, *end, roundEnd,
                   llvm::ArrayRef<int64_t>(stride));
 }
 
@@ -2551,6 +2789,48 @@ cqp_status cqp_module_insert_idle_fills(cqp_module module,
     }
     result = derivedModule(handle, std::move(candidate), std::move(context));
     result->decoded.runTime |= sends;
+  });
+}
+
+cqp_status cqp_module_splice_idle_drives(cqp_module module,
+                                         const cqp_idle_source_drive *drives,
+                                         size_t count, cqp_module *out) {
+  return capi::protect([&] {
+    auto &result = require(out, "out");
+    result = nullptr;
+    auto &handle = require(module, "module");
+    const auto inputs = inputSpan(drives, count, "source idle drives");
+    for (const auto &drive : inputs) {
+      if (drive.size != sizeof(drive))
+        throw capi::AbiError("unsupported source idle drive input layout");
+      if (!drive.bytecode || !drive.bytecode_size || drive.qudit < 0 ||
+          drive.site < -1 || drive.after > 1 ||
+          (drive.site == -1 && (drive.occurrence || drive.after)))
+        throw InvalidValue("invalid source idle drive");
+    }
+    std::lock_guard guard(handle.mutex);
+    auto candidate =
+        mlir::OwningOpRef<mlir::ModuleOp>(handle.decoded.module->clone());
+    llvm::SmallVector<mlir::OwningOpRef<mlir::ModuleOp>> donors;
+    llvm::SmallVector<IdleSourceDrive> tiles;
+    for (const auto &input : inputs) {
+      auto &donor = donors.emplace_back(loader::read(
+          handle.context.get(), {input.bytecode, input.bytecode_size}, true));
+      auto drive =
+          idleSourceDonor(*donor, pulse::clockGHz(*candidate), input.qudit);
+      tiles.push_back({{input.site, input.occurrence, input.after != 0},
+                       input.qudit,
+                       drive,
+                       input.wait_before_cycles,
+                       input.wait_after_cycles,
+                       input.marker});
+    }
+    spliceIdleDrives(*candidate, tiles);
+    mlir::PassManager verify(handle.context.get());
+    verify.addPass(pulse::createPulseVerifyPass());
+    runPipelineVerifyingOnce(verify, *candidate,
+                             "source idle drive verification failed", false);
+    result = derivedModule(handle, std::move(candidate));
   });
 }
 

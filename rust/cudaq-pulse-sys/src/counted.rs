@@ -345,6 +345,12 @@ counted_functions! {
         fill_count: usize,
         out: *mut cqp_module,
     ) -> cqp_status;
+    pub fn cqp_module_splice_idle_drives(
+        module: cqp_module,
+        drives: *const cqp_idle_source_drive,
+        count: usize,
+        out: *mut cqp_module,
+    ) -> cqp_status;
     pub fn cqp_module_serialize(module: cqp_module, out: *mut cqp_buffer) -> cqp_status;
     pub fn cqp_module_bind(
         module: cqp_module,

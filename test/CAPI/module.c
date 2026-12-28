@@ -1371,6 +1371,27 @@ static void check_classical_segments(void) {
                            &detail) == CQP_ERR_INVALID_VALUE);
   assert(cqp_module_detail(module, CQP_DETAIL_BOUNDED_REPLAY, &detail) ==
          CQP_OK);
+
+  const cqp_detail_timed_segment_skip skip_canary = {0};
+  cqp_detail_table timed = {.size =
+                                offsetof(cqp_detail_table, timed_segment_skips),
+                            .timed_segment_skips = &skip_canary,
+                            .timed_segment_skip_count = SIZE_MAX};
+  const uint32_t timed_segments =
+      CQP_DETAIL_TIMED_CHECK | CQP_DETAIL_TIMED_SEGMENTS;
+  assert(cqp_module_detail(module, timed_segments, &timed) == CQP_ERR_ABI);
+  assert(timed.storage.data == NULL &&
+         timed.timed_segment_skips == &skip_canary &&
+         timed.timed_segment_skip_count == SIZE_MAX);
+  assert(cqp_module_detail(module, CQP_DETAIL_TIMED_CHECK, &timed) == CQP_OK);
+  assert(timed.segment_boundary_count == 0 &&
+         timed.timed_segment_skips == &skip_canary &&
+         timed.timed_segment_skip_count == SIZE_MAX);
+  cqp_buffer_free(timed.storage);
+  timed.size = sizeof(timed);
+  assert(cqp_module_detail(module, CQP_DETAIL_TIMED_SEGMENTS, &timed) ==
+         CQP_ERR_INVALID_VALUE);
+  assert(cqp_module_detail(module, timed_segments, &timed) == CQP_OK);
   cqp_module_free(module);
   assert(table.count == 1 && table.strings.count == 1);
   const cqp_segment *segment = &table.segments[0];
@@ -1387,6 +1408,18 @@ static void check_classical_segments(void) {
          replayed->previous == segment->previous &&
          replayed->lowest == segment->lowest &&
          replayed->highest == segment->highest);
+  assert(timed.segment_boundary_count == 1 &&
+         timed.timed_segment_skip_count == 0);
+  const cqp_segment *timed_boundary = &timed.segment_boundaries[0];
+  assert(
+      strcmp(timed.strings.bytes + timed.strings.offsets[timed_boundary->kind],
+             "answer") == 0);
+  assert(timed_boundary->start == segment->start &&
+         timed_boundary->line_or_link == segment->line_or_link &&
+         timed_boundary->previous == segment->previous &&
+         timed_boundary->lowest == segment->lowest &&
+         timed_boundary->highest == segment->highest);
+  cqp_buffer_free(timed.storage);
   cqp_buffer_free(detail.storage);
   cqp_buffer_free(table.storage);
 }

@@ -492,6 +492,81 @@ fn bounded_sliding_for_a_shared_drive_line_matches_python() {
     );
 }
 
+#[kernel]
+fn many_rolled_waits(next_tau: &ClassicalFunction) -> BuildResult<()> {
+    let mut first = readout_line(&qudit(0)?)?;
+    let mut other = readout_line(&qudit(1)?)?;
+    repeat(0..3_000_000, LoopMode::Recorded, {
+        readout(&mut first, square(200, 0.05)?)?;
+        let mut request =
+            submit_classical(next_tau, &[ClassicalArgument::Numbers(&[10.0.into()])])?;
+        let answer = wait_classical(&mut request, None)?;
+        let [ClassicalAnswer::Number(delay)] = answer.answers.as_slice() else {
+            unreachable!("next_tau returns one number");
+        };
+        variable_wait(&mut first, delay.clone(), 16, Some(4000))?;
+    })?;
+    wait(&mut other, 9000)?;
+    readout(&mut other, square(200, 0.05)?)?;
+    Ok(())
+}
+
+#[test]
+fn three_million_shared_readout_waits_match_python_without_replay() {
+    let mut data: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/fixtures/sliding_order_system.json"
+    ))
+    .unwrap();
+    data["control_system"]["max_concurrent_drives"] = Value::Null;
+    data["control_system"]["controllers"][0]["readout_lines"] = json!([0, 1]);
+    let dedicated = QuantumSystem::from_dict(&data).unwrap().target().unwrap();
+    data["control_system"]["controllers"][0]["readout_lines"] =
+        json!([{"qudits": [0, 1], "max_concurrent_tones": 1}]);
+    let shared = QuantumSystem::from_dict(&data).unwrap();
+    let configuration = shared
+        .control_configuration()
+        .unwrap()
+        .controllers()
+        .next()
+        .unwrap();
+    let limits = ControllerLimits {
+        shared_output_lines: Some(configuration),
+        ..ControllerLimits::default()
+    };
+    let options = CompileOptions {
+        schedule: Schedule::Asap,
+        passes: &[],
+        ..CompileOptions::default()
+    };
+    let mut next_tau = ClassicalFunction::new("next_tau", 50.0);
+    next_tau.args = vec![ClassicalType::F64];
+    next_tau.results = vec![ClassicalType::F64];
+    next_tau.nominal_ns = 0.0;
+    let scheduled = compile(&many_rolled_waits(&dedicated, &next_tau).unwrap(), &options)
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+    let report = scheduled.check_limits(&limits).unwrap();
+    assert_eq!(report.violations.len(), 1, "{report:?}");
+    assert!(
+        report.unresolved.is_empty() && !report.needs_summary,
+        "{report:?}"
+    );
+    let violation = &report.violations[0];
+    assert!(
+        violation.contains("can play 2 tones at once from cycle 9000"),
+        "{violation}"
+    );
+    assert!(violation.contains("2999996 more such waits"), "{violation}");
+
+    let target = shared.target().unwrap();
+    let error = compile(&many_rolled_waits(&target, &next_tau).unwrap(), &options)
+        .and_then(|compiled| compiled.lower(&[]))
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::ControllerLimit);
+    assert!(error.to_string().contains(violation), "{error}");
+}
+
 #[test]
 fn the_full_walk_gives_each_iteration_its_own_branch_identity() {
     let target = cudaq_pulse::Target::from_json(include_str!(

@@ -387,6 +387,12 @@ typedef struct {
 } cqp_detail_timed_line_period;
 
 typedef struct {
+  /* The number of boundary rows recorded before these copies were skipped. */
+  size_t boundaries_before;
+  int64_t first_segment, segments_per_copy, copies;
+} cqp_detail_timed_segment_skip;
+
+typedef struct {
   size_t size;
   cqp_buffer storage;
   cqp_walk_strings strings;
@@ -461,6 +467,9 @@ typedef struct {
   /* Boundaries in the same walk as segments. Segment 0 precedes these rows. */
   const cqp_segment *segment_boundaries;
   size_t segment_boundary_count;
+  /* Timed-check skips in repeat order, including skips with no boundaries. */
+  const cqp_detail_timed_segment_skip *timed_segment_skips;
+  size_t timed_segment_skip_count;
 } cqp_detail_table;
 
 #define CQP_DETAIL_SEGMENTS UINT32_C(1)
@@ -482,6 +491,11 @@ typedef struct {
  * and their boundaries in the same buffer. Omits waveforms and acquisitions.
  * The caller must supply the result prefix through segment_boundary_count. */
 #define CQP_DETAIL_BOUNDED_REPLAY 64U
+/* With TIMED_CHECK, include the wait boundaries the check walk visited and
+ * the segment ranges of the copies it skipped. Event segment IDs and boundary
+ * predecessors keep their full-walk numbering, including gaps. The caller
+ * must supply the result prefix through timed_segment_skip_count. */
+#define CQP_DETAIL_TIMED_SEGMENTS 128U
 
 typedef struct {
   int64_t tone;

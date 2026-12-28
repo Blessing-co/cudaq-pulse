@@ -24,6 +24,8 @@ use crate::{
     system::{QuantumSystem, SystemError, stagger},
 };
 
+#[cfg(test)]
+mod other_loops;
 mod rolled;
 
 const DRIVE_LANES: &str =

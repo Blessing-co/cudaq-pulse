@@ -23,6 +23,7 @@ mod timing;
 mod window;
 
 pub(crate) use control::ControlAttributes;
+pub(crate) use detail::timed::TimedDetail;
 pub use detail::{
     Acquisition, Detail, DetailCondition, DetailEvent, DetailExpression, DetailLine, DetailWait,
     Pulse, PulseKind, ToneChange,

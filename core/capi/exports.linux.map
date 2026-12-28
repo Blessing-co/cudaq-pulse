@@ -87,6 +87,7 @@
     cqp_module_site_tree_with_tones;
     cqp_module_specialize;
     cqp_module_specialize_placed;
+    cqp_module_splice_idle_drives;
     cqp_module_swap_definitions;
     cqp_module_swap_placed;
     cqp_module_timing;
