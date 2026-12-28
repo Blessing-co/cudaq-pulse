@@ -295,6 +295,47 @@
     "plain": "calibration could not be applied",
     "with_problems": "calibration could not be applied:\n  readout.gain: expected a positive gain; use a gain above zero"
   },
+  "caller_supplied_compilation_diagnostic": {
+    "suggestion_only": {
+      "code": "unknown_name",
+      "exact_message": "unknown pulse op: drve; did you mean drive()?",
+      "fix": "did you mean drive()?",
+      "did_you_mean": "drive",
+      "misspelled": null
+    },
+    "misspelling_only": {
+      "code": "other",
+      "exact_message": "unknown pulse op: drve",
+      "fix": "",
+      "did_you_mean": null,
+      "misspelled": "drve"
+    },
+    "timing": {
+      "code": "timing",
+      "exact_message": "unknown schedule policy: aspa; use asap",
+      "fix": "use asap",
+      "did_you_mean": "asap",
+      "misspelled": "aspa"
+    }
+  },
+  "caller_supplied_unsupported_diagnostic": {
+    "no_problems": {
+      "exact_message": "routing is unavailable",
+      "location": null
+    },
+    "file_only": {
+      "exact_message": "routing is unavailable:\n  later.py: devices: unsupported device",
+      "location": {"file": "later.py", "line": null, "column": null, "source": "", "path": "devices"}
+    },
+    "column_without_line": {
+      "exact_message": "routing is unavailable:\n  later.py: devices: unsupported device",
+      "location": {"file": "later.py", "line": null, "column": 3, "source": "", "path": "devices"}
+    },
+    "first_located": {
+      "exact_message": "routing is unavailable:\n  controller: a controller is required\n  layout.py:7:3: routes: unknown route; choose a configured route\n  later.py: devices: unsupported device",
+      "location": {"file": "layout.py", "line": 7, "column": 3, "source": "route = unknown", "path": "routes"}
+    }
+  },
   "system_definition_message": {
     "custom": "invalid readout settings:\n  readout.gain: expected a positive gain; use a gain above zero",
     "default": "1 problem in the quantum system definition:\n  readout.gain: expected a positive gain; use a gain above zero",

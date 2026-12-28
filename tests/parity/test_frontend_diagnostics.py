@@ -47,6 +47,69 @@ def test_pulse_error_displays_caller_supplied_problems():
             assert error.problems == problems
 
 
+def test_caller_supplied_compilation_diagnostic_preserves_suggestions():
+    expected = EXPECTED["caller_supplied_compilation_diagnostic"]
+    cases = {
+        "suggestion_only": pulse.CompilationError(
+            "unknown pulse op: drve",
+            code="unknown_name",
+            fix="did you mean drive()?",
+            did_you_mean="drive",
+        ),
+        "misspelling_only": pulse.CompilationError("unknown pulse op: drve", misspelled="drve"),
+        "timing": pulse.TimingError(
+            "unknown schedule policy: aspa",
+            fix="use asap",
+            did_you_mean="asap",
+            misspelled="aspa",
+        ),
+    }
+    for name, error in cases.items():
+        assert {
+            "code": error.code.value,
+            "exact_message": str(error),
+            "fix": error.fix,
+            "did_you_mean": error.did_you_mean,
+            "misspelled": getattr(error, "_misspelled", None),
+        } == expected[name]
+
+
+def test_caller_supplied_unsupported_diagnostic_prefers_first_located_problem():
+    expected = EXPECTED["caller_supplied_unsupported_diagnostic"]
+    unlocated = pulse.Problem("a controller is required", path="controller")
+    located = pulse.Problem(
+        "unknown route",
+        path="routes",
+        fix="choose a configured route",
+        file="layout.py",
+        line=7,
+        column=3,
+        source="route = unknown",
+    )
+    file_only = pulse.Problem("unsupported device", path="devices", file="later.py")
+    column_without_line = pulse.Problem(
+        "unsupported device", path="devices", file="later.py", column=3
+    )
+    for name, problems in (
+        ("no_problems", ()),
+        ("file_only", (file_only,)),
+        ("column_without_line", (column_without_line,)),
+        ("first_located", (unlocated, located, file_only)),
+    ):
+        error = pulse.UnsupportedError("routing is unavailable", problems=problems)
+        if name == "first_located":
+            error._traced_at = ("kernel.py", 2, "configure()", "shot")
+        assert error.problems == problems
+        assert getattr(error, "code", None) is None
+        location = error.location
+        position = None
+        if location is not None:
+            position = {
+                key: getattr(location, key) for key in ("file", "line", "column", "source", "path")
+            }
+        assert {"exact_message": str(error), "location": position} == expected[name]
+
+
 def test_definition_error_uses_a_custom_summary():
     problem = pulse.Problem(
         "expected a positive gain", path="readout.gain", fix="use a gain above zero"

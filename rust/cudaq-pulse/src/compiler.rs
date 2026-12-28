@@ -303,6 +303,20 @@ impl CompileError {
         }
     }
 
+    /// Caller-supplied diagnostic metadata, when available.
+    pub fn diagnostic(&self) -> Option<&crate::FrontendDiagnostic> {
+        match self {
+            Self::Native { error, .. } => error.diagnostic(),
+            _ => None,
+        }
+    }
+
+    /// The first attached problem with source coordinates.
+    pub fn located_problem(&self) -> Option<&crate::DiagnosticProblem> {
+        self.diagnostic()
+            .and_then(crate::FrontendDiagnostic::located_problem)
+    }
+
     /// Structured problems reported by the compiler, when it supplied them.
     #[doc = include_str!("python_links/CompileError/problems.md")]
     pub fn problems(&self) -> impl Iterator<Item = crate::system::Problem> + '_ {
@@ -397,11 +411,8 @@ impl fmt::Display for CompileError {
             Self::Native {
                 error,
                 location: Some(location),
-            } => write!(f, "{location}: {error}"),
-            Self::Native {
-                error,
-                location: None,
-            } => error.fmt(f),
+            } if error.located_problem().is_none() => write!(f, "{location}: {error}"),
+            Self::Native { error, .. } => error.fmt(f),
             Self::UnsupportedConstruct { message, .. } => f.write_str(message),
             Self::ScheduleBlockBudget { callee, .. } => write!(
                 f,

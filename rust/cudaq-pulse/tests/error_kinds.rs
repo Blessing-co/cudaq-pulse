@@ -1,14 +1,15 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::error::Error as _;
+use std::{error::Error as _, panic::Location};
 
 use cudaq_pulse::{
-    BuildResult, CompileOptions, Error, ErrorCode, ErrorKind, LoadOptions, LoadValue, NativeError,
-    Param, Target, compile, kernel, load,
+    BuildResult, CompileError, CompileOptions, DiagnosticProblem, Error, ErrorCode, ErrorKind,
+    FrontendDiagnostic, LoadOptions, LoadValue, NativeError, Param, ProblemLocation, Target,
+    compile, kernel, load,
     system::{Problem, ProblemKind},
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const TARGET: &str = include_str!("../../../tests/parity/targets/transmon_surface17.json");
 const TIMED: &str = include_str!("../../../tests/parity/fixtures/load_timed.mlir");
@@ -35,6 +36,135 @@ fn supplied_diagnostic_displays_problems_like_python() {
         assert_eq!(error.kind(), ErrorKind::Execution);
         assert_eq!(error.to_string(), expected[name].as_str().unwrap());
         assert!(error.problems().eq(problems));
+    }
+}
+
+#[test]
+fn caller_supplied_compilation_diagnostic_preserves_suggestions() {
+    let oracle: Value = serde_json::from_str(ORACLE).unwrap();
+    let expected = &oracle["caller_supplied_compilation_diagnostic"];
+    let mut suggestion = FrontendDiagnostic::new("unknown pulse op: drve");
+    suggestion.code = Some(ErrorCode::UnknownName);
+    suggestion.fix = "did you mean drive()?".into();
+    suggestion.did_you_mean = Some("drive".into());
+    let mut misspelling = FrontendDiagnostic::new("unknown pulse op: drve");
+    misspelling.misspelled = Some("drve".into());
+    let mut timing = FrontendDiagnostic::new("unknown schedule policy: aspa");
+    timing.fix = "use asap".into();
+    timing.did_you_mean = Some("asap".into());
+    timing.misspelled = Some("aspa".into());
+
+    for (name, kind, diagnostic) in [
+        ("suggestion_only", ErrorKind::Compilation, suggestion),
+        ("misspelling_only", ErrorKind::Compilation, misspelling),
+        ("timing", ErrorKind::Timing, timing),
+    ] {
+        let error = CompileError::from(Error::from_diagnostic(kind, diagnostic));
+        let diagnostic = error.diagnostic().unwrap();
+        assert_eq!(error.kind(), kind, "{name}");
+        assert!(error.location().is_none(), "{name}");
+        assert_eq!(
+            json!({
+                "code": error.error_code().map(ErrorCode::as_str),
+                "exact_message": error.to_string(),
+                "fix": diagnostic.fix,
+                "did_you_mean": diagnostic.did_you_mean,
+                "misspelled": diagnostic.misspelled,
+            }),
+            expected[name],
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn caller_supplied_unsupported_diagnostic_prefers_first_located_problem() {
+    let oracle: Value = serde_json::from_str(ORACLE).unwrap();
+    let expected = &oracle["caller_supplied_unsupported_diagnostic"];
+    let unlocated = Problem {
+        path: "controller".into(),
+        kind: ProblemKind::Invalid,
+        message: "a controller is required".into(),
+        value: None,
+        fix: None,
+    };
+    let located = DiagnosticProblem {
+        problem: Problem {
+            path: "routes".into(),
+            kind: ProblemKind::Invalid,
+            message: "unknown route".into(),
+            value: None,
+            fix: Some("choose a configured route".into()),
+        },
+        location: Some(ProblemLocation {
+            file: "layout.py".into(),
+            line: Some(7),
+            column: Some(3),
+            source: "route = unknown".into(),
+        }),
+    };
+    let file_only = DiagnosticProblem {
+        problem: Problem {
+            path: "devices".into(),
+            kind: ProblemKind::Unsupported,
+            message: "unsupported device".into(),
+            value: None,
+            fix: None,
+        },
+        location: Some(ProblemLocation {
+            file: "later.py".into(),
+            line: None,
+            column: None,
+            source: String::new(),
+        }),
+    };
+    let mut column_without_line = file_only.clone();
+    column_without_line.location.as_mut().unwrap().column = Some(3);
+    for (name, problems) in [
+        ("no_problems", vec![]),
+        ("file_only", vec![file_only.clone()]),
+        ("column_without_line", vec![column_without_line]),
+        ("first_located", vec![unlocated.into(), located, file_only]),
+    ] {
+        let mut diagnostic = FrontendDiagnostic::new("routing is unavailable");
+        diagnostic.problems = problems.clone();
+        let error = Error::from_diagnostic(ErrorKind::Unsupported, diagnostic);
+        assert_eq!(error.kind(), ErrorKind::Unsupported, "{name}");
+        assert!(error.error_code().is_none(), "{name}");
+        assert!(
+            error
+                .problems()
+                .eq(problems.into_iter().map(|entry| entry.problem))
+        );
+        let location = error.located_problem().map(|entry| {
+            let location = entry.location.as_ref().unwrap();
+            json!({
+                "file": location.file,
+                "line": location.line,
+                "column": location.column,
+                "source": location.source,
+                "path": entry.problem.path,
+            })
+        });
+        assert_eq!(
+            json!({"exact_message": error.to_string(), "location": location}),
+            expected[name],
+            "{name}"
+        );
+        if name == "first_located" {
+            let compilation = CompileError::Native {
+                error,
+                location: Some(Location::caller()),
+            };
+            assert_eq!(
+                compilation.located_problem().unwrap().problem.path,
+                "routes"
+            );
+            assert_eq!(
+                compilation.to_string(),
+                expected[name]["exact_message"].as_str().unwrap()
+            );
+        }
     }
 }
 
