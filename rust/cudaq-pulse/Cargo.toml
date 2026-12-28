@@ -36,6 +36,10 @@ workspace = true
 [dev-dependencies]
 sha2 = "0.10.9"
 
+[[example]]
+name = "compile_scaling"
+required-features = ["macros"]
+
 # Run the fork probe without the threads started by Rust's test harness.
 [[test]]
 name = "gpu_runtime_fork"

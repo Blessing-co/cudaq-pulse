@@ -18,9 +18,9 @@ use crate::formatting::PythonString;
 use crate::module::TargetControllerLimits;
 use crate::simulation::SystemReadoutCrosstalk;
 use crate::{
-    BuildInputs, Error, ErrorCode, ErrorKind, EventTable, IrLevel, Kernel, Module, NumericType,
-    PackedParameter, ParameterInfo, ScheduleOptions, SpecializationWarning, Target, Time,
-    TimingProblem, UnitWarning, builder::KernelSignature,
+    BuildInputs, Context, Error, ErrorCode, ErrorKind, EventTable, IrLevel, Kernel, Module,
+    NumericType, PackedParameter, ParameterInfo, ScheduleOptions, SpecializationWarning, Target,
+    Time, TimingProblem, UnitWarning, builder::KernelSignature,
 };
 
 mod backend_limits;
@@ -1494,7 +1494,18 @@ pub fn compile(
     kernel: &Kernel<'_>,
     options: &CompileOptions<'_>,
 ) -> Result<CompiledKernel, CompileError> {
-    compile_recorded(kernel, options, None)
+    compile_recorded(kernel, options, None, None)
+}
+
+impl Context {
+    /// Compile a recorded kernel in this context. The compiled kernel retains the context.
+    pub fn compile(
+        &self,
+        kernel: &Kernel<'_>,
+        options: &CompileOptions<'_>,
+    ) -> Result<CompiledKernel, CompileError> {
+        compile_recorded(kernel, options, None, Some(self))
+    }
 }
 
 struct FlattenedBlocks {
@@ -1562,6 +1573,7 @@ fn compile_recorded(
     kernel: &Kernel<'_>,
     options: &CompileOptions<'_>,
     idle: Option<idle::IdleRecording>,
+    context: Option<&Context>,
 ) -> Result<CompiledKernel, CompileError> {
     let ffi_started = Instant::now();
     let keep_idle_source = idle.is_some()
@@ -1604,8 +1616,8 @@ fn compile_recorded(
                 .map_or(word, |input| input.original_offset(word)),
         )
     };
-    let module =
-        Module::from_recorded(words, &inputs, kernel.name.as_deref()).map_err(|error| {
+    let module = Module::from_recorded(words, &inputs, kernel.name.as_deref(), context).map_err(
+        |error| {
             let Error::Native(native) = error else {
                 return CompileError::Native {
                     error,
@@ -1617,7 +1629,8 @@ fn compile_recorded(
                 error: Error::Native(native),
                 location,
             }
-        })?;
+        },
+    )?;
     module.apply_target(
         kernel.target,
         kernel.max_duration_cycles,
