@@ -19,13 +19,34 @@ def read(path: Path) -> dict:
         return tomllib.load(source)
 
 
-def performance_evidence(root: Path, artifact: Path | None, commit: str | None) -> str:
+def performance_evidence(
+    root: Path, artifact: Path | None, commit: str | None
+) -> tuple[str, list[str]]:
     ledger = read(root / "benchmarks/rust/twins.toml")["twins"]
     measured = {row["rust_case"] for row in ledger.values() if row["status"] == "measured"}
     facts = [f"{len(measured)}/{len(ledger)} twins have hosted measurements."]
     if artifact is None or commit is None:
         facts.append("Supply the current hosted artifact to check the performance budgets.")
-        return " ".join(facts)
+        return " ".join(facts), []
+
+    required = (
+        "comparison.log",
+        "python-twins/summary.json",
+        "native-floor.md",
+        "compile-counts.json",
+        "budgets.log",
+        "build-times/summary.json",
+    )
+    problems = [
+        f"Missing performance evidence {name}"
+        for name in required
+        if not (artifact / name).is_file()
+    ]
+
+    def report_limit(passing: int, total: int, label: str) -> None:
+        facts.append(f"{passing}/{total} {label}.")
+        if passing != total:
+            problems.append(f"Rust performance budget: {passing}/{total} {label}")
 
     gate = runpy.run_path(str(root / "tools/perf-gate-rust.py"))
     actual = gate["read_artifact"](artifact, commit).cases
@@ -35,12 +56,14 @@ def performance_evidence(root: Path, artifact: Path | None, commit: str | None) 
     source = artifact / "comparison.log"
     if source.is_file() and f"Candidate {commit} on " in source.read_text():
         facts.append("A Rust regression comparison is recorded for this commit.")
+    elif source.is_file():
+        problems.append("Rust regression comparison does not identify the candidate")
 
     if (artifact / "python-twins/summary.json").is_file():
         observer = runpy.run_path(str(root / "benchmarks/rust/complete_frontend.py"))
         pairs = observer["paired_observations"](artifact, commit)
         passing = sum(rust <= python for _, rust, python in pairs.values())
-        facts.append(f"{passing}/{len(pairs)} twins use at most Python's instructions.")
+        report_limit(passing, len(pairs), "twins use at most Python's instructions")
         targets = {
             "first_compile": 1 / 4.5,
             "compile_surface_d5": 0.2,
@@ -48,8 +71,10 @@ def performance_evidence(root: Path, artifact: Path | None, commit: str | None) 
             "simulate_setup": 0.25,
         }
         passing = sum(pairs[name][1] <= pairs[name][2] * limit for name, limit in targets.items())
-        facts.append(
-            f"{passing}/4 cold compile, surface-d5, cached bind and simulation targets pass."
+        report_limit(
+            passing,
+            len(targets),
+            "cold compile, surface-d5, cached bind and simulation targets pass",
         )
         compile_shapes = json.loads(
             (root / "rust/cudaq-pulse-bench/fixtures/compile.json").read_bytes()
@@ -60,41 +85,49 @@ def performance_evidence(root: Path, artifact: Path | None, commit: str | None) 
             if name.startswith("compile_") and row["sizes"]["op_count"] < 100
         ]
         passing = sum(rust * 12 <= python * 5 for _, rust, python in small)
-        facts.append(f"{passing}/{len(small)} compiles under 100 operations meet 2.4×.")
+        report_limit(passing, len(small), "compiles under 100 operations meet 2.4×")
     if (artifact / "native-floor.md").is_file():
         observer = runpy.run_path(str(root / "benchmarks/rust/native_floor.py"))
         floors = observer["measure_floors"](artifact, commit)
         budgeted = [(total, floor, cap) for total, floor, cap in floors.values() if cap is not None]
         passing = sum((total - floor) * 100 <= floor * cap for total, floor, cap in budgeted)
-        facts.append(f"{passing}/{len(budgeted)} twins meet the native overhead limits.")
+        report_limit(passing, len(budgeted), "twins meet the native overhead limits")
     counts_path = artifact / "compile-counts.json"
     if counts_path.is_file():
         counts = json.loads(counts_path.read_bytes())
         crossings = "pass" if counts["crossings_within_budget"] else "over budget"
         allocations = "pass" if counts["constant_allocations"] else "vary between workloads"
         facts.append(f"C API crossings {crossings}. End-to-end allocations {allocations}.")
+        if not counts["crossings_within_budget"]:
+            problems.append("C API crossings exceed the budget or depend on the workload")
         recorded = counts.get("recorded_inputs")
         if recorded is None:
             facts.append("Copied bytes require measurement.")
+            problems.append("Recorded-input allocation and copying measurements are missing")
         else:
             status = "pass" if recorded["constant_allocations"] else "vary between workloads"
             facts.append(f"Allocations for recorded inputs {status}.")
             samples = [recorded[case] for case in ("compile_syndrome", "compile_surface_d5")]
-            if all(
+            borrowed_packed_input = all(
                 len(sample["borrowed_packed_input"]) == 5
                 and all(borrowed is True for borrowed in sample["borrowed_packed_input"])
                 for sample in samples
-            ):
+            )
+            if borrowed_packed_input:
                 facts.append("Both workloads pass their original packed buffers to C.")
             copies = [amount for sample in samples for amount in sample["c_string_bytes"]]
             facts.append(
                 f"C string marshalling copies {min(copies)}–{max(copies)} bytes per compile."
             )
+            if not recorded["constant_allocations"]:
+                problems.append("Warmed compile allocations depend on the workload")
+            if not borrowed_packed_input or any(copies):
+                problems.append("Warmed compiles copy packed input or C string metadata")
     if (artifact / "budgets.log").is_file():
         observer = runpy.run_path(str(root / "benchmarks/rust/native_budgets.py"))
         budgets = observer["measure_budgets"](artifact, commit)
         passing = sum(total <= units * cap for total, units, cap in budgets.values())
-        facts.append(f"{passing}/{len(budgets)} measured Rust-native budgets pass.")
+        report_limit(passing, len(budgets), "measured Rust-native budgets pass")
     timing_path = artifact / "build-times/summary.json"
     if timing_path.is_file():
         timings = json.loads(timing_path.read_bytes())
@@ -102,8 +135,8 @@ def performance_evidence(root: Path, artifact: Path | None, commit: str | None) 
             raise ValueError("Rust build timings identify a different commit")
         checks = timings["checks"]
         passing = sum(row["seconds"] <= row["limit_seconds"] for row in checks.values())
-        facts.append(f"{passing}/{len(checks)} hosted Rust build-time budgets pass.")
-    return " ".join(facts)
+        report_limit(passing, len(checks), "hosted Rust build-time budgets pass")
+    return " ".join(facts), problems
 
 
 def summarize(
@@ -195,6 +228,9 @@ def summarize(
         for callable_name, _, option in [name.rpartition(".")]
     )
     missing_display = sum("display" not in symbols.get(name, {}) for name in inventory["repr"])
+    performance, performance_problems = performance_evidence(
+        root, rust_perf_artifact, rust_perf_commit
+    )
     report = [
         (
             "E1",
@@ -235,10 +271,11 @@ def summarize(
         ("E9", "Python instruction-count gate requires hosted CI evidence for this revision"),
         ("E10", "Stable ABI 1.0 comparison requires built-library and release lock evidence"),
         ("E11", "Sustained acceptance on main requires release history"),
-        ("E12", performance_evidence(root, rust_perf_artifact, rust_perf_commit)),
+        ("E12", performance),
     ]
     problems = []
     if strict:
+        problems.extend(f"E12: {problem}" for problem in performance_problems)
         if checker["main"](["--root", str(root), "--require-complete"]):
             problems.append("E1–E3: Rust API inventory or ledger validation failed")
         if keys["refused"]:
@@ -289,7 +326,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--strict",
         action="store_true",
-        help="fail on static parity gaps or incomplete supplied opcode logs",
+        help="fail on static parity gaps or incomplete supplied test and performance evidence",
     )
     args = parser.parse_args(argv)
     if bool(args.rust_perf_artifact) != bool(args.rust_perf_commit):
