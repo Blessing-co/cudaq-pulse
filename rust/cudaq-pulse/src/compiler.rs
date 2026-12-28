@@ -47,11 +47,11 @@ pub use idle::{
 };
 pub use load::{GenericSchedule, load, load_with_classical};
 pub use schedule_events::ScheduleEvents;
-pub(crate) use schedule_summary::SlidingLaneLimits;
 pub use schedule_summary::{
     DetectorUsage, LaneSummary, ScheduleLimitValue, ScheduleLimitViolation, ScheduleLoopUsage,
     ScheduleProgramUsage, ScheduleSummary, compile_summary,
 };
+pub(crate) use schedule_summary::{SlidingLaneLimits, sliding_shared_tone_violation};
 pub(crate) use schedule_usage::waveform_samples;
 pub use schedule_usage::{
     ConfiguredControllerLimitReport, FlatScheduleUsage, LaneUsage, LineUsage,

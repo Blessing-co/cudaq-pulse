@@ -8,7 +8,7 @@ use std::{
 
 use super::{LaneActivity, lane_span};
 use crate::{
-    Detail, DetailCondition, Error, PulseKind, Segment, Target,
+    Detail, DetailCondition, Error, Pulse, PulseKind, Segment, Target,
     module::{ControlAttributes, Module},
 };
 
@@ -87,6 +87,20 @@ fn message(
     field: &str,
     limit: i64,
 ) -> String {
+    let first = found.first;
+    let count = found.at_first;
+    let more = if found.most > count {
+        format!(", and up to {}", found.most)
+    } else {
+        String::new()
+    };
+    let waits = wait_cause(&found, detail, segments);
+    format!(
+        "{count} {label} can play at once from cycle {first}{more}: {waits}; the control system plays at most {limit} ({field}): sync the lines after the wait, so that they wait together, or give the wait bounds that keep them apart"
+    )
+}
+
+fn wait_cause(found: &LaneWitness, detail: &Detail, segments: &[Segment]) -> String {
     let mut waits = Vec::new();
     for id in found.waits.iter().take(3).copied() {
         let segment = &segments[id];
@@ -123,17 +137,54 @@ fn message(
             found.waits.len() - waits.len()
         ));
     }
-    let first = found.first;
-    let count = found.at_first;
-    let more = if found.most > count {
-        format!(", and up to {}", found.most)
-    } else {
-        String::new()
-    };
     let waits = waits.join(", ");
     format!(
-        "{count} {label} can play at once from cycle {first}{more}: what follows {waits} starts later in a run than it is placed, each wait's length counted as independent of the others'; the control system plays at most {limit} ({field}): sync the lines after the wait, so that they wait together, or give the wait bounds that keep them apart"
+        "what follows {waits} starts later in a run than it is placed, each wait's length counted as independent of the others'"
     )
+}
+
+pub(crate) fn sliding_shared_tone_violation(
+    detail: &Detail,
+    segments: &[Segment],
+    pulses: &[&Pulse],
+    label: &str,
+    limit: usize,
+) -> Result<Option<String>, Error> {
+    let Ok(limit) = i64::try_from(limit) else {
+        return Ok(None);
+    };
+    if pulses.len() > REPLAY_WORK {
+        return Err(BUDGET);
+    }
+    // Shared tones use the scheduled times of their handles on one physical line.
+    let windows = pulses
+        .iter()
+        .map(|pulse| {
+            let segment = detail
+                .event_segment(pulse.index)
+                .and_then(|segment| usize::try_from(segment).ok())
+                .ok_or(UNSUPPORTED)?;
+            let start = pulse.start_cycles.ok_or(UNSUPPORTED)?;
+            let end = start
+                .checked_add(pulse.duration_cycles.ok_or(UNSUPPORTED)?)
+                .ok_or(UNSUPPORTED)?;
+            Ok(Window {
+                segment,
+                start,
+                end,
+                conditions: &pulse.conditions,
+            })
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    Ok(sweep(&windows, segments, limit, REPLAY_WORK)?.map(|found| {
+        let first = found.first;
+        let count = found.at_first;
+        let more = if found.most > count { format!(", and up to {}", found.most) } else { String::new() };
+        let waits = wait_cause(&found, detail, segments);
+        format!(
+            "{label} can play {count} tones at once from cycle {first}{more}: {waits}; it plays at most {limit} (max_concurrent_tones): sync the lines after the wait, so that they wait together, give the wait bounds that keep them apart, or raise its max_concurrent_tones"
+        )
+    }))
 }
 
 #[derive(Debug, Eq, PartialEq)]

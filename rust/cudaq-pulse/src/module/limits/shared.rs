@@ -11,10 +11,13 @@ use serde_json::Value;
 
 use super::{ControllerLimitReport, Module, WaveformMemoryScope, ratio};
 use crate::{
-    Detail, DetailCondition, Error, Pulse, PulseKind,
-    compiler::waveform_samples,
+    Detail, DetailCondition, Error, ErrorKind, Pulse, PulseKind,
+    compiler::{sliding_shared_tone_violation, waveform_samples},
     export::LineRole,
-    module::detail::timed::retry::{self, CheckScope, RetryError, RetryResult},
+    module::{
+        detail::timed::retry::{self, CheckScope, RetryError, RetryResult},
+        independent_timelines,
+    },
     system::{ControllerConfiguration, controller_ratio},
     target::line_carriers,
 };
@@ -102,6 +105,7 @@ fn empty_report() -> ControllerLimitReport {
 
 enum ToneCheck {
     Counted(ToneSweep),
+    Sliding(Option<String>),
     Unresolved { rolled: bool },
 }
 
@@ -110,6 +114,9 @@ impl ToneCheck {
         match self {
             Self::Counted(sweep) => {
                 report.violations.extend(sweep.violation(output));
+            }
+            Self::Sliding(violation) => {
+                report.violations.extend(violation);
             }
             Self::Unresolved { rolled } => {
                 report
@@ -128,7 +135,7 @@ fn check_active_tones(
     expanded: bool,
 ) -> Result<ToneCheck, Error> {
     let rolled = !expanded && pulses.iter().any(|pulse| !pulse.iteration.is_empty());
-    if rolled || !fixed_tone_timing(detail, pulses) {
+    if rolled || slides_apart(detail, pulses) != Some(false) {
         return Ok(ToneCheck::Unresolved { rolled });
     }
     let mut played = Vec::with_capacity(pulses.len());
@@ -291,12 +298,27 @@ fn sweep_tones(mut played: Vec<Tone<'_>>, output: &SharedOutput) -> Result<ToneS
     Ok(sweep)
 }
 
-fn fixed_tone_timing(detail: &Detail, pulses: &[&Pulse]) -> bool {
-    pulses.iter().all(|pulse| {
-        detail.event_segment(pulse.index) == Some(0)
-            && pulse.start_cycles.is_some()
-            && pulse.duration_cycles.is_some()
-    })
+fn slides_apart(detail: &Detail, pulses: &[&Pulse]) -> Option<bool> {
+    if pulses
+        .iter()
+        .any(|pulse| pulse.start_cycles.is_none() || pulse.duration_cycles.is_none())
+    {
+        return None;
+    }
+    let mut after_wait = false;
+    for pulse in pulses {
+        let segment = detail.event_segment(pulse.index)?;
+        after_wait |= segment > 0;
+    }
+    Some(
+        after_wait
+            && independent_timelines(
+                detail.lines.len(),
+                pulses
+                    .iter()
+                    .map(|pulse| Some((pulse.line?, detail.event_segment(pulse.index)?))),
+            ),
+    )
 }
 
 fn check_frequencies(
@@ -356,46 +378,106 @@ impl SharedGroups {
         pulses: &[Vec<&Pulse>],
         scope: CheckScope,
     ) -> Result<Vec<(usize, ToneCheck)>, Error> {
-        let check_detail = |detail: &Detail, pulses: &[Vec<&Pulse>], expanded| {
-            self.order
-                .iter()
-                .map(|&(group, handles)| {
-                    let checked = if handles > 1 {
-                        check_active_tones(detail, &outputs[group], &pulses[group], expanded)?
-                    } else {
-                        ToneCheck::Counted(ToneSweep::default())
-                    };
-                    Ok((group, checked))
-                })
-                .collect()
-        };
+        let check_detail =
+            |detail: &Detail, pulses: &[Vec<&Pulse>], expanded| -> Result<Vec<_>, Error> {
+                self.order
+                    .iter()
+                    .map(|&(group, handles)| {
+                        let checked = if handles > 1 {
+                            check_active_tones(detail, &outputs[group], &pulses[group], expanded)?
+                        } else {
+                            ToneCheck::Counted(ToneSweep::default())
+                        };
+                        Ok((group, checked))
+                    })
+                    .collect()
+            };
 
-        if !self.order.iter().any(|&(group, handles)| {
+        let timeline: Vec<_> = pulses
+            .iter()
+            .map(|pulses| slides_apart(detail, pulses))
+            .collect();
+        let static_summary = self.order.iter().any(|&(group, handles)| {
             handles > 1
+                && timeline[group] == Some(false)
                 && pulses[group]
                     .iter()
                     .any(|pulse| !pulse.iteration.is_empty())
-                && fixed_tone_timing(detail, &pulses[group])
-        }) {
-            return check_detail(detail, pulses, false);
-        }
-
-        match retry::module_retry(module, scope, |preview| {
-            timed::summarize(self, outputs, preview)
-        }) {
-            Ok(RetryResult::Summary(checked)) => Ok(checked),
-            Ok(RetryResult::Full(full)) => {
-                let pulses = self.pulses(&full, outputs.len());
-                check_detail(&full, &pulses, true)
+        });
+        let mut replay = None;
+        let mut checked = if static_summary {
+            match retry::module_retry(module, scope, |preview| {
+                timed::summarize(self, outputs, preview, &timeline)
+            }) {
+                Ok(RetryResult::Summary(checked)) => checked,
+                Ok(RetryResult::Full((full, segments))) => {
+                    let full_pulses = self.pulses(&full, outputs.len());
+                    let checked = check_detail(&full, &full_pulses, true)?;
+                    replay = Some((full, segments));
+                    checked
+                }
+                Ok(RetryResult::Pending) => check_detail(detail, pulses, false)?,
+                Err(RetryError::Native(error)) => return Err(error),
+                Err(error @ RetryError::Budget(_)) => {
+                    return Err(Error::Diagnostic {
+                        kind: ErrorKind::Unsupported,
+                        message: error.to_string(),
+                        problems: Vec::new(),
+                    });
+                }
             }
-            Ok(RetryResult::Pending) => check_detail(detail, pulses, false),
-            Err(RetryError::Native(error)) => Err(error),
-            Err(error @ RetryError::Budget(_)) => Err(Error::Diagnostic {
-                kind: crate::ErrorKind::Unsupported,
-                message: error.to_string(),
-                problems: Vec::new(),
-            }),
+        } else {
+            check_detail(detail, pulses, false)?
+        };
+
+        if self
+            .order
+            .iter()
+            .any(|&(group, handles)| handles > 1 && timeline[group] == Some(true))
+        {
+            if replay.is_none() && module.has_bounded_shared_tone_replay()? {
+                match module.bounded_timing_replay() {
+                    Ok(full) => replay = Some(full),
+                    Err(error) if error.kind() == ErrorKind::Unsupported => (),
+                    Err(error) => return Err(error),
+                }
+            }
+            if let Some((full, segments)) = replay {
+                let full_pulses = self.pulses(&full, outputs.len());
+                for (group, outcome) in &mut checked {
+                    if timeline[*group] != Some(true) {
+                        continue;
+                    }
+                    let pulse_group = &full_pulses[*group];
+                    let output = &outputs[*group];
+                    match slides_apart(&full, pulse_group) {
+                        Some(true) => match sliding_shared_tone_violation(
+                            &full,
+                            &segments,
+                            pulse_group,
+                            &output.label,
+                            output.tones,
+                        ) {
+                            Ok(violation) => *outcome = ToneCheck::Sliding(violation),
+                            Err(error) if error.kind() == ErrorKind::Unsupported => (),
+                            Err(error) => return Err(error),
+                        },
+                        Some(false) => {
+                            *outcome = check_active_tones(&full, output, pulse_group, true)?
+                        }
+                        None => (),
+                    }
+                }
+            }
         }
+        for (group, outcome) in &mut checked {
+            if let ToneCheck::Unresolved { rolled } = outcome {
+                *rolled |= pulses[*group]
+                    .iter()
+                    .any(|pulse| !pulse.iteration.is_empty());
+            }
+        }
+        Ok(checked)
     }
 
     fn pulses<'a>(&self, detail: &'a Detail, group_count: usize) -> Vec<Vec<&'a Pulse>> {

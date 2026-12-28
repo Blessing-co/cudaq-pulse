@@ -109,6 +109,14 @@ impl TimedRepeat {
 }
 
 impl Module {
+    pub(in crate::module) fn has_bounded_shared_tone_replay(&self) -> Result<bool, Error> {
+        match self.timed_detail(TimedSummary::LinePeriods) {
+            Ok(summary) => Ok(fits_sliding_budget(&summary.repeats)),
+            Err(error) if error.kind() == crate::ErrorKind::Unsupported => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
     pub(crate) fn has_bounded_sliding_lanes(
         &self,
         limits: [Option<i64>; 2],

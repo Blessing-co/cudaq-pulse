@@ -145,8 +145,12 @@ pub(super) fn summarize(
     groups: &SharedGroups,
     outputs: &[SharedOutput],
     preview: &TimedDetail,
+    timeline: &[Option<bool>],
 ) -> Result<SummaryDecision<Vec<(usize, ToneCheck)>>, Error> {
-    let mut grouped = vec![Some(Vec::new()); outputs.len()];
+    let mut grouped: Vec<_> = timeline
+        .iter()
+        .map(|&slides| (slides == Some(false)).then(Vec::new))
+        .collect();
     for (index, event) in preview.events.iter().enumerate() {
         let Some(line) = event.line.and_then(|line| usize::try_from(line).ok()) else {
             continue;
@@ -160,8 +164,8 @@ pub(super) fn summarize(
             "probe" => PulseKind::Probe,
             _ => continue,
         };
-        match (event.segment, event.timing.start.zip(event.timing.end)) {
-            (0, Some((start, end))) => {
+        match event.timing.start.zip(event.timing.end) {
+            Some((start, end)) => {
                 if let Some(tones) = &mut grouped[group] {
                     tones.push((
                         line,
@@ -178,7 +182,7 @@ pub(super) fn summarize(
                     ));
                 }
             }
-            _ => grouped[group] = None,
+            None => grouped[group] = None,
         }
     }
     let mut repeats: Vec<_> = preview

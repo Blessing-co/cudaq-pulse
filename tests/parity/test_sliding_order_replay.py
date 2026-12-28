@@ -7,6 +7,7 @@ from pathlib import Path
 import cudaq_pulse as pulse
 import pytest
 from cudaq_pulse import _slides
+from cudaq_pulse.controller import DriveLine
 from cudaq_pulse.summary import summary
 
 
@@ -54,3 +55,55 @@ def test_ordered_replay_limits(monkeypatch):
     report = summary(accepted)
     assert not report["exact"]
     assert report["lanes"]["drive"]["peak"] is None
+
+
+@pulse.kernel
+def sliding_pair(a, b, tau0: float):
+    da = get_drive_line(a)
+    db = get_drive_line(b)
+    wait(da, next_tau.submit(tau0).result(), bounds=(16, 4000))
+    drive(da, square(40, 0.1))
+    wait(db, 600)
+    drive(db, square(40, 0.1))
+
+
+@pulse.kernel
+def synchronized_pair(a, b, tau0: float):
+    da = get_drive_line(a)
+    db = get_drive_line(b)
+    wait(da, next_tau.submit(tau0).result(), bounds=(16, 4000))
+    sync(da, db)
+    drive(da, square(40, 0.1))
+    sync(da, db)
+    drive(db, square(40, 0.1))
+
+
+def test_bounded_sliding_for_a_shared_drive_line():
+    fixtures = Path(__file__).with_name("fixtures")
+    data = json.loads((fixtures / "sliding_order_system.json").read_text(encoding="utf-8"))
+    control = data["control_system"]
+    control["max_concurrent_drives"] = None
+
+    def lower(kernel=sliding_pair):
+        system = pulse.QuantumSystem.from_dict(data)
+        return pulse.compile(kernel, quantum_system=system, schedule="asap").lower(
+            system.qudits[0], system.qudits[1], 10.0
+        )
+
+    program = lower()
+    explicit = pulse.Controller(drive_lines=[DriveLine([0, 1], max_concurrent_tones=1), 2])
+    [violation] = pulse.controller.check(program, explicit)
+    assert "can play 2 tones at once from cycle 600" in violation
+    assert "the wait on d0 that ends at cycle 117 (up to 3984 cycles later)" in violation
+
+    control["controllers"][0]["drive_lines"] = [
+        {"qudits": [0, 1], "max_concurrent_tones": 1},
+        2,
+    ]
+    with pytest.raises(pulse.controller.ControllerLimitError) as refused:
+        lower()
+    assert violation in str(refused.value)
+    assert not pulse.controller.check(lower(synchronized_pair))
+
+    control["controllers"][0]["drive_lines"][0]["max_concurrent_tones"] = 2
+    assert not pulse.controller.check(lower())

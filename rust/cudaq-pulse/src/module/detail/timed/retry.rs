@@ -6,7 +6,7 @@ use std::{cmp::Reverse, fmt};
 use num_bigint::BigUint;
 
 use super::{Module, TimedDetail, TimedRepeat, TimedSummary};
-use crate::{Detail, Error};
+use crate::{Detail, Error, Segment};
 
 pub(in crate::module) const MAX_WALKED_COPIES: u64 = 1 << 20;
 
@@ -156,14 +156,14 @@ pub(in crate::module) fn module_retry<T>(
     module: &Module,
     scope: CheckScope,
     summarize: impl FnMut(&TimedDetail) -> Result<SummaryDecision<T>, Error>,
-) -> Result<RetryResult<T, Detail>, RetryError> {
+) -> Result<RetryResult<T, (Detail, Vec<Segment>)>, RetryError> {
     retry_shared_lines(
         scope,
         |summary| module.timed_detail(summary),
         summarize,
         // The final pass uses the regular unrolled controller walk with a native
         // event and round budget. Shared tone checks only read the timed rows.
-        || module.bounded_timing_replay().map(|(detail, _)| detail),
+        || module.bounded_timing_replay(),
     )
 }
 

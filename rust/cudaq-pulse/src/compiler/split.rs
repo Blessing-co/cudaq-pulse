@@ -224,9 +224,6 @@ impl Scheduled {
         if budget.violations.is_empty() {
             return Ok(self);
         }
-        if self.controller_shot(controller).is_none() {
-            return Err(self.instruction_limit_error(budget.violations));
-        }
         let program = controller_program(&self)?;
         self.split_overrun(&program, budget, &|piece| {
             if !total_instructions::violations(piece)?.is_empty() {
@@ -275,7 +272,7 @@ impl Scheduled {
                 violations.push(format!(
                     "the program is not split into programs that fit: {reason}"
                 ));
-                Err(self.instruction_limit_error(violations))
+                Err(crate::controller::limit_error(violations, true))
             }
             Err(error) => Err(error),
         }

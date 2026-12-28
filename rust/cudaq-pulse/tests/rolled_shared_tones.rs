@@ -6,7 +6,8 @@
 use std::collections::BTreeSet;
 
 use cudaq_pulse::{
-    BuildResult, CompileOptions, ControllerLimits, ErrorKind, LoopMode, Schedule, Target, compile,
+    BuildResult, ClassicalAnswer, ClassicalArgument, ClassicalFunction, ClassicalType,
+    CompileOptions, ControllerLimits, ErrorKind, LoopMode, Schedule, Target, compile,
     controller::check, kernel, system::QuantumSystem,
 };
 use serde_json::{Value, json};
@@ -397,6 +398,98 @@ fn crowded_nested_feedlines_match_python() {
             assert!(error.to_string().contains(expected), "{error}");
         }
     }
+}
+
+#[kernel]
+fn sliding_pair(next_tau: &ClassicalFunction, together: bool) -> BuildResult<()> {
+    let mut first = drive_line(&qudit(0)?)?;
+    let mut second = drive_line(&qudit(1)?)?;
+    let mut request = submit_classical(next_tau, &[ClassicalArgument::Numbers(&[10.0.into()])])?;
+    let answer = wait_classical(&mut request, None)?;
+    let [ClassicalAnswer::Number(delay)] = answer.answers.as_slice() else {
+        unreachable!("next_tau returns one number");
+    };
+    variable_wait(&mut first, delay.clone(), 16, Some(4000))?;
+    if together {
+        sync(&mut first, &mut second)?;
+    }
+    drive(&mut first, square(40, 0.1)?)?;
+    if together {
+        sync(&mut first, &mut second)?;
+    } else {
+        wait(&mut second, 600)?;
+    }
+    drive(&mut second, square(40, 0.1)?)?;
+    Ok(())
+}
+
+#[test]
+fn bounded_sliding_for_a_shared_drive_line_matches_python() {
+    let mut data: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/fixtures/sliding_order_system.json"
+    ))
+    .unwrap();
+    data["control_system"]["max_concurrent_drives"] = Value::Null;
+    let dedicated = QuantumSystem::from_dict(&data).unwrap().target().unwrap();
+    data["control_system"]["controllers"][0]["drive_lines"] =
+        json!([{"qudits": [0, 1], "max_concurrent_tones": 1}, 2]);
+    let shared = QuantumSystem::from_dict(&data).unwrap();
+    let target = shared.target().unwrap();
+    let configuration = shared
+        .control_configuration()
+        .unwrap()
+        .controllers()
+        .next()
+        .unwrap();
+    let limits = ControllerLimits {
+        shared_output_lines: Some(configuration),
+        ..ControllerLimits::default()
+    };
+    let options = CompileOptions {
+        schedule: Schedule::Asap,
+        passes: &[],
+        ..CompileOptions::default()
+    };
+    let mut next_tau = ClassicalFunction::new("next_tau", 50.0);
+    next_tau.args = vec![ClassicalType::F64];
+    next_tau.results = vec![ClassicalType::F64];
+    next_tau.nominal_ns = 0.0;
+
+    let scheduled = compile(
+        &sliding_pair(&dedicated, &next_tau, false).unwrap(),
+        &options,
+    )
+    .unwrap()
+    .lower(&[])
+    .unwrap();
+    let report = scheduled.check_limits(&limits).unwrap();
+    assert!(
+        report.unresolved.is_empty() && !report.needs_summary,
+        "{report:?}"
+    );
+    let expected = concat!(
+        "the drive line of qudits 0..1 (controllers[0].drive_lines[0]) can play 2 tones at once from cycle 600: ",
+        "what follows the wait on d0 that ends at cycle 117 (up to 3984 cycles later) starts later in a run than it is placed, ",
+        "each wait's length counted as independent of the others'; it plays at most 1 (max_concurrent_tones): ",
+        "sync the lines after the wait, so that they wait together, give the wait bounds that keep them apart, ",
+        "or raise its max_concurrent_tones",
+    );
+    assert_eq!(report.violations, [expected]);
+    let refused = compile(&sliding_pair(&target, &next_tau, false).unwrap(), &options)
+        .and_then(|compiled| compiled.lower(&[]))
+        .unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::ControllerLimit);
+    assert!(refused.to_string().contains(expected), "{refused}");
+
+    let scheduled = compile(&sliding_pair(&target, &next_tau, true).unwrap(), &options)
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+    let report = scheduled.check_limits(&limits).unwrap();
+    assert!(
+        report.violations.is_empty() && report.unresolved.is_empty(),
+        "{report:?}"
+    );
 }
 
 #[test]

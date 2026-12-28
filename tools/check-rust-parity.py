@@ -716,7 +716,7 @@ def render_rust_symbols(data: dict[str, Any]) -> str:
             # A function pointer type selects the instantiation, including
             # anonymous impl Trait parameters that cannot take a turbofish.
             for argument in arguments:
-                if argument.startswith("fn(") and argument not in callbacks:
+                if argument.startswith("fn(") and "[" in argument and argument not in callbacks:
                     alias = f"Callback{len(callbacks)}"
                     callbacks[argument] = alias
                     lines.append(f"    type {alias} = {argument};")
