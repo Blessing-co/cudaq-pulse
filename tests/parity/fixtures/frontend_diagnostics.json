@@ -585,5 +585,361 @@
         }
       ]
     }
+  ],
+  "controller_routing_entries": [
+    {
+      "id": "max_frequencies_per_line",
+      "violations": [
+        "the readout line of qudits 0..2 (controllers[1].readout_lines[0]): 3 tone frequencies; the controller holds 2 per line"
+      ],
+      "entries": [
+        {
+          "where": "controllers[1]",
+          "limit": "max_frequencies_per_line",
+          "line": null,
+          "value": 3,
+          "bound": 2,
+          "unit": "tones",
+          "cycle": null,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "drive_lines",
+      "violations": [
+        "line 2 (the drive line of qudit 4) is on no controller; add 4 to the drive_lines of one of the control system's controllers"
+      ],
+      "entries": [
+        {
+          "where": "control system",
+          "limit": "drive_lines",
+          "line": 2,
+          "value": null,
+          "bound": null,
+          "unit": "",
+          "cycle": null,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "supports_on_line",
+      "violations": [
+        "controllers[0]: the drive on line 2 (qudit 1) at cycle 116 needs 'branch', which the controller does not support; run that part of the program on a controller that supports it, or write it without 'branch'"
+      ],
+      "entries": [
+        {
+          "where": "controllers[0]",
+          "limit": "supports",
+          "line": 2,
+          "value": null,
+          "bound": null,
+          "unit": "",
+          "cycle": 116,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "supports",
+      "violations": [
+        "controllers[0]: the submit of flip at cycle 100 needs 'call', which the controller does not support; run that part of the program on a controller that supports it, or write it without 'call'"
+      ],
+      "entries": [
+        {
+          "where": "controllers[0]",
+          "limit": "supports",
+          "line": null,
+          "value": null,
+          "bound": null,
+          "unit": "",
+          "cycle": 100,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "per_controller",
+      "violations": [
+        "the submit of decode over link 'gpu', which has one instance per controller, is on controllers[0], controllers[1] (box.b); a call over it runs on one controller's instance: send its measurements and use its answer on one controller, or make the link shared (drop per_controller)"
+      ],
+      "entries": [
+        {
+          "where": "link 'gpu'",
+          "limit": "per_controller",
+          "line": null,
+          "value": 2,
+          "bound": 1,
+          "unit": "controllers",
+          "cycle": null,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "controllers",
+      "violations": [
+        "the answer of flip__1 over link 'feedback' answers controllers[1] (box.b), which the link does not reach; add it to the link's controllers, or play those lines on one of [0]"
+      ],
+      "entries": [
+        {
+          "where": "link 'feedback'",
+          "limit": "controllers",
+          "line": null,
+          "value": null,
+          "bound": null,
+          "unit": "",
+          "cycle": null,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "broadcast",
+      "violations": [
+        "line 0 is the drive line of run-time qudit 0, bound to qudit 0, which the broadcast drive line of qudits 0..2 reaches: a run-time qudit's line is that qudit's alone"
+      ],
+      "entries": [
+        {
+          "where": "control system",
+          "limit": "broadcast",
+          "line": 0,
+          "value": null,
+          "bound": null,
+          "unit": "",
+          "cycle": null,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "fixed_cost_only",
+      "violations": [
+        "_remote__1 is not fixed-cost, which processors[0] of controllers[0] runs only: _remote line 364: a while loop (its trip count is not fixed)"
+      ],
+      "entries": [
+        {
+          "where": "_remote__1",
+          "limit": "fixed_cost_only",
+          "line": null,
+          "value": null,
+          "bound": null,
+          "unit": "",
+          "cycle": null,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "unsupported",
+      "violations": [
+        "flip uses float (2), which processors[0] of controllers[0] does not support"
+      ],
+      "entries": [
+        {
+          "where": "flip",
+          "limit": "unsupported",
+          "line": null,
+          "value": null,
+          "bound": null,
+          "unit": "",
+          "cycle": null,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "shared_waveform_memory",
+      "violations": [
+        "the readout line of qudits 0..2 (controllers[1] (rack: readout).readout_lines[0]): its waveforms take 80 samples; the controller's waveform memory holds 60 per line"
+      ],
+      "entries": [
+        {
+          "where": "controllers[1] (rack: readout)",
+          "limit": "waveform_memory_samples",
+          "line": null,
+          "value": 80,
+          "bound": 60,
+          "unit": "samples",
+          "cycle": null,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "clock_ghz_1",
+      "violations": [
+        "line d0, on controllers[1] at 2 GHz: the drive that is event 3 has a length, computed at run time, of 2.5, 3.5 cycles for some outcomes, which isn't a whole number of the line's timesteps of 2 cycles"
+      ],
+      "entries": [
+        {
+          "where": "controllers[1]",
+          "limit": "clock_ghz",
+          "line": null,
+          "value": 2.5,
+          "bound": 2,
+          "unit": "cycles",
+          "cycle": null,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "clock_ghz_2",
+      "violations": [
+        "line d0, on the awg at 2 GHz: the drive that is event 3 plays a 'gaussian' waveform whose operand sigma is computed at run time, and the export can't tell whether that operand is a time"
+      ],
+      "entries": [
+        {
+          "where": "controllers[0]",
+          "limit": "clock_ghz",
+          "line": null,
+          "value": null,
+          "bound": null,
+          "unit": "",
+          "cycle": null,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "max_concurrent_drives_1",
+      "violations": [
+        "3 drives play at once from cycle 0, and up to 4; the control system plays at most 2 (max_concurrent_drives): compile with schedule=\"rcp\" or \"alap_rcp\", which keep to it"
+      ],
+      "entries": [
+        {
+          "where": "control system",
+          "limit": "max_concurrent_drives",
+          "line": null,
+          "value": 4,
+          "bound": 2,
+          "unit": "drives",
+          "cycle": 0,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "max_concurrent_drives_2",
+      "violations": [
+        "2 drives play at once at cycle 9800 (rolled loops of different periods, too many copies to count one by one for the first such cycle); the control system plays at most 1 (max_concurrent_drives): compile with schedule=\"rcp\" or \"alap_rcp\", which keep to it"
+      ],
+      "entries": [
+        {
+          "where": "control system",
+          "limit": "max_concurrent_drives",
+          "line": null,
+          "value": 2,
+          "bound": 1,
+          "unit": "drives",
+          "cycle": 9800,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "max_concurrent_readouts_1",
+      "violations": [
+        "2 readouts can play at once from cycle 600: what follows the wait on d0 that ends at cycle 117 (up to 3984 cycles later) starts later in a run than it is placed; the control system plays at most 1 (max_concurrent_readouts): sync the lines after the wait"
+      ],
+      "entries": [
+        {
+          "where": "control system",
+          "limit": "max_concurrent_readouts",
+          "line": null,
+          "value": 2,
+          "bound": 1,
+          "unit": "readouts",
+          "cycle": 600,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "off_grid_1",
+      "violations": [
+        "line d-1 moves in timesteps of 8 cycles; 100 cycles isn't a whole number of timesteps (the wait at cycle 16; pulse.round_duration(line, 100) gives 104, or 96 rounding down)"
+      ],
+      "entries": [
+        {
+          "where": null,
+          "limit": "clock_ghz",
+          "line": null,
+          "value": 100,
+          "bound": 8,
+          "unit": "cycles",
+          "cycle": 16,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "off_grid_2",
+      "violations": [
+        "line d0 moves in timesteps of 4 cycles; the drive starts at cycle 6, which isn't a whole number of timesteps (the nearest starts are 4 and 8)"
+      ],
+      "entries": [
+        {
+          "where": null,
+          "limit": "clock_ghz",
+          "line": null,
+          "value": 6,
+          "bound": 4,
+          "unit": "cycles",
+          "cycle": 6,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "off_grid_groups_by_line",
+      "violations": [
+        "line d0 moves in timesteps of 4 cycles; the drive starts at cycle 6, which isn't a whole number of timesteps (the nearest starts are 4 and 8)",
+        "line d-1 moves in timesteps of 8 cycles; 100 cycles isn't a whole number of timesteps (the wait at cycle 16; pulse.round_duration(line, 100) gives 104, or 96 rounding down)",
+        "line d0 moves in timesteps of 4 cycles; the drive starts at cycle 10, which isn't a whole number of timesteps (the nearest starts are 4 and 8)"
+      ],
+      "entries": [
+        {
+          "where": null,
+          "limit": "clock_ghz",
+          "line": null,
+          "value": 10,
+          "bound": 4,
+          "unit": "cycles",
+          "cycle": 6,
+          "count": 2
+        },
+        {
+          "where": null,
+          "limit": "clock_ghz",
+          "line": null,
+          "value": 100,
+          "bound": 8,
+          "unit": "cycles",
+          "cycle": 16,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "off_grid_coupling_line",
+      "violations": [
+        "line 3 (coupling of qudit 0) moves in timesteps of 7 cycles; the drive starts at cycle 12, which is not on that grid"
+      ],
+      "entries": [
+        {
+          "where": "controllers[0]",
+          "limit": "cycles_per_timestep",
+          "line": 3,
+          "value": null,
+          "bound": 7,
+          "unit": "cycles",
+          "cycle": 12,
+          "count": 1
+        }
+      ]
+    }
   ]
 }
