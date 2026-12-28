@@ -119,8 +119,9 @@ fn invalid(operation: &'static str, reason: &'static str) -> Error {
 fn paths(path: &[&[i64]]) -> Vec<sys::cqp_span_i64> {
     path.iter()
         .map(|entry| sys::cqp_span_i64 {
+            size: mem::size_of::<sys::cqp_span_i64>(),
             data: entry.as_ptr(),
-            size: entry.len(),
+            count: entry.len(),
         })
         .collect()
 }
@@ -218,9 +219,9 @@ fn copy_signal(signal: &sys::cqp_readout_signal, storage: &Buffer) -> Result<Rea
     // SAFETY: These views are native columns in storage.
     let (iteration, envelope, weights) = unsafe {
         (
-            storage.column(signal.iteration.data, signal.iteration.size, SIGNAL)?,
-            storage.column(signal.envelope.data, signal.envelope.size, SIGNAL)?,
-            storage.column(signal.weights.data, signal.weights.size, SIGNAL)?,
+            storage.column(signal.iteration.data, signal.iteration.count, SIGNAL)?,
+            storage.column(signal.envelope.data, signal.envelope.count, SIGNAL)?,
+            storage.column(signal.weights.data, signal.weights.count, SIGNAL)?,
         )
     };
     let number = |value: f64| value.is_finite().then_some(value);
@@ -266,7 +267,7 @@ fn copy_classical(
         (
             storage.column(call.input_types, call.input_count, CLASSICAL)?,
             storage.column(call.result_types, call.result_count, CLASSICAL)?,
-            storage.column(call.input_values.data, call.input_values.size, CLASSICAL)?,
+            storage.column(call.input_values.data, call.input_values.count, CLASSICAL)?,
             storage.column(raw.iq_inputs, raw.iq_count, CLASSICAL)?,
         )
     };
@@ -281,7 +282,7 @@ fn copy_classical(
         }
         // SAFETY: The iteration span is packed inside the result storage.
         let iteration =
-            unsafe { storage.column(source.iteration.data, source.iteration.size, CLASSICAL)? };
+            unsafe { storage.column(source.iteration.data, source.iteration.count, CLASSICAL)? };
         iq_inputs.push(IqInputSource {
             value_offset: source.value_offset,
             readout: source.readout_index,

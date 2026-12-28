@@ -49,17 +49,22 @@ std::span<const T> input(const T *data, size_t size) {
   return {data, size};
 }
 
+template <typename Span>
+auto spanInput(const Span &span, const char *name) {
+  const auto count = capi::spanCount(span, name);
+  return input(span.data, count);
+}
+
 mlir::DenseI64ArrayAttr integers(mlir::MLIRContext *context,
-                                 cqp_span_i64 value) {
-  const auto data = input(value.data, value.size);
+                                 std::span<const int64_t> data) {
   return mlir::DenseI64ArrayAttr::get(context, {data.data(), data.size()});
 }
 
-mlir::DenseF64ArrayAttr floats(mlir::MLIRContext *context, cqp_span_f64 value,
-                               mlir::DenseF64ArrayAttr fallback) {
-  if (!value.size)
-    return fallback;
-  const auto data = input(value.data, value.size);
+mlir::DenseF64ArrayAttr floats(mlir::MLIRContext *context,
+                               const cqp_span_f64 &value, const char *name) {
+  const auto data = spanInput(value, name);
+  if (data.empty())
+    return {};
   return mlir::DenseF64ArrayAttr::get(context, {data.data(), data.size()});
 }
 
@@ -105,7 +110,7 @@ mlir::ArrayAttr staticZzTerms(mlir::MLIRContext *context,
     if (a < 0 || b < 0 || a == b)
       throw InvalidValue(
           "a static ZZ term requires two distinct physical carriers");
-    const auto levels = input(term.levels.data, term.levels.size);
+    const auto levels = spanInput(term.levels, "static ZZ levels");
     if (!levels.empty() &&
         (levels.size() != 2 || levels[0] < 0 || levels[1] < 0))
       throw InvalidValue(
@@ -348,8 +353,9 @@ public:
     const double invalid = std::numeric_limits<double>::quiet_NaN();
     std::vector<cqp_complex_f64> rates(amplitudes.size(), {invalid, invalid});
     cqp_complex_f64 idle{invalid, invalid};
-    if (callback.evaluate(callback.context, pumped,
-                          {amplitudes.data(), amplitudes.size()}, rates.data(),
+    const cqp_span_complex_f64 input = {sizeof(input), amplitudes.data(),
+                                        amplitudes.size()};
+    if (callback.evaluate(callback.context, pumped, input, rates.data(),
                           &idle) != CQP_OK)
       throw InvalidValue(
           "coupling control callback failed for physical carriers " +
@@ -398,7 +404,8 @@ TuningPoint calibrated(TuningPoints points, double amplitude) {
                               ? (amplitude - lo.amplitude) / width
                               : (0.5 * amplitude - 0.5 * lo.amplitude) /
                                     (0.5 * hi->amplitude - 0.5 * lo.amplitude);
-  return {amplitude, std::lerp(lo.frequency_hz, hi->frequency_hz, fraction),
+  return {sizeof(TuningPoint), amplitude,
+          std::lerp(lo.frequency_hz, hi->frequency_hz, fraction),
           std::lerp(lo.anharmonicity_hz, hi->anharmonicity_hz, fraction)};
 }
 
@@ -413,11 +420,15 @@ Tunings fluxTunings(const cqp_cpu_program_options &options) {
     if (table.carrier < 0)
       throw InvalidValue("a flux tuning needs a valid physical carrier");
     auto points = input(table.points, table.point_count);
-    if (points.empty() || points.front().amplitude > 0.0 ||
-        points.back().amplitude < 0.0)
+    if (points.empty())
+      throw InvalidValue("a flux tuning must cover zero amplitude");
+    capi::checkFixedLayout(points.front(), "flux tuning point");
+    capi::checkFixedLayout(points.back(), "flux tuning point");
+    if (points.front().amplitude > 0.0 || points.back().amplitude < 0.0)
       throw InvalidValue("a flux tuning must cover zero amplitude");
     double previous = -std::numeric_limits<double>::infinity();
     for (const auto &point : points) {
+      capi::checkFixedLayout(point, "flux tuning point");
       if (!std::isfinite(point.amplitude) || point.amplitude <= previous ||
           !std::isfinite(point.frequency_hz) ||
           !std::isfinite(point.anharmonicity_hz))
@@ -605,17 +616,22 @@ void resolveCouplingDrives(simulation::OperatorProgram &program,
 void cudaq_pulse::capi::applySimulationOptions(
     mlir::ModuleOp program, const cqp_cpu_program_options &opts) {
   auto *context = program.getContext();
-  if (opts.modes.size)
-    program->setAttr("pulse.modes", integers(context, opts.modes));
+  if (const auto modes = spanInput(opts.modes, "simulation modes");
+      !modes.empty())
+    program->setAttr("pulse.modes", integers(context, modes));
   // A window may end at the first measurement, before it has an outcome.
   if (opts.path_count || opts.window) {
     llvm::SmallVector<mlir::Attribute> entries;
-    for (auto entry : input(opts.path, opts.path_count))
-      entries.push_back(integers(context, entry));
+    for (const auto &entry : input(opts.path, opts.path_count))
+      entries.push_back(
+          integers(context, spanInput(entry, "simulation path entry")));
     program->setAttr("pulse.path", mlir::ArrayAttr::get(context, entries));
   }
   if (opts.window) {
-    const auto [start, end] = *opts.window;
+    const auto &window = *opts.window;
+    capi::checkFixedLayout(window, "simulation window");
+    const auto start = window.start_ns;
+    const auto end = window.end_ns;
     if (!std::isfinite(start) || !std::isfinite(end) || end < start)
       throw InvalidValue("simulation has an invalid window");
     auto f64 = mlir::Float64Type::get(context);
@@ -632,15 +648,16 @@ void cudaq_pulse::capi::applySimulationOptions(
   }
   constexpr auto thermalSize =
       offsetof(cqp_cpu_program_options, collapse_operators);
-  if (opts.size >= thermalSize && opts.thermal_populations.size) {
+  if (opts.size >= thermalSize) {
     auto populations =
-        input(opts.thermal_populations.data, opts.thermal_populations.size);
+        spanInput(opts.thermal_populations, "simulation thermal populations");
     for (double population : populations)
       if (!(population >= 0.0 && population <= 1.0))
         throw InvalidValue("simulation thermal populations must be in [0, 1]");
-    program->setAttr("pulse.thermal_populations",
-                     mlir::DenseF64ArrayAttr::get(
-                         context, {populations.data(), populations.size()}));
+    if (!populations.empty())
+      program->setAttr("pulse.thermal_populations",
+                       mlir::DenseF64ArrayAttr::get(
+                           context, {populations.data(), populations.size()}));
   }
   constexpr auto collapseSize =
       offsetof(cqp_cpu_program_options, collapse_operator_count) +
@@ -662,15 +679,22 @@ void cudaq_pulse::capi::applySimulationOptions(
       offsetof(cqp_cpu_program_options, qudit_frequency_hz) +
       sizeof(opts.qudit_frequency_hz);
   auto frameFrequencies = opts.size >= frequencySize
-                              ? floats(context, opts.qudit_frequency_hz, {})
+                              ? floats(context, opts.qudit_frequency_hz,
+                                       "simulation frame frequencies")
                               : mlir::DenseF64ArrayAttr{};
   if (frameFrequencies)
     for (double frequency : frameFrequencies.asArrayRef())
       if (!std::isfinite(frequency))
         throw InvalidValue("simulation frame frequencies must be finite");
-  if (opts.level_counts.size || opts.anharmonicity_hz.size || opts.t1_ns.size ||
-      opts.t2_ns.size || opts.drive_scale_rad_per_ns.size || hasStaticZz ||
-      frameFrequencies) {
+  const auto levels = spanInput(opts.level_counts, "simulation level counts");
+  const auto anharmonicity =
+      floats(context, opts.anharmonicity_hz, "simulation anharmonicities");
+  const auto t1 = floats(context, opts.t1_ns, "simulation T1 times");
+  const auto t2 = floats(context, opts.t2_ns, "simulation T2 times");
+  const auto driveScale =
+      floats(context, opts.drive_scale_rad_per_ns, "simulation drive scales");
+  if (!levels.empty() || anharmonicity || t1 || t2 || driveScale ||
+      hasStaticZz || frameFrequencies) {
     auto system = program->getAttrOfType<pulse::QuantumSystemAttr>(
         pulse::kQuantumSystemAttr);
     if (!system)
@@ -680,13 +704,11 @@ void cudaq_pulse::capi::applySimulationOptions(
         pulse::QuantumSystemAttr::get(
             context,
             frameFrequencies ? frameFrequencies : system.getQuditFrequencyHz(),
-            opts.level_counts.size ? integers(context, opts.level_counts)
-                                   : system.getLevelCounts(),
-            floats(context, opts.anharmonicity_hz, system.getAnharmonicityHz()),
-            floats(context, opts.t1_ns, system.getT1Ns()),
-            floats(context, opts.t2_ns, system.getT2Ns()),
-            floats(context, opts.drive_scale_rad_per_ns,
-                   system.getDriveScaleRadPerNs()),
+            levels.empty() ? system.getLevelCounts()
+                           : integers(context, levels),
+            anharmonicity ? anharmonicity : system.getAnharmonicityHz(),
+            t1 ? t1 : system.getT1Ns(), t2 ? t2 : system.getT2Ns(),
+            driveScale ? driveScale : system.getDriveScaleRadPerNs(),
             hasStaticZz ? staticZzTerms(context, input(opts.static_zz,
                                                        opts.static_zz_count))
                         : system.getStaticTerms()));
@@ -751,24 +773,24 @@ prepareCpuProgram(cqp_module module, const cqp_cpu_program_options *options) {
 }
 
 cqp_status cqp_module_simulate_cpu(cqp_module module,
-                                   const cqp_cpu_program_options *options,
+                                   const cqp_cpu_program_options *inputOptions,
                                    cqp_complex_f64 *result, size_t result_count,
                                    size_t *dimension) {
   return capi::protect([&] {
-    if (!module || !options || !result || !dimension)
+    if (!module || !inputOptions || !result || !dimension)
       throw InvalidValue("CPU simulation needs its module, options and result");
-    if (options->size < capi::simulationOptionsRequiredSize ||
-        options->version != CQP_CPU_SIMULATION_VERSION)
-      throw capi::AbiError("unsupported CPU program simulation input layout");
-    if (options->initial_density.size >
-        CQP_CPU_PROGRAM_MAX_DIMENSION * CQP_CPU_PROGRAM_MAX_DIMENSION)
+    const auto options = capi::readSimulationOptions(
+        inputOptions, "unsupported CPU program simulation input layout");
+    const auto cells =
+        capi::spanCount(options.initial_density, "initial density");
+    if (cells > CQP_CPU_PROGRAM_MAX_DIMENSION * CQP_CPU_PROGRAM_MAX_DIMENSION)
       throw InvalidValue("CPU simulation initial density is too large");
     simulation::DenseMatrix initial;
     for (const auto &[real, imaginary] :
-         input(options->initial_density.data, options->initial_density.size))
+         input(options.initial_density.data, cells))
       initial.emplace_back(real, imaginary);
 
-    const auto prepared = prepareCpuProgram(module, options);
+    const auto prepared = prepareCpuProgram(module, &options);
     const auto &program = prepared->program;
     std::vector<simulation::CatEliminationPair> catPairs;
     if (const auto pairs = prepared->attributes.getAs<mlir::DenseI64ArrayAttr>(
@@ -814,7 +836,7 @@ cqp_status cqp_module_simulate_cpu(cqp_module module,
         throw InvalidValue("cat elimination needs a positive clock cycle");
       return simulation::evolveCpuEliminatedCat(program, initial, catPairs,
                                                 cycle.getValueAsDouble(),
-                                                options->step_count != 0);
+                                                options.step_count != 0);
     }();
     for (size_t i = 0; i < state.size(); ++i)
       result[i] = {state[i].real(), state[i].imag()};
@@ -824,16 +846,16 @@ cqp_status cqp_module_simulate_cpu(cqp_module module,
 
 static std::shared_ptr<const cqp_cached_cpu_program>
 prepareTrajectoryProgram(cqp_module module,
-                         const cqp_cpu_program_options *options) {
-  if (!module || !options)
+                         const cqp_cpu_program_options *inputOptions) {
+  if (!module || !inputOptions)
     throw InvalidValue("CPU trajectory needs its module and options");
-  if (options->size < capi::simulationOptionsRequiredSize ||
-      options->version != CQP_CPU_SIMULATION_VERSION)
-    throw capi::AbiError("unsupported CPU program simulation input layout");
-  if (options->initial_density.size || options->path_count)
+  const auto options = capi::readSimulationOptions(
+      inputOptions, "unsupported CPU program simulation input layout");
+  if (capi::spanCount(options.initial_density, "initial density") ||
+      options.path_count)
     throw InvalidValue(
         "CPU trajectory takes a ket and a measurement-free path");
-  const auto prepared = prepareCpuProgram(module, options);
+  const auto prepared = prepareCpuProgram(module, &options);
   if (prepared->attributes.get("qop.eliminated_cat_modes"))
     throw Unsupported("CPU trajectories require modeled cat buffers");
   return prepared;
@@ -841,12 +863,12 @@ prepareTrajectoryProgram(cqp_module module,
 
 static simulation::DenseMatrix
 trajectoryKet(const simulation::OperatorProgram &program,
-              cqp_span_complex_f64 state) {
-  if (state.size != simulation::cpuTrajectoryDimension(program))
+              std::span<const cqp_complex_f64> state) {
+  if (state.size() != simulation::cpuTrajectoryDimension(program))
     throw InvalidValue("the trajectory state does not match the register");
   simulation::DenseMatrix ket;
-  ket.reserve(state.size);
-  for (const auto &[real, imaginary] : input(state.data, state.size))
+  ket.reserve(state.size());
+  for (const auto &[real, imaginary] : state)
     ket.emplace_back(real, imaginary);
   return ket;
 }
@@ -860,7 +882,8 @@ cqp_module_evolve_cpu_trajectory(cqp_module module,
     if (!state || !threshold || !random_state)
       throw InvalidValue("CPU trajectory needs its state and random inputs");
     const auto prepared = prepareTrajectoryProgram(module, options);
-    const auto initial = trajectoryKet(prepared->program, {state, state_count});
+    const auto initial =
+        trajectoryKet(prepared->program, input(state, state_count));
     double next = *threshold;
     auto random = *random_state;
     const auto result = simulation::evolveCpuTrajectory(prepared->program,
@@ -905,8 +928,9 @@ cqp_status cqp_module_cpu_trajectory_first_jumps(
     if (result->size < CQP_ABI_SIZE_THROUGH(cqp_cpu_first_jumps, count))
       throw capi::AbiError(
           "unsupported CPU trajectory first-jump output layout");
+    const auto ket = spanInput(state, "trajectory state");
     const auto prepared = prepareTrajectoryProgram(module, options);
-    const auto initial = trajectoryKet(prepared->program, state);
+    const auto initial = trajectoryKet(prepared->program, ket);
     const auto norm = std::accumulate(
         initial.begin(), initial.end(), 0.0,
         [](double total, auto value) { return total + std::norm(value); });

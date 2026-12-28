@@ -107,6 +107,7 @@ typedef enum {
 } cqp_result_wait_line_kind;
 
 typedef struct {
+  size_t size;
   int64_t readout_operation;
   /* One cqp_result_wait_line_kind, validated even for foreign callers. */
   uint32_t line_kind;
@@ -117,8 +118,9 @@ typedef struct {
 /* Clone an unscheduled module, assign transport operation IDs and replace
  * its per-line result waits. A wait's cycles are relative to readout end,
  * in program cycles. The qudit is -1 for other lines without a carrier.
- * Pass zero waits to assign IDs for the first scheduled export.
- * The caller owns the returned unscheduled module. */
+ * Set size to sizeof(cqp_result_wait) on each wait. Pass zero waits to assign
+ * IDs for the first scheduled export. The caller owns the returned
+ * unscheduled module. */
 CQP_API cqp_status cqp_module_with_result_waits(cqp_module module,
                                                 const cqp_result_wait *waits,
                                                 size_t wait_count,
@@ -144,7 +146,7 @@ CQP_API cqp_status cqp_module_apply_loaded_line_delays(cqp_module module,
  * A reading fill can submit classical requests without taking the answers.
  * In a single fixed-period drive loop, a same-round window in the first
  * round places its one ordinary drive in the retained body for every round.
- * The caller owns the result. */
+ * Set size to sizeof(cqp_idle_fill) on each fill. The caller owns the result. */
 CQP_API cqp_status cqp_module_insert_idle_fills(cqp_module module,
                                                 const cqp_idle_fill *fills,
                                                 size_t fill_count,
@@ -210,21 +212,24 @@ CQP_API cqp_status cqp_module_rebind_amplitude(cqp_module module,
                                                cqp_module *out);
 
 typedef struct {
+  size_t size;
   int64_t tone;
   double phase_rad;
 } cqp_window_phase;
 
 /* Cut a scheduled module to [start_cycles, end_cycles) and move its origin
- * to cycle zero. Each gap phase is applied to the named tone. A NaN
- * restart_ns preserves oscillators between programs; otherwise their phase
- * restarts after this much time from the shot's beginning. The independently
- * owned result is released with cqp_module_free. */
+ * to cycle zero. Each gap phase is applied to the named tone. Set size to
+ * sizeof(cqp_window_phase) on each phase. A NaN restart_ns preserves
+ * oscillators between programs. Otherwise their phase restarts after this
+ * much time from the shot's beginning. Release the independently owned
+ * result with cqp_module_free. */
 CQP_API cqp_status cqp_module_program_window(
     cqp_module module, int64_t start_cycles, int64_t end_cycles,
     const cqp_window_phase *gap_phases, size_t gap_phase_count,
     double restart_ns, cqp_module *out);
 
 typedef struct {
+  size_t size;
   const char *name;
   int64_t cycles;
 } cqp_calibration_length;
@@ -239,8 +244,10 @@ typedef struct {
   const cqp_schedule_options *schedule;
 } cqp_kernel_definition_options;
 
-/* Make validated calibration MLIR from a generic kernel module. The source
- * stays borrowed for the call. Free the returned text with cqp_buffer_free. */
+/* Make validated calibration MLIR from a generic kernel module. Set size to
+ * sizeof(record) for the options, schedule and each length default. The
+ * source stays borrowed for the call. Free the returned text with
+ * cqp_buffer_free. */
 CQP_API cqp_status cqp_definition_from_kernel(
     cqp_module module, const cqp_kernel_definition_options *options,
     cqp_buffer *out);

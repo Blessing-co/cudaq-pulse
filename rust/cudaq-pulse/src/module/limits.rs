@@ -396,6 +396,7 @@ impl TargetControllerLimits {
                 .iter()
                 .filter(|&(_, &owner)| !single && owner == index)
                 .map(|(&(readout, qudit), _)| sys::cqp_pulse_memory_line {
+                    size: mem::size_of::<sys::cqp_pulse_memory_line>(),
                     qudit,
                     readout: u8::from(readout),
                 })
@@ -507,7 +508,11 @@ impl TargetControllerLimits {
 fn detector_values(entries: &[(i64, i64)]) -> Vec<sys::cqp_qudit_limit> {
     entries
         .iter()
-        .map(|&(qudit, value)| sys::cqp_qudit_limit { qudit, value })
+        .map(|&(qudit, value)| sys::cqp_qudit_limit {
+            size: mem::size_of::<sys::cqp_qudit_limit>(),
+            qudit,
+            value,
+        })
         .collect()
 }
 
