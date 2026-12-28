@@ -243,7 +243,7 @@ impl Operations<'_> {
         let builder = self.builder;
         let args = &mac.tokens;
         Some(parse_quote_spanned! {mac.path.span()=> #(#attrs)* {
-            ::cudaq_pulse::ensure!(#builder, #args)?;
+            ::cudaq_pulse::__kernel_assert!(#builder, #args)?;
         }})
     }
 }

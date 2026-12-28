@@ -639,7 +639,7 @@ impl<'a> KernelBuilder<'a> {
     ///
     /// Use an empty message for a bare assertion. Runtime conditions are
     /// recorded with [`Self::if_cond`].
-    #[cfg(test)]
+    #[cfg(any(test, feature = "macros"))]
     #[track_caller]
     pub(crate) fn check(&self, condition: bool, message: impl Into<String>) -> BuildResult<()> {
         self.ready()?;

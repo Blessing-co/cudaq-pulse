@@ -12,7 +12,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MARKER = re.compile(r"packed-opcodes (\S+) (\[.*\])$")
-BUILDER_AUTHORING = re.compile(r"\b(?:KernelBuilder|__rt)\b|\bKernel\s*::\s*new\s*\(")
+BUILDER_AUTHORING = re.compile(
+    r"\b(?:KernelBuilder|__rt|__kernel_assert)\b|\bKernel\s*::\s*new\s*\("
+)
 
 
 def load(path: Path) -> dict:
