@@ -510,6 +510,7 @@ pub enum IdleWindowStatus {
     /// The rule excludes idle time after the carrier's last operation.
     Trailing,
     /// The drive-only fill would enter a window next to a branch arm.
+    #[doc = include_str!("../python_links/compiler/IdleWindowStatus/BranchAdjacent.md")]
     BranchAdjacent,
     /// The callback produced no drives or readouts.
     #[doc = include_str!("../python_links/compiler/IdleWindowStatus/EmptyFill.md")]

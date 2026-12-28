@@ -9,7 +9,13 @@
     ]
   },
   "cudaq_pulse._classical_report._UnshiftedError": {
-    "status": "pending"
+    "status": "done",
+    "rust": [
+      {
+        "path": "cudaq_pulse::Scheduled::classical_report",
+        "test": "rust/cudaq-pulse/tests/classical_report_fallback.rs::scheduled_classical_report_matches_python_flat_fallback"
+      }
+    ]
   },
   "cudaq_pulse._controller_cost._NotAnalyzableError": {
     "status": "done",
@@ -249,13 +255,25 @@
     ]
   },
   "cudaq_pulse._idle_reads._ProbedError": {
-    "status": "pending"
+    "status": "done",
+    "rust": [
+      {
+        "path": "cudaq_pulse::compiler::IdleWindowStatus::BranchAdjacent",
+        "test": "rust/cudaq-pulse/tests/idle_branch_probe.rs::plain_branch_probe_leaves_the_window_alone_like_python"
+      }
+    ]
   },
   "cudaq_pulse._idle_windows._UncomparedError": {
     "status": "pending"
   },
   "cudaq_pulse._loops.UnsyncedError": {
-    "status": "pending"
+    "status": "done",
+    "rust": [
+      {
+        "path": "cudaq_pulse::controller::check",
+        "test": "rust/cudaq-pulse/tests/unsynced_controller_limits.rs::out_of_step_controller_checks_match_python_in_order; rust/cudaq-pulse/tests/unsynced_controller_limits.rs::detector_replay_preserves_other_controller_checks"
+      }
+    ]
   },
   "cudaq_pulse._named_lines.LineKeywordError": {
     "status": "done",
