@@ -23,7 +23,7 @@ use crate::{
 pub(super) fn with_simulation_options<T>(
     program: &Scheduled,
     options: &SimOptions<'_>,
-    run: impl FnOnce(
+    mut run: impl FnMut(
         &Scheduled,
         &SimOptions<'_>,
         Option<&CatModel>,
@@ -46,6 +46,35 @@ pub(super) fn with_simulation_options<T>(
             run(program, options, None, None, OperatorTiming::default())
         });
     }
+    let mut output = None;
+    with_inferred_options(
+        program,
+        options,
+        infer_modes,
+        &mut |program, options, cat, warning, timing| {
+            output = Some(run(program, options, cat, warning, timing)?);
+            Ok(())
+        },
+    )?;
+    output.ok_or_else(|| invalid("simulation preparation did not produce a result"))
+}
+
+type InferredOptionsVisitor<'a> = dyn FnMut(
+        &Scheduled,
+        &SimOptions<'_>,
+        Option<&CatModel>,
+        Option<DressedLayoutWarning>,
+        OperatorTiming,
+    ) -> Result<(), Error>
+    + 'a;
+
+fn with_inferred_options(
+    program: &Scheduled,
+    options: &SimOptions<'_>,
+    infer_modes: bool,
+    run: &mut InferredOptionsVisitor<'_>,
+) -> Result<(), Error> {
+    let system = options.quantum_system;
     let scheduled_carriers = if infer_modes || system.is_some() {
         program.simulation_carriers()?
     } else {
