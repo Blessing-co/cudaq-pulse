@@ -31,6 +31,38 @@ pub(super) fn with_simulation_options<T>(
         OperatorTiming,
     ) -> Result<T, Error>,
 ) -> Result<T, Error> {
+    let mut callback = Some(run);
+    let mut output = None;
+    with_resolved_options(
+        program,
+        options,
+        &mut |program, options, cat, warning, timing| {
+            let run = callback
+                .take()
+                .expect("simulation options are resolved once");
+            output = Some(run(program, options, cat, warning, timing)?);
+            Ok(())
+        },
+    )?;
+    Ok(output.expect("a successful preparation calls the simulation continuation"))
+}
+
+type SimulationContinuation<'a> = dyn FnMut(
+        &Scheduled,
+        &SimOptions<'_>,
+        Option<&CatModel>,
+        Option<DressedLayoutWarning>,
+        OperatorTiming,
+    ) -> Result<(), Error>
+    + 'a;
+
+// Keep the borrowed model storage live through the continuation while sharing
+// the preparation code between simulation and gate analysis.
+fn with_resolved_options(
+    program: &Scheduled,
+    options: &SimOptions<'_>,
+    run: &mut SimulationContinuation<'_>,
+) -> Result<(), Error> {
     let infer_modes = options.program.modes.is_empty();
     let system = options.quantum_system;
     let target_has_operators = program
@@ -42,7 +74,7 @@ pub(super) fn with_simulation_options<T>(
         && !options.program.level_counts.is_empty()
         && !target_has_operators
     {
-        return with_readouts(program.target(), options, |options| {
+        return with_readouts(program.target(), options, &mut |options| {
             run(program, options, None, None, OperatorTiming::default())
         });
     }
@@ -279,6 +311,7 @@ pub(super) fn with_simulation_options<T>(
         two_photon_couplings: inferred_or(&two_photon, explicit.two_photon_couplings),
         ..*explicit
     };
+    let mut warning = interactions.dressed_layout_warning;
     with_readouts(
         target,
         &SimOptions {
@@ -286,12 +319,12 @@ pub(super) fn with_simulation_options<T>(
             quantum_system: None,
             ..*options
         },
-        |resolved| {
+        &mut |resolved| {
             run(
                 program,
                 resolved,
                 cat.map(|cat| &cat.model),
-                interactions.dressed_layout_warning,
+                warning.take(),
                 operator_timing,
             )
         },

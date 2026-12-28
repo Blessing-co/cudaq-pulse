@@ -31,11 +31,11 @@ impl SystemReadout {
     }
 }
 
-pub(super) fn with_readouts<T>(
+pub(super) fn with_readouts(
     target: &Target,
     options: &SimOptions<'_>,
-    run: impl FnOnce(&SimOptions<'_>) -> Result<T, Error>,
-) -> Result<T, Error> {
+    run: &mut dyn FnMut(&SimOptions<'_>) -> Result<(), Error>,
+) -> Result<(), Error> {
     let infer_assignment = options.readout != ReadoutMode::Ideal;
     let infer_receivers = options.iq_callbacks.is_empty()
         && (options.iq
