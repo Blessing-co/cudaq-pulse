@@ -406,13 +406,23 @@ fn boundaries(sample: &SiteTree) -> IdleResult<(Boundaries, Boundaries)> {
             .or_insert(index);
     }
     // A synchronization cuts the idle span at the instant the lines meet.
-    // Use the sync as the boundary even when another pulse starts there.
-    for (carrier, syncs) in super::line_syncs(sample, SiteLineRole::Drive)? {
-        for (cycle, index) in syncs {
-            starts.insert((carrier, cycle), index);
-            ends.insert((carrier, cycle), index);
+    // An interval ending there ends at the first sync. An interval beginning
+    // there starts after the last sync.
+    let mut sync_starts = BTreeMap::new();
+    for (index, site) in sample.sites.iter().enumerate() {
+        let SiteKind::Sync(lines) = &site.kind else {
+            continue;
+        };
+        let cycle = site.start_cycles.ok_or_else(unsupported)?;
+        for &line in lines.iter().flatten() {
+            let spec = sample.lines[line];
+            if let Some(carrier) = spec.carrier.filter(|_| spec.role == SiteLineRole::Drive) {
+                sync_starts.entry((carrier, cycle)).or_insert(index);
+                ends.insert((carrier, cycle), index);
+            }
         }
     }
+    starts.extend(sync_starts);
     Ok((starts, ends))
 }
 
@@ -670,6 +680,10 @@ mod tests {
         );
 
         let (starts, ends) = boundaries(&sample.tree).unwrap();
+        assert_eq!(sample.origins[starts[&(1, 0)]].site, 1);
+        assert_eq!(sample.origins[ends[&(1, 0)]].site, 3);
+        assert_eq!(sample.origins[starts[&(1, 12_000)]].site, 2);
+        assert_eq!(sample.origins[ends[&(1, 12_000)]].site, 3);
         let mut gaps = SampledGaps::default();
         let mut scope = |start_cycles, end_cycles| {
             let qudit = 0;
