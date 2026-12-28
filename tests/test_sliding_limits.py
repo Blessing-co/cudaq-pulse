@@ -305,7 +305,9 @@ def test_a_mixed_shared_line_checks_the_copy_budget_before_replay(monkeypatch):
 
     monkeypatch.setattr(controller, "_walk", scaled)
     output = Controller(readout_lines=[ReadoutLine([0, 1], max_concurrent_tones=1)])
-    with pytest.raises(UnsupportedError, match="would play 2999998 copies of rolled loops one by one"):
+    with pytest.raises(
+        UnsupportedError, match="would play 2999998 copies of rolled loops one by one"
+    ):
         pulse.controller.check(lowered, output)
 
 

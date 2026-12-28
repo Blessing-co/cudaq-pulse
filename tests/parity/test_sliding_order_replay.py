@@ -6,7 +6,7 @@ from pathlib import Path
 
 import cudaq_pulse as pulse
 import pytest
-from cudaq_pulse import _slides
+from cudaq_pulse import _concurrency, _slides
 from cudaq_pulse.controller import DriveLine
 from cudaq_pulse.summary import summary
 
@@ -107,3 +107,21 @@ def test_bounded_sliding_for_a_shared_drive_line():
 
     control["controllers"][0]["drive_lines"][0]["max_concurrent_tones"] = 2
     assert not pulse.controller.check(lower())
+
+
+def test_non_nested_branch_paths_in_one_sliding_segment():
+    windows = [
+        (0, 20, {"conditions": [(1, True), (7, True)]}),
+        (10, 30, {"conditions": [(2, True), (7, False)]}),
+        (15, 25, {"conditions": [(9, True)]}),
+    ]
+
+    def together(active):
+        return _concurrency._together(
+            [
+                ({(branch, ()): arm for branch, arm in event["conditions"]}, 1)
+                for _, _, event in active
+            ]
+        )
+
+    assert _slides.own(windows, together) == [(0, 1), (15, 2), (25, 1), (30, 0)]
