@@ -5,7 +5,7 @@
 
 use std::{collections::BTreeMap, fmt};
 
-use cudaq_pulse_electronics::formatting::{PythonString, closest};
+use cudaq_pulse_common::formatting::{PythonString, closest};
 use serde::Deserialize;
 use serde_json::Value;
 

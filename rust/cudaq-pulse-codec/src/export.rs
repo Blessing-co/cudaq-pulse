@@ -5,7 +5,7 @@
 
 use std::{collections::BTreeMap, fmt};
 
-use cudaq_pulse_electronics::formatting::{PythonOption, PythonString, write_python_tuple};
+use cudaq_pulse_common::formatting::{PythonOption, PythonString, write_python_tuple};
 use serde::{Deserialize, Deserializer, de};
 
 mod expression;
