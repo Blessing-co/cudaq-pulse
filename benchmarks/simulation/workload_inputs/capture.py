@@ -9,6 +9,7 @@ import importlib
 import json
 import os
 import re
+import subprocess
 import sys
 from functools import partial
 from pathlib import Path
@@ -19,6 +20,7 @@ import numpy as np
 from cpu_workloads import CASES as CPU_CASES
 from cpu_workloads import prepare
 from cudaq_pulse._native._cudaq_pulse_native import MLIRPipeline
+from operator_qop import operator_qop
 
 ROOT = Path(__file__).resolve().parents[3]
 GPU_CASES = {
@@ -266,8 +268,30 @@ def capture_gpu(workload, output, full_ir):
     return recorded
 
 
-def capture_cpu(workload, output):
+def lower_cudm_to_llvm(pipeline, cudm, mlir_opt):
+    # Start with the exported cuDM module. run_full_lowering() would rerun
+    # Pulse-to-QOp and rebuild the Hamiltonian from missing Pulse operations.
+    module = pipeline.parse_to_module(cudm)
+    module.run_passes(["cudm-to-llvm"])
+    return subprocess.run(
+        [
+            mlir_opt,
+            "--allow-unregistered-dialect",
+            "--canonicalize",
+            "--convert-arith-to-llvm",
+            "--convert-func-to-llvm",
+            "--reconcile-unrealized-casts",
+        ],
+        input=module.print(),
+        stdout=subprocess.PIPE,
+        text=True,
+        check=True,
+    ).stdout
+
+
+def capture_cpu(workload, output, full_ir, mlir_opt):
     runtime = importlib.import_module("cudaq_pulse.runtime.simulate")
+    pipeline = MLIRPipeline()
     recorded = []
 
     def record(engine, state, entries, start, end):
@@ -280,7 +304,28 @@ def capture_cpu(workload, output):
             operators = engine.module.operator_program(engine.arguments)
         directory = launch_directory(output, 0)
         (directory / "runtime-pulse.mlir").write_text(text, encoding="utf-8")
-        recorded.append(write_input(directory, operators, [state], "SDK initial state"))
+        meta = write_input(directory, operators, [state], "SDK initial state")
+        mixed = state.ndim == 2
+        if engine.arguments or pipeline.parse_to_module(text).operator_program() != operators:
+            # Coupling-line control is mapped by the CPU backend after
+            # Pulse-to-QOp. Export its actual terms, including the mapped samples.
+            qop = operator_qop(operators, mixed=mixed)
+            meta["lowering_origin"] = "captured CPU operator tuple"
+        else:
+            qop = pipeline.run_pulse_to_qop(text)
+            if mixed and not operators[2]:
+                # Without collapse terms, cuDM would otherwise allocate a vector.
+                qop = qop.replace(" attributes {", " attributes {qop.mixed_state, ", 1)
+            meta["lowering_origin"] = "offline lowering of captured CPU interval"
+        cudm = pipeline.run_qop_to_cudm(qop)
+        (directory / "hamiltonian-qop.mlir").write_text(qop, encoding="utf-8")
+        (directory / "cudm.mlir").write_text(cudm, encoding="utf-8")
+        meta["operator_lowering"] = os.environ.get("CUDAQ_PULSE_GPU_OPERATORS", "fused")
+        if full_ir:
+            llvm = lower_cudm_to_llvm(pipeline, cudm, mlir_opt)
+            (directory / "runtime-llvm.mlir").write_text(llvm, encoding="utf-8")
+            meta["runtime_calls"] = len(re.findall(r"llvm\.call @cudm_", llvm))
+        recorded.append(meta)
         raise CaptureCompleteError
 
     program, args, kwargs = prepare(workload, ROOT)
@@ -304,7 +349,10 @@ def main():
     parser.add_argument("--all", action="store_true", help="Capture every supported workload")
     parser.add_argument("--output", type=Path, help="Directory for IR, states, and the manifest")
     parser.add_argument(
-        "--omit-llvm", action="store_true", help="Omit the optional LLVM text from GPU outputs"
+        "--omit-llvm", action="store_true", help="Omit the optional LLVM text"
+    )
+    parser.add_argument(
+        "--mlir-opt", default="mlir-opt", help="LLVM toolchain's mlir-opt for CPU-derived LLVM"
     )
     args = parser.parse_args()
     if args.list:
@@ -330,7 +378,7 @@ def main():
         records = (
             capture_gpu(name, directory, not args.omit_llvm)
             if cases[name]["capture"] == "gpu"
-            else capture_cpu(name, directory)
+            else capture_cpu(name, directory, not args.omit_llvm, args.mlir_opt)
         )
         captures[name] = records
         print(f"{name}: {len(records)} intervals")

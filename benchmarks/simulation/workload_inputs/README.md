@@ -25,19 +25,23 @@ All three files come from the same interval in the archive.
 | [Modeled cat hold](../../../examples/cat/stabilized_cat.py#L46-L70) and [dispersive storage Ramsey](../../../examples/cat/dispersive_shift.py#L98-L123) | CPU operator inputs for dissipative two-photon pumping and a storage coupled to a transmon |
 | [Neutral-atom blockade](../../../examples/neutral_atom/van_der_waals_blockade.py#L90-L104) | CPU operator input for two Rydberg atoms under a collective drive |
 
-Each GPU interval contains the annotated Pulse MLIR sent to the GPU lowering,
-QOp Hamiltonian and collapse terms, cuDensityMat MLIR with elementary matrices
-and callback arguments, and LLVM IR calling the `cudm_*` ABI. The operator
-JSON includes the local factors, complex coefficients, callback parameters,
-mode extents, time window, integration step count, and state shape.
-The separate initial state buffer contains little-endian complex128 values
-in column-major order, one batch member after the next.
+Each numbered interval folder contains `runtime-pulse.mlir`, the QOp
+Hamiltonian and collapse terms in `hamiltonian-qop.mlir`, the cuDensityMat
+operator construction in `cudm.mlir`, and the LLVM dialect module with
+`cudm_*` calls in `runtime-llvm.mlir`. The operator JSON includes the local
+factors, complex coefficients, callback parameters, mode extents, time window,
+integration step count, and state shape. The separate `initial-state.bin`
+contains little-endian complex128 values in column-major order, one batch
+member after the next.
 
-The CPU cases record the operator tuple handed to the CPU integrator,
-including sampled coupling coefficients where the device model maps them.
-The neutral-atom solver, modeled cat pump, and actual flux-CZ pulses use
-CPU paths today. The catalog links eliminated-buffer and trajectory cat
-workloads separately because they use specialized CPU solvers.
+The five CPU cases capture the first evolution interval. Their QOp,
+cuDensityMat, and LLVM files come from offline lowering. For cases with
+bound runtime arguments or coupling-line mapping, QOp serializes the actual
+operator tuple handed to the CPU integrator. This preserves the device model's
+mapped samples for the cat pump and flux CZ. The neutral-atom solver, modeled
+cat pump, and flux-CZ pulse simulation use CPU paths today. The catalog links
+eliminated-buffer and trajectory cat workloads that use specialized CPU
+solvers.
 [Coupling-line dispatch](../../../core/frontend/cudaq_pulse/runtime/_coupled.py#L97-L101) · [Trajectory backend](../../../core/frontend/cudaq_pulse/runtime/_trajectories.py#L511-L515) · [Neutral-atom backend](../../../core/frontend/cudaq_pulse/quantum_systems/neutral_atom.py#L149-L151)
 
 ## Hardware benchmark starting point
@@ -53,9 +57,11 @@ utilization. [GPU scratch allocation](../../../core/runtime/cudm/cudm_runtime.cp
 ## Reproduce
 
 Use this source checkout with a compatible native SDK, NumPy and pytest.
+CPU-derived LLVM files also require `mlir-opt` from the SDK's LLVM toolchain.
+Use `--mlir-opt /path/to/mlir-opt` if it is outside your PATH.
 No GPU is needed to capture the operations. The script hooks the GPU launch
 boundary and stops before CUDA execution. The batch case advances on the
-CPU to derive later branch states; pulse train inputs are collected serially.
+CPU to derive later branch states. Pulse train inputs are collected serially.
 
 ```sh
 python benchmarks/simulation/workload_inputs/capture.py --list
@@ -66,8 +72,8 @@ python benchmarks/simulation/workload_inputs/capture.py \
 ```
 
 `--omit-llvm` saves space for larger captures. The deposited inputs used the
-existing macOS SDK built from `c73f26a78189` with LLVM 22.1.8 and the
-`2050c689a8e2` workload sources. Verification replayed all 23 GPU lowering
-intervals byte for byte using their recorded operator lowering modes and
-checked dimensions and state buffers for all 28 intervals. No run measured
-GPU time or occupancy.
+macOS SDK built from `c73f26a78189` with LLVM 22.1.8 and the `2050c689a8e2`
+workload sources. Verification replayed all 23 GPU lowering intervals byte
+for byte and checked the five CPU exports against their captured operator
+programs. All 28 LLVM dialect modules translated to LLVM IR. The capture
+does not measure GPU time or occupancy.

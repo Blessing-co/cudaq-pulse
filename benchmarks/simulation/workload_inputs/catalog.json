@@ -762,7 +762,10 @@
           "origin": "SDK initial state"
         },
         "hamiltonian_terms": 15,
-        "collapse_terms": 3
+        "collapse_terms": 3,
+        "lowering_origin": "captured CPU operator tuple",
+        "operator_lowering": "fused",
+        "runtime_calls": 90
       }
     ],
     "cat-dispersive-ramsey": [
@@ -788,7 +791,10 @@
           "origin": "SDK initial state"
         },
         "hamiltonian_terms": 5,
-        "collapse_terms": 0
+        "collapse_terms": 0,
+        "lowering_origin": "captured CPU operator tuple",
+        "operator_lowering": "fused",
+        "runtime_calls": 47
       }
     ],
     "neutral-blockade": [
@@ -814,7 +820,10 @@
           "origin": "SDK initial state"
         },
         "hamiltonian_terms": 5,
-        "collapse_terms": 0
+        "collapse_terms": 0,
+        "lowering_origin": "captured CPU operator tuple",
+        "operator_lowering": "fused",
+        "runtime_calls": 46
       }
     ],
     "transmon-flux-cz": [
@@ -840,7 +849,10 @@
           "origin": "SDK initial state"
         },
         "hamiltonian_terms": 26,
-        "collapse_terms": 6
+        "collapse_terms": 6,
+        "lowering_origin": "captured CPU operator tuple",
+        "operator_lowering": "fused",
+        "runtime_calls": 80
       }
     ],
     "transmon-repetition-syndrome": [
@@ -869,7 +881,10 @@
           "origin": "SDK initial state"
         },
         "hamiltonian_terms": 26,
-        "collapse_terms": 10
+        "collapse_terms": 10,
+        "lowering_origin": "offline lowering of captured CPU interval",
+        "operator_lowering": "fused",
+        "runtime_calls": 228
       }
     ]
   }
