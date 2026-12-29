@@ -18,7 +18,7 @@ jobs:
       group: rust-abi061-exact-staging
       queue: max
     env:
-      CANDIDATE: 4c3876667dbe179b69991644897156622ed272fb
+      CANDIDATE: b539b30a349614b1226a084a5a2a267db62e5a8d
       NATIVE_COMMIT: f44d5c1ebee32df0dbcc8c2233d3f7b3cd74c8df
       PYTHON_RUN: '52403573942'
       PYTHON_BUILD_SOURCE: a8b2d8fc840aded25b13a3c208ece9b752a010ce

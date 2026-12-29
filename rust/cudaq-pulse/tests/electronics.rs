@@ -711,14 +711,25 @@ fn shared_discriminator_uses_the_slowest_connected_input_for_each_sequencer() {
                 ..rack.wires[0].clone()
             });
             let system = System::from_parts(parts, lines, vec![wire]).unwrap();
-            let mut feedback: Vec<_> = system.control_system().as_dict()["controllers"]
-                .as_array()
-                .unwrap()
+            let configuration = system.control_system().as_dict();
+            let controllers = configuration["controllers"].as_array().unwrap();
+            let has_lines = |controller: &Value, role: &str| {
+                !controller[role].as_array().unwrap().is_empty()
+            };
+            let destination = controllers
                 .iter()
-                .filter_map(|controller| {
-                    let local = controller["feedback_latency_cycles"].as_u64()?;
-                    let peer = controller["peer_latency_cycles"]["0"].as_u64().unwrap();
-                    Some((local, peer))
+                .position(|controller| has_lines(controller, "drive_lines"))
+                .unwrap()
+                .to_string();
+            let mut feedback: Vec<_> = controllers
+                .iter()
+                .filter(|controller| has_lines(controller, "readout_lines"))
+                .map(|controller| {
+                    let local = controller["feedback_latency_cycles"].as_u64().unwrap();
+                    let peer = controller["peer_latency_cycles"][destination.as_str()]
+                        .as_u64()
+                        .unwrap_or_else(|| panic!("missing peer timing on {controller}"));
+                    (local, peer)
                 })
                 .collect();
             feedback.sort_unstable();
