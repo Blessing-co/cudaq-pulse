@@ -21,9 +21,16 @@ export async function smokePhoneLayout({ url, openWorkspace, evaluate, until, pa
         const x = rect.left + rect.width * ${xFraction}, y = rect.top + rect.height * ${yFraction};
         return element.contains(document.elementFromPoint(x, y)) && { x, y };
       };
-      if (!hit()) element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      return hit();
+      const initial = hit();
+      if (!initial) {
+        element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+        return false;
+      }
+      // The Run result and recorded outputs arrive separately. Let their layout
+      // settle before sending a touch to coordinates from the rendered control.
+      await new Promise(resolve => setTimeout(resolve, 120));
+      const settled = hit();
+      return settled && Math.abs(settled.x - initial.x) < 0.5 && Math.abs(settled.y - initial.y) < 0.5 && settled;
     })()`), label);
     await page("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
     await page("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
@@ -59,9 +66,17 @@ export async function smokePhoneLayout({ url, openWorkspace, evaluate, until, pa
   await until(() => evaluate('Boolean(document.querySelector("#calibration-database"))'), "Calibration on the phone");
   await fit("Calibration");
   await tap(selector('nav[aria-label="Main navigation"] a[href^="#/run"]'), "phone Run navigation");
+  const selectedRun = 'new URLSearchParams(location.hash.split("?")[1]?.split("#")[0]).get("run")';
+  const previousRun = await evaluate(selectedRun);
   await tap(button("Run experiment"), "Run experiment on the phone");
   const heatmap = selector('canvas[aria-label="2D sweep heatmap"]');
-  await until(() => evaluate(`Boolean(${heatmap})`), "the Run heatmap on the phone");
+  await until(() => evaluate(`(() => {
+    const id = ${selectedRun};
+    if (!id || id === ${JSON.stringify(previousRun)} || !${heatmap}) return false;
+    const runLabel = [...document.querySelectorAll("#results span.font-mono")]
+      .find(label => label.textContent === id.slice(0, 12));
+    return [...(runLabel?.parentElement?.querySelectorAll("span") ?? [])].some(label => label.textContent === "succeeded");
+  })()`), "the new completed Run heatmap on the phone");
   await fit("Run with a heatmap");
   await tap(button("Inspect region"), "the Inspect region control");
   await until(() => evaluate(`${button("Inspect region")}?.getAttribute("aria-pressed") === "true"`), "region inspection to activate");
