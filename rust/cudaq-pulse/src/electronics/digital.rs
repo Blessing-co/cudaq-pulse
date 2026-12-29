@@ -95,15 +95,10 @@ impl Wire {
         }
     }
 
-    pub(super) fn reader<'a>(
-        &self,
-        mut inputs: impl Iterator<Item = &'a Rc<Input>>,
-    ) -> Option<&'a Rc<Input>> {
+    pub(super) fn reads(&self, input: &Rc<Input>) -> bool {
         match &self.source {
-            WireSource::Input(source) => inputs.find(|input| Rc::ptr_eq(input, source)),
-            WireSource::Discriminator(source) => {
-                inputs.find(|input| Rc::ptr_eq(&input.discriminator, source))
-            }
+            WireSource::Input(source) => Rc::ptr_eq(input, source),
+            WireSource::Discriminator(source) => Rc::ptr_eq(&input.discriminator, source),
         }
     }
 
