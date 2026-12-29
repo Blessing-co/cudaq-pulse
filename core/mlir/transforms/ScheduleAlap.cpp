@@ -7682,10 +7682,10 @@ private:
     // the paces, or the one before them, skipped by a Cover, or ops that
     // did not move by one period a line.
     size_t depth = iteration.size() - 1;
-    auto outer = llvm::ArrayRef(iteration).take_front(depth);
     for (const Cover &cover : covers)
       if (cover.outer.size() > depth &&
-          llvm::ArrayRef(cover.outer).take_front(depth) == outer) {
+          llvm::ArrayRef(cover.outer).take_front(depth) ==
+              llvm::ArrayRef(iteration).take_front(depth)) {
         int64_t back = sign * (k - cover.outer[depth]);
         if (back >= 0 && back <= n)
           return std::nullopt;
@@ -7934,6 +7934,8 @@ private:
       samples[op].push_back(std::move(moved));
     }
     // So do the covers of the loops inside round k.
+    // Checking pinned starts above can replace iteration's backing storage.
+    const auto outer = llvm::ArrayRef(iteration).take_front(depth);
     for (size_t i = 0, n = covers.size(); i < n; ++i)
       if (covers[i].outer.size() > depth &&
           llvm::ArrayRef(covers[i].outer).take_front(depth) == outer &&
@@ -16137,14 +16139,20 @@ static mlir::scf::ForOp splitFront(mlir::scf::ForOp loop, int64_t rounds) {
 /// Execute the last iteration of `loop` after it.
 static void peelBack(mlir::scf::ForOp loop) {
   int64_t lb = *pulse::constantIndex(loop.getLowerBound());
+  int64_t ub = *pulse::constantIndex(loop.getUpperBound());
   int64_t step = *pulse::constantIndex(loop.getStep());
   int64_t trips = *pulse::constantTripCount(loop);
+  // The distance from the first index can exceed INT64_MAX. The last index
+  // is at or below ub - 1, less than one step from it.
+  uint64_t distance = static_cast<uint64_t>(ub) - static_cast<uint64_t>(lb);
+  uint64_t remainder = (distance - 1) % static_cast<uint64_t>(step);
+  int64_t lastIndex = ub - 1 - static_cast<int64_t>(remainder);
   auto readouts = loopReadouts(loop);
   mlir::OpBuilder builder(loop->getContext());
   builder.setInsertionPointAfter(loop);
   mlir::IRMapping map;
   map.map(loop.getInductionVar(),
-          indexConstant(builder, loop.getLoc(), lb + (trips - 1) * step));
+          indexConstant(builder, loop.getLoc(), lastIndex));
   for (auto [arg, result] :
        llvm::zip(loop.getRegionIterArgs(), loop.getResults()))
     map.map(arg, result);
@@ -16174,8 +16182,7 @@ static void peelBack(mlir::scf::ForOp loop) {
   for (auto [use, last] : moved)
     use->set(last);
   mlir::OpBuilder bounds(loop);
-  loop.setUpperBound(
-      indexConstant(bounds, loop.getLoc(), lb + (trips - 1) * step));
+  loop.setUpperBound(indexConstant(bounds, loop.getLoc(), lastIndex));
   if (trips - 1 == 0) {
     loop.replaceAllUsesWith(loop.getInitArgs());
     eraseSpent(loop);
