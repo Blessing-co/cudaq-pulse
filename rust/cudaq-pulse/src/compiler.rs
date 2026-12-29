@@ -1092,9 +1092,11 @@ impl Scheduled {
     #[doc = include_str!("python_links/compiler/Scheduled/duration.md")]
     pub fn duration(&self) -> Result<Time, Error> {
         let cycles = self.duration_cycles()?;
-        Time::from_program_cycles(cycles, self.clock_ghz).map_err(|_| Error::InvalidNativeOutput {
-            operation: "read program duration",
-            reason: "duration cannot be represented as a finite time",
+        crate::units::time_from_program_cycles(cycles, self.clock_ghz).map_err(|_| {
+            Error::InvalidNativeOutput {
+                operation: "read program duration",
+                reason: "duration cannot be represented as a finite time",
+            }
         })
     }
 

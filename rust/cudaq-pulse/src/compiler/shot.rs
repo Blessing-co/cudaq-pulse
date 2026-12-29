@@ -19,7 +19,7 @@ use crate::{
     simulation::SystemReadout,
     system::QuantumSystem,
     target::{SimulationCarrierDefaults, SimulationInteractions, SimulationTransitionDecay},
-    units::limit_denominator,
+    units::{limit_denominator, time_from_exact_nanoseconds},
 };
 
 /// Reset requested between successive shots.
@@ -343,7 +343,7 @@ fn float_time(value: f64) -> Result<BigRational, Error> {
 }
 
 fn time(ns: BigRational) -> Result<Time, Error> {
-    Time::from_exact(ns).map_err(|error| invalid(error.to_string()))
+    time_from_exact_nanoseconds(ns).map_err(|error| invalid(error.to_string()))
 }
 
 fn count_rounds(rounds: impl IntoIterator<Item = i64>) -> Result<u64, Error> {
