@@ -394,7 +394,10 @@ fn each_per_controller_link_instance_matches_its_python_timeline_row() {
     }
 
     for per_controller in [false, true] {
-        document["control_system"]["links"][0]["per_controller"] = per_controller.into();
+        let control = &mut document["control_system"];
+        control["links"][0]["per_controller"] = per_controller.into();
+        // The compiler reads the per-controller flag from the native link tuple.
+        control["native"]["links"][0][7] = per_controller.into();
         let target = Target::from_json(document.to_string()).unwrap();
         let scheduled = compile(
             &two_rounds(&target).unwrap(),
