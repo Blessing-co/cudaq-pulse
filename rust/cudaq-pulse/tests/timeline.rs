@@ -263,6 +263,52 @@ fn timeline_matches_the_requested_python_figure_size() {
 }
 
 #[test]
+fn timeline_save_refuses_a_missing_output_folder() {
+    let timeline = Timeline::from_events(&[]).unwrap();
+    let folder = std::env::temp_dir().join(format!(
+        "cudaq-pulse-timeline-missing-{}",
+        std::process::id()
+    ));
+    assert!(!folder.exists());
+    let path = folder.join("schedule.svg");
+    for result in [
+        timeline.save_schedule(&path, "Timeline"),
+        timeline.save_schedule_with_size(&path, "Timeline", [8.0, 4.0]),
+    ] {
+        let Err(TimelineError::Io(error)) = result else {
+            panic!("expected a missing-folder I/O error, got {result:?}");
+        };
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+        assert!(error.to_string().contains(&format!("{folder:?}")));
+    }
+    assert!(!folder.exists());
+}
+
+#[test]
+fn timeline_save_preserves_the_non_directory_error() {
+    let timeline = Timeline::from_events(&[]).unwrap();
+    let file = std::env::temp_dir().join(format!(
+        "cudaq-pulse-timeline-non-directory-{}",
+        std::process::id()
+    ));
+    fs::File::create_new(&file).unwrap();
+    let results = [file.join("schedule.svg"), file.join("nested/schedule.svg")].map(|path| {
+        [
+            timeline.save_schedule(&path, "Timeline"),
+            timeline.save_schedule_with_size(&path, "Timeline", [8.0, 4.0]),
+        ]
+    });
+    fs::remove_file(file).unwrap();
+
+    for result in results.into_iter().flatten() {
+        let Err(TimelineError::Io(error)) = result else {
+            panic!("expected a non-directory I/O error, got {result:?}");
+        };
+        assert_eq!(error.kind(), std::io::ErrorKind::NotADirectory);
+    }
+}
+
+#[test]
 fn classical_marks_and_line_order_match_python() {
     let oracle = fixture();
     let events: Vec<_> = oracle

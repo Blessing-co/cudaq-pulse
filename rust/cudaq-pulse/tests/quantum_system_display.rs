@@ -93,6 +93,40 @@ fn unknown_system_suggestions_keep_the_argument() {
 }
 
 #[test]
+fn atom_array_topology_diagnostic_matches_python() {
+    for (topology, hint) in [
+        ("Grid", "; did you mean 'grid'?"),
+        ("gird", "; did you mean 'grid'?"), // codespell:ignore gird
+        ("ring", ""),
+    ] {
+        let spec = format!("atom_array:16:{topology}");
+        let Err(SystemError::Definition(problems)) = QuantumSystem::from_spec(&spec) else {
+            panic!("expected a definition error for {spec}");
+        };
+        let [problem] = problems.as_slice() else {
+            panic!("expected one topology problem for {spec}");
+        };
+        assert_eq!(problem.path, "name");
+        assert_eq!(problem.kind, ProblemKind::Invalid);
+        assert_eq!(
+            problem.message,
+            format!(
+                "quantum system 'atom_array' is a row or a grid ('atom_array:16' or \
+                 'atom_array:16:grid'); got '{topology}'{hint}"
+            ),
+        );
+    }
+
+    for (spec, name) in [
+        ("atom_array:5", "atom_array:5"),
+        ("atom_array:5:linear", "atom_array:5"),
+        ("atom_array:5:grid", "atom_array:5:grid"),
+    ] {
+        assert_eq!(QuantumSystem::from_spec(spec).unwrap().name(), name);
+    }
+}
+
+#[test]
 fn quantum_system_display_uses_the_logical_layout() {
     let expected: Value = serde_json::from_str(include_str!(
         "../../../tests/parity/system_model_display.json"

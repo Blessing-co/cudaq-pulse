@@ -345,9 +345,7 @@ impl Timeline {
     /// Both dimensions must be positive and finite. The SVG view box scales
     /// to fit the requested figure size.
     pub fn to_svg_with_size(&self, title: &str, size: [f64; 2]) -> Result<String, TimelineError> {
-        if size.iter().any(|value| !value.is_finite() || *value <= 0.0) {
-            return Err(TimelineError::InvalidFigureSize);
-        }
+        check_figure_size(size)?;
         Ok(self.render_svg(title, Some(size)))
     }
 
@@ -397,12 +395,13 @@ impl Timeline {
         svg
     }
 
-    /// Write SVG text to the named file.
+    /// Write SVG text to the named file. The parent folder must already exist.
     pub fn save_schedule(&self, path: impl AsRef<Path>, title: &str) -> Result<(), TimelineError> {
-        fs::write(path, self.to_svg(title)).map_err(TimelineError::Io)
+        self.save_svg(path.as_ref(), title, None)
     }
 
     /// Write SVG text with the given figure size in inches to the named file.
+    /// The parent folder must already exist.
     #[doc = include_str!("python_links/viz/Timeline/save_schedule_with_size.md")]
     pub fn save_schedule_with_size(
         &self,
@@ -410,7 +409,45 @@ impl Timeline {
         title: &str,
         size: [f64; 2],
     ) -> Result<(), TimelineError> {
-        fs::write(path, self.to_svg_with_size(title, size)?).map_err(TimelineError::Io)
+        check_figure_size(size)?;
+        self.save_svg(path.as_ref(), title, Some(size))
+    }
+
+    fn save_svg(
+        &self,
+        path: &Path,
+        title: &str,
+        size: Option<[f64; 2]>,
+    ) -> Result<(), TimelineError> {
+        check_schedule_parent(path)?;
+        fs::write(path, self.render_svg(title, size)).map_err(TimelineError::Io)
+    }
+}
+
+fn check_figure_size(size: [f64; 2]) -> Result<(), TimelineError> {
+    if size.iter().any(|value| !value.is_finite() || *value <= 0.0) {
+        return Err(TimelineError::InvalidFigureSize);
+    }
+    Ok(())
+}
+
+fn check_schedule_parent(path: &Path) -> Result<(), TimelineError> {
+    let Some(folder) = path
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+    else {
+        return Ok(());
+    };
+    match fs::metadata(folder) {
+        Ok(metadata) if metadata.is_dir() => Ok(()),
+        Ok(_) => Err(TimelineError::Io(io::ErrorKind::NotADirectory.into())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Err(TimelineError::Io(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("save_schedule(): folder {folder:?} does not exist; create it first"),
+            )))
+        }
+        Err(error) => Err(TimelineError::Io(error)),
     }
 }
 
