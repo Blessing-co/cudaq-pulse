@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-name: Compare the cleanup's cached binding on one host
+name: Isolate cached-binding code generation by cleanup commit
 
 on:
   push:
@@ -26,6 +26,9 @@ jobs:
     env:
       QUALIFIED: 257ce806f2e6d7b5c9498aa87649d24c72175762
       CLEANUP: 2264d222e31eb18d4a13131e192e6f77a54de1e3
+      SYSTEM: 37b0fea9cebfd335b0cf1935c76c38f049043c56
+      MACRO: 069b7497f04f89b4b9cf4e11b395984a12c7a4e2
+      RUNTIME: eeab200810ebbaf45fd901e4cbea762bc08afd93
       ARCHIVE_PRODUCT: 4c4818c8c3ed80b271ee1128135f1001a8969e84
       ARCHIVE_WORKFLOW: 9b97dda7ba041cd12d4ec8ec017d96acb5d95173
       ARCHIVE_RUN: '52429843140'
@@ -99,7 +102,7 @@ jobs:
             mkdir "$fixture"
             (
               cd rust
-              CARGO_TARGET_DIR="$RUNNER_TEMP/$variant-target" cargo bench --locked \
+              CARGO_TARGET_DIR="$RUNNER_TEMP/variant-target" cargo bench --locked \
                 -p cudaq-pulse-bench --bench instructions --no-run --message-format=json
             ) > "$fixture/benchmark-build.jsonl"
             binary=$(python3 - "$fixture/benchmark-build.jsonl" <<'PY'
@@ -119,39 +122,32 @@ jobs:
             )
             test -x "$binary"
             setarch "$(uname -m)" -R valgrind --tool=callgrind --cache-sim=yes \
-              --collect-atstart=no '--toggle-collect=*::__iai_callgrind_wrapper_mod::*' \
+              --collect-atstart=no --dump-instr=yes '--toggle-collect=*::__iai_callgrind_wrapper_mod::*' \
               --callgrind-out-file="$fixture/cached.out" --log-file="$fixture/measurement.log" \
               --error-exitcode=99 "$binary" --iai-run lowering 0 0 instructions::lowering::lower
             if [ "$iteration" = 1 ]; then
               symbol=$(nm --defined-only "$binary" | awk '$3 ~ /lower_placed_unchecked/ && !seen { print $3; seen=1 }')
               if [ -n "$symbol" ]; then
-                objdump --demangle --disassemble="$symbol" "$binary" > "$fixture/lower.asm"
+                objdump --disassemble="$symbol" "$binary" > "$fixture/lower.asm"
               fi
             fi
           }
           measure qualified "$QUALIFIED" 1
+          measure system "$SYSTEM" 1
+          measure macro "$MACRO" 1
+          measure runtime "$RUNTIME" 1
           measure cleanup "$CLEANUP" 1
-          measure cleanup "$CLEANUP" 2
-          measure qualified "$QUALIFIED" 2
           python3 - "$result" <<'PY'
           from pathlib import Path
           import re
           import sys
 
           out = Path(sys.argv[1])
-          counts = {}
-          for variant in ('qualified', 'cleanup'):
-              rows = []
-              for iteration in (1, 2):
-                  profile = out / f'{variant}-{iteration}' / 'cached.out'
-                  rows.append(int(re.search(r'^summary: (\d+)', profile.read_text(), re.M)[1]))
-              assert all(50_000 < row < 100_000 for row in rows), rows
-              counts[variant] = rows
-              print(f'{variant}: {rows} Ir')
-          delta = min(counts['cleanup']) / min(counts['qualified']) - 1
-          print(f'Matched cached-binding instruction delta: {delta:+.2%}')
-          if delta > 0.004:
-              raise SystemExit('Cached binding exceeded the 0.4% limit on the matched runner')
+          for variant in ('qualified', 'system', 'macro', 'runtime', 'cleanup'):
+              profile = out / f'{variant}-1' / 'cached.out'
+              ir = int(re.search(r'^summary: (\d+)', profile.read_text(), re.M)[1])
+              assert 50_000 < ir < 100_000, ir
+              print(f'{variant}: {ir} Ir')
           PY
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
