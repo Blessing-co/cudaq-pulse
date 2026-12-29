@@ -387,7 +387,9 @@ fn controller_reader_refuses_blank_backend_names() {
     source.as_object_mut().unwrap().remove("calibrations");
     for name in ["", "  ", "\t\n", "\u{2003}", "\x1c"] {
         source["control_system"]["controllers"][0]["backend"] = json!(name);
-        let error = QuantumSystem::from_dict(&source).unwrap_err();
+        let Err(error) = QuantumSystem::from_dict(&source) else {
+            panic!("accepted blank backend name {name:?}");
+        };
         let [problem] = error.problems() else {
             panic!("expected one backend-name problem, got {error}");
         };
