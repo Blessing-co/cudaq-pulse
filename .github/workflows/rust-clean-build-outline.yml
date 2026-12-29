@@ -58,10 +58,6 @@ jobs:
           readelf -d "$prefix/lib/libcudaq_pulse_c.so" | grep -F '[libcudaq_pulse_c.so.1]'
           echo "CUDAQ_PULSE_C_DIR=$prefix" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=$prefix/lib" >> "$GITHUB_ENV"
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3e951 # v10.4.2
-        with:
-          version: '0.12.23'
-          python-version: '3.12.15'
       - name: Install the pinned Rust toolchain
         working-directory: rust
         run: |
