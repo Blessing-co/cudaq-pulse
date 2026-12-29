@@ -376,3 +376,26 @@ fn controller_lookup_preserves_named_and_bound_python_backend_identity()
     assert!(registry.of(&named, 1)?.is_none());
     Ok(())
 }
+
+#[test]
+fn controller_reader_refuses_blank_backend_names() {
+    let mut source: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/targets/bound_backend.json"
+    ))
+    .unwrap();
+    source["format"] = "cudaq-pulse.system/1".into();
+    source.as_object_mut().unwrap().remove("calibrations");
+    for name in ["", "  ", "\t\n", "\u{2003}", "\x1c"] {
+        source["control_system"]["controllers"][0]["backend"] = json!(name);
+        let error = QuantumSystem::from_dict(&source).unwrap_err();
+        let [problem] = error.problems() else {
+            panic!("expected one backend-name problem, got {error}");
+        };
+        assert_eq!(problem.path, "control_system.controllers[0].backend");
+        assert_eq!(problem.kind, ProblemKind::Invalid);
+        assert_eq!(problem.value, Some(json!(name)));
+        assert!(problem.message.starts_with(
+            "Controller.backend names an installed backend, or is None for none, got "
+        ));
+    }
+}

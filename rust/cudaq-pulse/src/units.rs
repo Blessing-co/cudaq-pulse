@@ -102,6 +102,8 @@ enum Nanoseconds {
 /// example, `US.checked_scale(0.1)` is exactly 100 nanoseconds.
 /// Use `checked_add`, `checked_sub`, `checked_scale`, and `checked_div`
 /// to keep wall-clock time distinct from cycle counts.
+/// Width, fill, and alignment alone pad the displayed value and its unit.
+/// Format `as_nanoseconds()` to use numeric format options.
 ///
 /// ```compile_fail,E0369
 /// use cudaq_pulse::{NS, US};
@@ -254,7 +256,13 @@ impl fmt::Display for Time {
             .find(|&(_, scale)| magnitude >= nanoseconds.denom() * scale)
             .unwrap_or(("ns", 1));
         let value = nanoseconds.as_ref() / BigRational::from_integer(scale.into());
-        write!(f, "{} {unit}", time_decimal(&value))
+        let mut text = time_decimal(&value);
+        if f.width().is_none() || f.precision().is_some() {
+            return write!(f, "{text} {unit}");
+        }
+        text.push(' ');
+        text.push_str(unit);
+        f.pad(&text)
     }
 }
 
