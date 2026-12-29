@@ -12,7 +12,8 @@ use crate::{
 /// A host function for a bounded classical call, with values in wire order.
 pub type CallHandler<'a> = dyn Fn(&[Value]) -> Result<Vec<Value>, Error> + 'a;
 
-/// Match a callback to the exact name declared by a scheduled program.
+/// Match a callback to a declared function. An exact compiled name takes
+/// precedence over an unspecialized name.
 #[derive(Clone, Copy)]
 pub struct ClassicalHandler<'a> {
     /// Classical function name as declared in the scheduled program.
@@ -25,7 +26,7 @@ pub struct ClassicalHandler<'a> {
 pub type CallHandlerWithHistory<'a> =
     dyn Fn(&[Value], &[CallRecord]) -> Result<Vec<Value>, Error> + 'a;
 
-/// Match a branch-history callback to a declared classical function.
+/// Match a branch-history callback by exact compiled name or unspecialized name.
 #[derive(Clone, Copy)]
 pub struct ClassicalHandlerWithHistory<'a> {
     /// Classical function name as declared in the scheduled program.

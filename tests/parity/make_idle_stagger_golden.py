@@ -95,7 +95,9 @@ def fixture():
         windows = []
         for window in program.idle_windows:
             colour, count = window.result.split("colour ")[1].split(" of ")
-            windows.append([window.qudit, window.start, window.end, int(colour), int(count)])
+            windows.append(
+                [window.qudit, window.start, window.end, int(colour), int(count), window.result]
+            )
         yield {
             "system": qs.as_dict(),
             "qudits": selected,

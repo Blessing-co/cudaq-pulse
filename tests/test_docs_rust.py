@@ -81,7 +81,8 @@ def test_rust_only_output_and_generated_cargo_example(tmp_path: Path):
     assert initial.returncode == 0, initial.stderr
     status = run(tmp_path, "--check", "--report")
     assert status.returncode == 0, status.stderr
-    assert "| tutorial | — | 1 | 0 | 1 | 1 |" in status.stdout
+    assert "| Page | Done | Waived | Pending | Missing |" in status.stdout
+    assert "| tutorial | 1 | 0 | 1 | 1 |" in status.stdout
     expected = tmp_path / "docs/rust/expected/tutorials--numbers.json"
     assert json.loads(expected.read_text(encoding="utf-8"))["regions"]["value"]["output"] == "12"
     manifest = tmp_path / "docs/rust/Cargo.toml"

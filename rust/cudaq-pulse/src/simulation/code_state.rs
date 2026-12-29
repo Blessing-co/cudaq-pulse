@@ -18,10 +18,7 @@ impl SimulationResult {
     #[doc = include_str!("../python_links/simulation/SimulationResult/code_state.md")]
     pub fn code_state(&self, qudit: i64) -> Result<CodeState, Error> {
         let (mode, levels) = self.code_mode(qudit)?;
-        let mut zero = vec![Complex64::default(); levels];
-        let mut one = zero.clone();
-        zero[0].real = 1.0;
-        one[1].real = 1.0;
+        let [zero, one] = fock_code_vectors(levels);
         self.project_code(mode, [&zero, &one])
     }
 
@@ -31,20 +28,7 @@ impl SimulationResult {
         if !photons.is_finite() || photons <= 0.0 {
             return Err(invalid("a cat code needs a finite positive photon number"));
         }
-        let mut log_factorial = 0.0;
-        let log_alpha = 0.5 * photons.ln();
-        let positive: Vec<_> = (0..levels)
-            .map(|level| {
-                log_factorial += (level.max(1) as f64).ln();
-                let log_magnitude = -0.5 * photons + level as f64 * log_alpha - 0.5 * log_factorial;
-                Complex64::new(log_magnitude.exp(), 0.0)
-            })
-            .collect();
-        let negative: Vec<_> = positive
-            .iter()
-            .enumerate()
-            .map(|(level, value)| scaled(*value, if level % 2 == 0 { 1.0 } else { -1.0 }))
-            .collect();
+        let [positive, negative] = coherent_code_vectors(levels, photons);
         self.project_code(mode, [&positive, &negative])
     }
 
@@ -79,7 +63,7 @@ impl SimulationResult {
         let levels = self.dims[mode];
         let dimension = self.density.dimension();
         let stride = self.dims[..mode].iter().product::<usize>();
-        let density = self.density.density();
+        let density = self.density.try_density()?;
         let mut reduced = vec![Complex64::default(); levels * levels];
         for base in (0..dimension).filter(|base| (base / stride) % levels == 0) {
             for row in 0..levels {
@@ -94,6 +78,34 @@ impl SimulationResult {
         }
         project(&reduced, states)
     }
+}
+
+pub(crate) fn fock_code_vectors(levels: usize) -> [Vec<Complex64>; 2] {
+    std::array::from_fn(|row| {
+        let mut basis = vec![Complex64::default(); levels];
+        if let Some(entry) = basis.get_mut(row) {
+            entry.real = 1.0;
+        }
+        basis
+    })
+}
+
+pub(crate) fn coherent_code_vectors(levels: usize, photons: f64) -> [Vec<Complex64>; 2] {
+    let mut log_factorial = 0.0;
+    let log_alpha = 0.5 * photons.ln();
+    let positive: Vec<_> = (0..levels)
+        .map(|level| {
+            log_factorial += (level.max(1) as f64).ln();
+            let log_magnitude = -0.5 * photons + level as f64 * log_alpha - 0.5 * log_factorial;
+            Complex64::new(log_magnitude.exp(), 0.0)
+        })
+        .collect();
+    let negative = positive
+        .iter()
+        .enumerate()
+        .map(|(level, value)| scaled(*value, if level % 2 == 0 { 1.0 } else { -1.0 }))
+        .collect();
+    [positive, negative]
 }
 
 fn invalid(reason: &'static str) -> Error {

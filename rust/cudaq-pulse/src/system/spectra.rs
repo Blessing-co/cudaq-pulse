@@ -4,10 +4,9 @@
 use std::collections::BTreeMap;
 
 use super::{
-    BareQudit, ModelKind, PhysicalQudit, Problem, ProblemKind, QuantumSystem, SystemError,
-    SystemModel,
+    ModelKind, PhysicalQudit, Problem, ProblemKind, QuantumSystem, SystemError, SystemModel,
+    dressing::{SpectrumError, bare_qudit},
 };
-use crate::system::dressing::SpectrumError;
 
 impl SystemModel {
     /// The default transition driven by a line's own tone.
@@ -58,13 +57,9 @@ impl SystemModel {
         qudit: &PhysicalQudit,
         levels: usize,
     ) -> Result<Vec<f64>, SystemError> {
-        let kind = self.kind.unwrap_or(ModelKind::Generic);
-        let bare = BareQudit {
-            frequency: qudit.frequency,
-            anharmonicity_hz: qudit.anharmonicity_hz,
-            levels,
-        };
-        bare.energies(kind, levels).map_err(|error| {
+        let ladder = self.kind.unwrap_or(ModelKind::Generic).spectral_ladder();
+        let bare = bare_qudit(qudit, levels);
+        bare.energies(ladder, levels).map_err(|error| {
             let index = qudit.index;
             let message = match error {
                 SpectrumError::MissingAnharmonicity => format!(
@@ -102,12 +97,8 @@ impl SystemModel {
 
     /// Report whether each transition has its own carrier at this level count.
     pub fn per_transition_carrier(&self, qudit: &PhysicalQudit, levels: usize) -> bool {
-        BareQudit {
-            frequency: qudit.frequency,
-            anharmonicity_hz: qudit.anharmonicity_hz,
-            levels,
-        }
-        .per_transition(self.kind.unwrap_or(ModelKind::Generic))
+        bare_qudit(qudit, levels)
+            .per_transition(self.kind.unwrap_or(ModelKind::Generic).spectral_ladder())
     }
 }
 
@@ -159,6 +150,7 @@ fn invalid_model(path: &str, message: String) -> SystemError {
         path: path.into(),
         kind: ProblemKind::Invalid,
         message,
+        value: None,
         fix: None,
     }])
 }

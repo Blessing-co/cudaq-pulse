@@ -7,9 +7,10 @@ use cudaq_pulse::{
     Argument, BuildError, BuildResult, CompileOptions, CompiledKernel, DriveCalibration, Expr,
     Gate, GateCalibration, NS, NumericType, Param, Target, US, compile, kernel,
     simulation::{
-        Complex64, CpuProgramOptions, SimOptions, SweepResult, simulate, simulate_for_gate_metrics,
-        simulate_sweep, simulate_sweep_for_gate_metrics,
+        Complex64, CpuProgramOptions, Dephasing, SimOptions, SweepResult, simulate,
+        simulate_for_gate_metrics, simulate_sweep, simulate_sweep_for_gate_metrics,
     },
+    system::QuantumSystem,
 };
 
 // [docs:t1_kernel]
@@ -320,8 +321,15 @@ fn transmons() -> Result<(), Box<dyn std::error::Error>> {
 
     // [docs:echo_fit]
     docs_snippets::region("echo_fit"); // docs:hide
-    let minus = compile(&detuned(&target, clock_ghz, true, -1.0)?, &compile_options)?;
-    let plus = compile(&detuned(&target, clock_ghz, true, 1.0)?, &compile_options)?;
+    let echo_target = QuantumSystem::from_spec("transmon_surface17")?.target()?;
+    let minus = compile(
+        &detuned(&echo_target, clock_ghz, true, -1.0)?,
+        &compile_options,
+    )?;
+    let plus = compile(
+        &detuned(&echo_target, clock_ghz, true, 1.0)?,
+        &compile_options,
+    )?;
     let echo_t2_us = |options: &SimOptions<'_>| -> Result<f64, cudaq_pulse::CompileError> {
         let populations = |kernel| {
             let arguments = waits
@@ -335,12 +343,17 @@ fn transmons() -> Result<(), Box<dyn std::error::Error>> {
         let contrast = minus.iter().zip(&plus).map(|(minus, plus)| minus - plus);
         Ok(fit_decay_us(&waits, contrast))
     };
-    let echo_options = SimOptions {
+    let ramsey_options = SimOptions {
         program: CpuProgramOptions {
-            t2_ns: &[t2_echo_ns],
-            ..options.program
+            level_counts: &[3],
+            ..CpuProgramOptions::default()
         },
-        ..options
+        dt_ns: options.dt_ns,
+        ..SimOptions::default()
+    };
+    let echo_options = SimOptions {
+        dephasing: Dephasing::HahnEcho,
+        ..ramsey_options
     };
     let two_level_echo = SimOptions {
         program: CpuProgramOptions {
@@ -349,7 +362,10 @@ fn transmons() -> Result<(), Box<dyn std::error::Error>> {
         },
         ..echo_options
     };
-    println!("default dephasing:     {:.1} µs", echo_t2_us(&options)?);
+    println!(
+        "default dephasing:     {:.1} µs",
+        echo_t2_us(&ramsey_options)?
+    );
     println!(
         "dephasing='t2_echo':   {:.1} µs",
         echo_t2_us(&echo_options)?

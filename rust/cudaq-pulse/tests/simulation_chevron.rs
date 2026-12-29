@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cudaq_pulse::{
-    Argument, BuildResult, CompileOptions, NS, Param, Target, compile, kernel,
+    Argument, BuildResult, CompileOptions, NS, Param, SweepResult, Target, compile, kernel,
     simulation::{CpuProgramOptions, SimOptions, simulate_sweep},
 };
 use serde::Deserialize;
@@ -51,6 +51,7 @@ fn scheduled_rabi_chevron_matches_python() {
     let kernel = chevron(&target).unwrap();
     let compiled = compile(&kernel, &CompileOptions::default()).unwrap();
     let shape = [fixture.amplitudes.len(), fixture.detunings_hz.len()];
+    assert!(SweepResult::from_members(Vec::new(), &shape).is_err());
 
     for case in fixture.cases {
         let arguments = fixture.amplitudes.iter().flat_map(|&amplitude| {
@@ -80,8 +81,12 @@ fn scheduled_rabi_chevron_matches_python() {
         )
         .unwrap();
         assert_eq!(sweep.shape(), shape);
-        assert_eq!(sweep.members().len(), case.density.len());
-        for (index, (actual, expected)) in sweep.members().iter().zip(case.density).enumerate() {
+        let shape = [shape[1], shape[0]];
+        let reshaped = SweepResult::from_members(sweep.members().to_vec(), &shape).unwrap();
+        assert_eq!(reshaped.shape(), shape);
+        assert_eq!(reshaped.get(&[1, 0]), sweep.members().get(shape[1]));
+        assert_eq!(reshaped.members().len(), case.density.len());
+        for (index, (actual, expected)) in reshaped.members().iter().zip(case.density).enumerate() {
             let actual = actual.density.density();
             assert_eq!(actual.len(), expected.len());
             for (cell, (actual, [real, imag])) in actual.iter().zip(expected).enumerate() {

@@ -119,9 +119,15 @@
         "reference_clock_ghz": null
       },
       "cost": {
+        "answer_bytes": 32,
+        "calls_per_shot": null,
         "compute_cycles": 73,
         "compute_ns": 292.0,
+        "function": "accumulate",
+        "link": "controller",
+        "max_latency_ns": 240.0,
         "op_count": 8,
+        "request_bytes": 32,
         "slack_ns": -52.0,
         "state_bytes": 40,
         "unrolled": false
@@ -384,9 +390,15 @@
         "reference_clock_ghz": null
       },
       "cost": {
+        "answer_bytes": 32,
+        "calls_per_shot": null,
         "compute_cycles": 28,
         "compute_ns": 112.0,
+        "function": "accumulate",
+        "link": "controller",
+        "max_latency_ns": 240.0,
         "op_count": 10,
+        "request_bytes": 32,
         "slack_ns": 128.0,
         "state_bytes": 40,
         "unrolled": true
@@ -647,6 +659,23 @@
       },
       "exceeded": [],
       "op_count": 3,
+      "processor_configuration": {
+        "clock_ghz": 0.25,
+        "cycles_per_op": {},
+        "dispatch_keys": {},
+        "fixed_cost_only": false,
+        "links": [
+          "controller"
+        ],
+        "max_bytes_per_shot": null,
+        "max_calls_per_shot": null,
+        "max_concurrent_calls": 2,
+        "max_ops_per_function": null,
+        "max_ops_total": null,
+        "max_state_bytes_per_function": null,
+        "max_state_bytes_total": null,
+        "unsupported": []
+      },
       "slack_ns": 60.0,
       "state_bytes": 24,
       "violations": []
@@ -768,6 +797,55 @@
         "readout_latency_cycles": 0,
         "reference_clock_ghz": null
       },
+      "diagnostic": {
+        "code": "controller_limit",
+        "exact_message": "the program does not fit the control system:\n  estimate computes for about 220 ns on processors[0] of controllers[0] (CheckedBoard) (55 cycles on its longest path), beyond its max_latency_ns=100: 120 ns over\n  processors[0] of controllers[0] (CheckedBoard): one shot makes 2 calls to it; it takes 1 (max_calls_per_shot): 1 calls over\n  processors[0] of controllers[0] (CheckedBoard): one shot's requests and answers to it take 128 bytes; it takes 127 (max_bytes_per_shot): 1 bytes over\n  processors[0] of controllers[0] (CheckedBoard): 2 calls compute on it at once; it computes 1 (max_concurrent_calls): 1 calls over\nController usage: over limits\ncontroller 0 (CheckedBoard), processor 0 at 0.25 GHz (links: controller)\n  in all: ops 3, state 24 B, calls per shot 2 / 1, bytes per shot 128 / 127, at once 2 / 1\n  function                           ops       state B     compute / budget calls\n  estimate                             3            24         220 / 100 ns     2\nLinks, per shot\n  link        calls     slots largest B   bytes\n  controller      2    2/64     32/1024     128",
+        "exceeded": [
+          {
+            "bound": 100.0,
+            "count": 1,
+            "cycle": null,
+            "limit": "max_latency_ns",
+            "line": null,
+            "unit": "ns",
+            "value": 220.0,
+            "where": "estimate"
+          },
+          {
+            "bound": 1,
+            "count": 1,
+            "cycle": null,
+            "limit": "max_calls_per_shot",
+            "line": null,
+            "unit": "calls",
+            "value": 2,
+            "where": "processors[0] of controllers[0] (CheckedBoard)"
+          },
+          {
+            "bound": 127,
+            "count": 1,
+            "cycle": null,
+            "limit": "max_bytes_per_shot",
+            "line": null,
+            "unit": "bytes",
+            "value": 128,
+            "where": "processors[0] of controllers[0] (CheckedBoard)"
+          },
+          {
+            "bound": 1,
+            "count": 1,
+            "cycle": null,
+            "limit": "max_concurrent_calls",
+            "line": null,
+            "unit": "calls",
+            "value": 2,
+            "where": "processors[0] of controllers[0] (CheckedBoard)"
+          }
+        ],
+        "kind": "ControllerLimitError",
+        "location": null,
+        "problems": []
+      },
       "exceeded": [
         {
           "limit": "max_latency_ns",
@@ -803,6 +881,26 @@
         }
       ],
       "op_count": 3,
+      "processor_configuration": {
+        "clock_ghz": 0.25,
+        "cycles_per_op": {
+          "add": 2,
+          "loop": 9
+        },
+        "dispatch_keys": {},
+        "fixed_cost_only": false,
+        "links": [
+          "controller"
+        ],
+        "max_bytes_per_shot": 127,
+        "max_calls_per_shot": 1,
+        "max_concurrent_calls": 1,
+        "max_ops_per_function": null,
+        "max_ops_total": null,
+        "max_state_bytes_per_function": null,
+        "max_state_bytes_total": null,
+        "unsupported": []
+      },
       "slack_ns": -120.0,
       "state_bytes": 24,
       "violations": [
@@ -1436,6 +1534,40 @@
     ],
     "slot_bytes": 31,
     "slots": 1,
+    "usage_records": [
+      {
+        "display": "ControllerUsage(controller=0, model='MixedBoard', processors=(ProcessorUsage(controller=0, index=0, processor=Processor(links=('controller',), clock_ghz=0.05, cycles_per_op=OpCycles(add=2, branch=4), unsupported=(<OpClass.LOOP: 'loop'>, <OpClass.MUL: 'mul'>, <OpClass.COMPARE: 'compare'>), max_ops_per_function=7, max_ops_total=9, max_state_bytes_per_function=35, max_state_bytes_total=39, max_calls_per_shot=1, max_bytes_per_shot=127, fixed_cost_only=True), clock_ghz=0.05, functions=(FunctionUsage(function='accumulate', link='controller', op_count=10, unrolled=True, state_bytes=40, request_bytes=32, answer_bytes=32, compute_cycles=20, compute_ns=400.0, max_latency_ns=240.0, calls_per_shot=1, cost=FunctionCost(name='accumulate', ops=OpCounts(add=10, mul=1, compare=1, branch=7), size=8, local_count=3, loop_count=1, helpers=('__main__.double',), violations=(), iteration_count=5, unrolled_size=10, _used={'add': 'accumulate line 26', 'mul': 'double line 19', 'compare': 'accumulate line 27', 'branch': 'accumulate line 27', 'loop': 'accumulate line 25'})), FunctionUsage(function='dynamic', link='controller', op_count=0, unrolled=False, state_bytes=16, request_bytes=32, answer_bytes=32, compute_cycles=0, compute_ns=0.0, max_latency_ns=240.0, calls_per_shot=1, cost=FunctionCost(name='dynamic', ops=OpCounts(), size=0, local_count=0, loop_count=0, helpers=(), violations=('dynamic line 36: a while loop (its trip count is not fixed)', 'dynamic line 38: a while loop (its trip count is not fixed)', 'dynamic line 40: a while loop (its trip count is not fixed)', 'dynamic line 42: a while loop (its trip count is not fixed)', 'dynamic line 44: a while loop (its trip count is not fixed)', 'dynamic line 46: a while loop (its trip count is not fixed)'), iteration_count=0, unrolled_size=0, _used={}))), op_count=10, state_bytes=56, calls_per_shot=2, bytes_per_shot=128, peak_concurrent_calls=2),))",
+        "processors": [
+          {
+            "configuration": {
+              "clock_ghz": 0.05,
+              "cycles_per_op": {
+                "add": 2,
+                "branch": 4
+              },
+              "dispatch_keys": {},
+              "fixed_cost_only": true,
+              "links": [
+                "controller"
+              ],
+              "max_bytes_per_shot": 127,
+              "max_calls_per_shot": 1,
+              "max_concurrent_calls": 1,
+              "max_ops_per_function": 7,
+              "max_ops_total": 9,
+              "max_state_bytes_per_function": 35,
+              "max_state_bytes_total": 39,
+              "unsupported": [
+                "loop",
+                "mul",
+                "compare"
+              ]
+            },
+            "display": "ProcessorUsage(controller=0, index=0, processor=Processor(links=('controller',), clock_ghz=0.05, cycles_per_op=OpCycles(add=2, branch=4), unsupported=(<OpClass.LOOP: 'loop'>, <OpClass.MUL: 'mul'>, <OpClass.COMPARE: 'compare'>), max_ops_per_function=7, max_ops_total=9, max_state_bytes_per_function=35, max_state_bytes_total=39, max_calls_per_shot=1, max_bytes_per_shot=127, fixed_cost_only=True), clock_ghz=0.05, functions=(FunctionUsage(function='accumulate', link='controller', op_count=10, unrolled=True, state_bytes=40, request_bytes=32, answer_bytes=32, compute_cycles=20, compute_ns=400.0, max_latency_ns=240.0, calls_per_shot=1, cost=FunctionCost(name='accumulate', ops=OpCounts(add=10, mul=1, compare=1, branch=7), size=8, local_count=3, loop_count=1, helpers=('__main__.double',), violations=(), iteration_count=5, unrolled_size=10, _used={'add': 'accumulate line 26', 'mul': 'double line 19', 'compare': 'accumulate line 27', 'branch': 'accumulate line 27', 'loop': 'accumulate line 25'})), FunctionUsage(function='dynamic', link='controller', op_count=0, unrolled=False, state_bytes=16, request_bytes=32, answer_bytes=32, compute_cycles=0, compute_ns=0.0, max_latency_ns=240.0, calls_per_shot=1, cost=FunctionCost(name='dynamic', ops=OpCounts(), size=0, local_count=0, loop_count=0, helpers=(), violations=('dynamic line 36: a while loop (its trip count is not fixed)', 'dynamic line 38: a while loop (its trip count is not fixed)', 'dynamic line 40: a while loop (its trip count is not fixed)', 'dynamic line 42: a while loop (its trip count is not fixed)', 'dynamic line 44: a while loop (its trip count is not fixed)', 'dynamic line 46: a while loop (its trip count is not fixed)'), iteration_count=0, unrolled_size=0, _used={}))), op_count=10, state_bytes=56, calls_per_shot=2, bytes_per_shot=128, peak_concurrent_calls=2)"
+          }
+        ]
+      }
+    ],
     "violations": [
       "link 'controller' holds 2 requests at once; it has 1 slots: 1 requests over",
       "link 'controller' carries a 32-byte message; its slots hold 31: 1 bytes over",
@@ -1500,6 +1632,235 @@
         "accumulate",
         "dynamic"
       ]
+    }
+  },
+  "source_only_lowering": {
+    "accepted_violations": [],
+    "code": "controller_limit",
+    "control_system": {
+      "controllers": [
+        {
+          "clock_ratio": [
+            1,
+            1
+          ],
+          "grid_cycles": 1,
+          "index": 0,
+          "limits": {
+            "alignment_tolerance_cycles": 0,
+            "clock_ghz": null,
+            "clock_skew_cycles": 0,
+            "cycles_per_timestep": 1,
+            "detector_recovery_cycles": 0,
+            "detectors": {},
+            "drive_lines": [],
+            "feedback_latency_cycles": 0,
+            "instruction_cycles": 1,
+            "max_condition_readouts": null,
+            "max_fine_delay_ns": 0.0,
+            "max_frequencies_per_line": null,
+            "max_frequency_offset_hz": null,
+            "max_line_instructions": {},
+            "max_pulses": null,
+            "max_slew_per_ns": null,
+            "min_idle_cycles": 0,
+            "model": "CostBoard",
+            "peer_latency_cycles": 0,
+            "processors": [
+              {
+                "clock_ghz": null,
+                "cycles_per_op": {},
+                "dispatch_keys": {},
+                "fixed_cost_only": true,
+                "links": [
+                  "controller"
+                ],
+                "max_bytes_per_shot": null,
+                "max_calls_per_shot": null,
+                "max_concurrent_calls": 1,
+                "max_ops_per_function": null,
+                "max_ops_total": null,
+                "max_state_bytes_per_function": null,
+                "max_state_bytes_total": null,
+                "unsupported": []
+              }
+            ],
+            "readout_lines": [],
+            "sample_rate_ghz": null,
+            "supports": null,
+            "supports_timeouts": true,
+            "version": null,
+            "waveform_memory": "per_line",
+            "waveform_memory_samples": null
+          },
+          "max_program_duration_cycles": null,
+          "min_spacing_cycles": 1,
+          "name": "controllers[0] (CostBoard)",
+          "persistent_tone_state": false,
+          "sample_rate": [
+            1,
+            1
+          ],
+          "samples_per_controller_cycle": [
+            1,
+            1
+          ]
+        }
+      ],
+      "drive_lanes": 4,
+      "line_owners": [],
+      "line_switch_penalty_cycles": 0,
+      "links": [
+        {
+          "bytes_per_ns": 0.0,
+          "controllers": null,
+          "dispatch_keys": {},
+          "feedback_ns": 0.0,
+          "fixed_ns": 0.0,
+          "id": 0,
+          "name": "controller",
+          "per_controller": false,
+          "slot_bytes": 1024,
+          "slots": 64
+        }
+      ],
+      "max_concurrent_drives": null,
+      "max_concurrent_readouts": null,
+      "native": {
+        "controllers": [],
+        "lines": [],
+        "links": [
+          [
+            0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            64,
+            1024,
+            false,
+            ""
+          ]
+        ],
+        "program_limits": []
+      },
+      "readout_lanes": 2,
+      "readout_latency_cycles": 0,
+      "reference_clock_ghz": null
+    },
+    "exact_message": "the program does not fit the control system:\n  source_only is not fixed-cost, which processors[0] of controllers[0] (CostBoard) runs only: source_only: its source is unavailable (no function definition in its source)\nController usage: over limits\ncontroller 0 (CostBoard), processor 0 at 2 GHz (links: controller)\n  in all: ops 0, state 16 B, calls per shot 1, bytes per shot 64, at once 1 / 1\n  function                           ops       state B     compute / budget calls\n  source_only                          0            16           0 / 100 ns     1\nLinks, per shot\n  link        calls     slots largest B   bytes\n  controller      1    1/64     32/1024      64",
+    "profile": {
+      "helpers": [],
+      "iteration_count": 0,
+      "local_count": 0,
+      "loop_count": 0,
+      "name": "source_only",
+      "ops": {
+        "add": 0,
+        "branch": 0,
+        "compare": 0,
+        "convert": 0,
+        "div": 0,
+        "exp": 0,
+        "load": 0,
+        "log": 0,
+        "mul": 0,
+        "popcount": 0,
+        "sqrt": 0,
+        "trig": 0
+      },
+      "runs_on_processor": false,
+      "size": 0,
+      "total": 0,
+      "unrolled_size": 0,
+      "uses": {},
+      "violations": [
+        "source_only: its source is unavailable (no function definition in its source)"
+      ]
+    },
+    "violations": [
+      "source_only is not fixed-cost, which processors[0] of controllers[0] (CostBoard) runs only: source_only: its source is unavailable (no function definition in its source)"
+    ]
+  },
+  "standalone_report": {
+    "display": "Controller usage: over limits\ncontroller 0 (MeasuredBoard), processor 0 at 0.25 GHz (links: controller)\n  in all: ops 0, state 0 B, calls per shot 0, bytes per shot 0, at once 0 / 2\nOff the processors: archive_trace, send_metrics\nLinks, per shot\n  link        calls     slots largest B   bytes\n  telemetry       6    4/2      48/64       256\nExceeds:\n  link 'telemetry' holds 4 requests at once; it has 2 slots: 2 requests over",
+    "empty_display": "Controller usage: within limits",
+    "exceeded": [
+      {
+        "limit": "slots",
+        "most": 2,
+        "over": 2,
+        "unit": "requests",
+        "value": 4,
+        "where": "link 'telemetry'"
+      }
+    ],
+    "within_limits": false,
+    "without_text": {
+      "display": "Controller usage: within limits\ncontroller 0 (MeasuredBoard), processor 0 at 0.25 GHz (links: controller)\n  in all: ops 0, state 0 B, calls per shot 0, bytes per shot 0, at once 0 / 2\nOff the processors: archive_trace, send_metrics\nLinks, per shot\n  link        calls     slots largest B   bytes\n  telemetry       6    4/2      48/64       256",
+      "within_limits": true
+    }
+  },
+  "standalone_without_clock": {
+    "cost": {
+      "answer_bytes": 25,
+      "calls_per_shot": null,
+      "compute_cycles": 1,
+      "compute_ns": null,
+      "function": "has_signal",
+      "link": 9,
+      "max_latency_ns": 85.0,
+      "op_count": 1,
+      "request_bytes": 32,
+      "slack_ns": null,
+      "state_bytes": 9,
+      "unrolled": false
+    },
+    "processor": {
+      "clock_ghz": null,
+      "cycles_per_op": {},
+      "dispatch_keys": {},
+      "fixed_cost_only": false,
+      "links": [
+        9
+      ],
+      "max_bytes_per_shot": null,
+      "max_calls_per_shot": null,
+      "max_concurrent_calls": 1,
+      "max_ops_per_function": null,
+      "max_ops_total": null,
+      "max_state_bytes_per_function": null,
+      "max_state_bytes_total": null,
+      "unsupported": []
+    },
+    "profile": {
+      "helpers": [],
+      "iteration_count": 0,
+      "local_count": 0,
+      "loop_count": 0,
+      "name": "has_signal",
+      "ops": {
+        "add": 0,
+        "branch": 0,
+        "compare": 1,
+        "convert": 0,
+        "div": 0,
+        "exp": 0,
+        "load": 0,
+        "log": 0,
+        "mul": 0,
+        "popcount": 0,
+        "sqrt": 0,
+        "trig": 0
+      },
+      "runs_on_processor": true,
+      "size": 1,
+      "total": 1,
+      "unrolled_size": 1,
+      "uses": {
+        "compare": "has_signal line 60"
+      },
+      "violations": []
     }
   }
 }

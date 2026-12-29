@@ -179,7 +179,7 @@ branches on it:
    wait 80
    branch !m0 end0
    set_freq ch0 5600000000
-   play ch0 w0 0.5
+   drive ch0 w0 0.5
    end0:
 
 .. toy-flow:: figures/toy_flow.json
@@ -312,15 +312,6 @@ to within one of its cycles. The sync is refused, with both ways out:
    they are meant to (1 without a shared reference_clock_ghz), more
    than its alignment_tolerance_cycles of 0; share a
    reference_clock_ghz between them, or raise its
-   alignment_tolerance_cycles to 1
-
-.. rust-output::
-
-   controllers[0]: the sync at 40 lines up the drive on line 0 with
-   the pulses of controllers[1], but they land within 1 of its
-   cycles of where they are meant to (1 without a shared
-   reference_clock_ghz), more than its alignment_tolerance_cycles
-   of 0; share a reference_clock_ghz between them, or raise its
    alignment_tolerance_cycles to 1
 
 With the QPU's clock
@@ -586,11 +577,11 @@ feedline:
    poll L0 a3
    branch !a3 end0
    set_freq ch1 5000000000
-   play ch1 w1 0.5
+   drive ch1 w1 0.5
    end0:
    branch a3.ok end1
    set_freq ch2 5300000000
-   play ch2 w1 0.5
+   drive ch2 w1 0.5
    end1:
 
 What to notice:
@@ -700,14 +691,14 @@ then print each controller's listing:
    poll L0 a3
    branch a3.ok end1
    set_freq ch1 5300000000
-   play ch1 w1 0.5
+   drive ch1 w1 0.5
    end1:
    ; controller 1
    wait 88
    poll L0 a3
    branch !a3 end0
    set_freq ch0 5600000000
-   play ch0 w0 0.5
+   drive ch0 w0 0.5
    end0:
 
 What to notice:
@@ -765,8 +756,8 @@ An amplitude sweep compiles once, with a ``float`` argument:
 .. code-block:: text
    :class: output
 
-   play ch0 w0 0.2
-   play ch0 w0 0.4
+   drive ch0 w0 0.2
+   drive ch0 w0 0.4
 
 .. rust-output::
 

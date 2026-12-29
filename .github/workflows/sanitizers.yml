@@ -3,9 +3,11 @@
 
 # cudaq-pulse's C++ (dialects, passes, bindings and the cuDensityMat runtime,
 # the last against its host fake) built with sanitizers. The prebuilt MLIR
-# toolchain is not instrumented. address+undefined runs the lit suite, the
-# runtime host test and a short check of the Python bindings; thread runs
-# the runtime host test, whose runs evolve concurrently. All of
+# toolchain is uninstrumented apart from MLIR's storage uniquer in the
+# thread-sanitized build. address+undefined runs the lit suite, the runtime
+# host test and a short check of the Python bindings. The thread job exercises
+# the concurrent runtime host and C API tests and, for Rust and native
+# changes, Rust context and module ownership. All of
 # address+undefined blocks a merge; the thread row is informational.
 #
 # The Python suite but its slow tests runs under address+undefined in a job
@@ -46,13 +48,15 @@ env:
 jobs:
   # Which jobs the change needs (tools/ci-changes.py): the sanitizers run for
   # a change that can reach the compiler, the runtime or the Python suite
-  # they run, not for one to the pages alone.
+  # they run, or for Rust ownership. A pages-only change skips the job.
   changes:
     name: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
+      native: ${{ steps.kind.outputs.native }}
       python: ${{ steps.kind.outputs.python }}
+      rust: ${{ steps.kind.outputs.rust }}
     steps:
       # actions/checkout sometimes takes 7 to 9 minutes for what is
       # otherwise 1 to 20 seconds. The first attempt stops after 3 minutes
@@ -79,12 +83,22 @@ jobs:
   # run of this check means the sanitizers were not needed, unless the run
   # was cancelled.
   sanitizers:
+    concurrency:
+      group: >-
+        ${{ github.base_ref == 'staging/rust-frontend'
+        && 'pulse-rust-staging-native-4'
+        || format('sanitizers-sanitizers-{0}-{1}-{2}',
+          github.run_id, github.run_attempt, strategy.job-index || 0) }}
+      queue: max
     name: sanitizers (${{ matrix.name }})
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python != 'false') }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python != 'false' || needs.changes.outputs.native != 'false' || needs.changes.outputs.rust != 'false') }}
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     continue-on-error: ${{ matrix.sanitizers == 'thread' }}
+    env:
+      RUST_TSAN_TOOLCHAIN: nightly-2026-12-27
+      RUST_TSAN_TARGET: x86_64-unknown-linux-gnu
     strategy:
       fail-fast: false
       matrix:
@@ -107,35 +121,185 @@ jobs:
       - name: The classifier succeeded and answered
         env:
           NEEDS: ${{ toJSON(needs) }}
-        run: python3 tools/ci-ok.py classifier python
+        run: python3 tools/ci-ok.py classifier python native rust
+      # Keep the named address+undefined check present for Rust-only changes.
+      # That row verifies the classifier without building on those changes.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: needs.changes.outputs.python == 'true' || matrix.sanitizers == 'thread'
         with:
           python-version: "3.12"
       - run: uv sync --locked
+        if: needs.changes.outputs.python == 'true' || matrix.sanitizers == 'thread'
       - uses: ./.github/actions/mlir-toolchain
+        if: needs.changes.outputs.python == 'true' || matrix.sanitizers == 'thread'
+
+      - name: Select the shared LLVM ThreadSanitizer runtime
+        if: matrix.sanitizers == 'thread' && needs.changes.outputs.rust == 'true'
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_TSAN_TOOLCHAIN" --profile minimal \
+            --component rust-src --no-self-update
+          rustc +"$RUST_TSAN_TOOLCHAIN" -vV | tee "$RUNNER_TEMP/rust-tsan-version.txt"
+          major="$(sed -nE 's/^LLVM version: ([0-9]+)\..*/\1/p' "$RUNNER_TEMP/rust-tsan-version.txt")"
+          [[ "$major" =~ ^[0-9]+$ ]]
+          clang="clang-$major"
+          compiler_rt="libclang-rt-$major-dev"
+          find_runtime() {
+            local compiler="$1" name path
+            for name in libclang_rt.tsan-x86_64.so libclang_rt.tsan.so; do
+              path="$("$compiler" --print-file-name="$name")"
+              if [[ -f "$path" ]]; then
+                printf '%s\n' "$path"
+                return
+              fi
+            done
+            return 1
+          }
+          if ! command -v "$clang" >/dev/null || ! command -v "clang++-$major" >/dev/null ||
+             ! find_runtime "$clang" >/dev/null; then
+            if ! apt-cache show "$clang" >/dev/null 2>&1 ||
+               ! apt-cache show "$compiler_rt" >/dev/null 2>&1; then
+              llvm_key="$RUNNER_TEMP/llvm-snapshot.gpg.key"
+              curl --fail --silent --show-error --location --retry 3 \
+                https://apt.llvm.org/llvm-snapshot.gpg.key -o "$llvm_key"
+              fingerprint="$(gpg --batch --show-keys --with-colons "$llvm_key" |
+                awk -F: '$1 == "fpr" && !seen++ { print $10 }')" # codespell:ignore fpr
+              test "$fingerprint" = 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
+              gpg --batch --dearmor --output "$RUNNER_TEMP/cudaq-pulse-llvm.gpg" "$llvm_key"
+              sudo install -m 0644 "$RUNNER_TEMP/cudaq-pulse-llvm.gpg" \
+                /usr/share/keyrings/cudaq-pulse-llvm.gpg
+              printf '%s\n' "deb [signed-by=/usr/share/keyrings/cudaq-pulse-llvm.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-$major main" |
+                sudo tee /etc/apt/sources.list.d/cudaq-pulse-llvm.list >/dev/null
+            fi
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y "$clang" "$compiler_rt"
+          fi
+          cc="$(command -v "$clang")"
+          cxx="$(command -v "clang++-$major")"
+          "$cc" --version
+          runtime="$(find_runtime "$cc")"
+          runtime_dir="$(dirname "$runtime")"
+          runtime="$(realpath -e "$runtime")"
+          test "$runtime" = "$(realpath -e "$(find_runtime "$cxx")")"
+          soname="$(readelf -d "$runtime" | awk -F'[][]' '/SONAME/ { print $2 }')"
+          [[ "$soname" =~ ^libclang_rt\.tsan(-x86_64)?\.so$ ]]
+          {
+            printf 'CC=%s\nCXX=%s\n' "$cc" "$cxx"
+            printf 'LLVM_TSAN_RUNTIME=%s\nLLVM_TSAN_SONAME=%s\n' "$runtime" "$soname"
+            printf 'LD_LIBRARY_PATH=%s:%s%s\n' "$runtime_dir" "$GITHUB_WORKSPACE/build/san/core/capi" "${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            printf 'RUSTFLAGS=-Zsanitizer=thread -Zexternal-clangrt -Clinker=%s -Clink-arg=-fsanitize=thread -Clink-arg=-shared-libsan -Cforce-frame-pointers=yes\n' "$cc"
+          } >> "$GITHUB_ENV"
+
+      # The prebuilt StorageUniquer publishes new shards with atomics that
+      # TSan cannot see. The allocator and pthread intercepts otherwise report
+      # a race when a second compiler first locks a published shard.
+      - name: Instrument MLIR storage publication for TSan
+        if: matrix.sanitizers == 'thread'
+        run: |
+          set -euo pipefail
+          prefix="$(python3 tools/fetch-mlir-toolchain.py --print-prefix)"
+          archive="$prefix/lib/libMLIRSupport.a"
+          source="$RUNNER_TEMP/StorageUniquer.cpp"
+          object="$RUNNER_TEMP/StorageUniquer.cpp.o"
+          version="$(python3 -c 'import json; print(json.load(open("tools/mlir-toolchain.lock.json"))["llvm_version"])')"
+          test "$version" = 22.1.8
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-$version/mlir/lib/Support/StorageUniquer.cpp" \
+            -o "$source"
+          test "$(git hash-object "$source")" = 2e9b17e1e1c76cd9d990a1b2c75b4443c59ef8a3
+          "${CXX:-c++}" -std=c++17 -O2 -g -DNDEBUG -fPIC -fno-exceptions -fno-rtti \
+            -fsanitize=thread -I"$prefix/include" -c "$source" -o "$object"
+          nm -u "$object" > "$RUNNER_TEMP/uniquer-symbols.txt"
+          grep '__tsan_atomic64_load' "$RUNNER_TEMP/uniquer-symbols.txt"
+          grep '__tsan_atomic64_compare_exchange' "$RUNNER_TEMP/uniquer-symbols.txt"
+          ar t "$archive" > "$RUNNER_TEMP/uniquer-archive.txt"
+          test "$(grep -xc StorageUniquer.cpp.o "$RUNNER_TEMP/uniquer-archive.txt")" = 1
+          ar rcs "$archive" "$object"
 
       # The runner kernel randomizes mmap with 32 bits, which leaves the
       # sanitizer runtimes no room for their shadow memory.
       - name: Narrow mmap randomization
+        if: needs.changes.outputs.python == 'true' || matrix.sanitizers == 'thread'
         run: sudo sysctl -w vm.mmap_rnd_bits=28
 
       - name: Configure
-        run: >
-          uv run --no-sync cmake -S . -B build/san -G Ninja
-          -DCMAKE_BUILD_TYPE=RelWithDebInfo
-          -DCUDAQ_PULSE_BUILD_TESTS=ON
-          -DCUDAQ_PULSE_BUILD_CAPI=ON
-          "-DCUDAQ_PULSE_SANITIZERS=${{ matrix.sanitizers }}"
-          -DPython3_EXECUTABLE="$PWD/.venv/bin/python"
+        if: needs.changes.outputs.python == 'true' || matrix.sanitizers == 'thread'
+        env:
+          SANITIZERS: ${{ matrix.sanitizers }}
+        run: |
+          extra_flags=()
+          if [[ -n "${LLVM_TSAN_RUNTIME:-}" ]]; then
+            extra_flags=(
+              -DCMAKE_C_COMPILER="$CC"
+              -DCMAKE_CXX_COMPILER="$CXX"
+              -DCMAKE_EXE_LINKER_FLAGS=-shared-libsan
+              -DCMAKE_SHARED_LINKER_FLAGS=-shared-libsan
+              -DCMAKE_MODULE_LINKER_FLAGS=-shared-libsan
+            )
+          fi
+          uv run --no-sync cmake -S . -B build/san -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCUDAQ_PULSE_BUILD_TESTS=ON \
+            -DCUDAQ_PULSE_BUILD_CAPI=ON \
+            "-DCUDAQ_PULSE_SANITIZERS=$SANITIZERS" \
+            -DPython3_EXECUTABLE="$PWD/.venv/bin/python" \
+            "${extra_flags[@]}"
 
       - name: cuDensityMat runtime host test
+        if: needs.changes.outputs.python == 'true' || matrix.sanitizers == 'thread'
         run: uv run --no-sync cmake --build build/san --target check-pulse-runtime
 
       - name: C API
+        if: needs.changes.outputs.python == 'true' || matrix.sanitizers == 'thread'
         run: uv run --no-sync cmake --build build/san --target check-pulse-capi
 
+      - name: Check Rust context and module ownership under TSan
+        if: matrix.sanitizers == 'thread' && needs.changes.outputs.rust == 'true'
+        timeout-minutes: 15
+        working-directory: rust
+        env:
+          CUDAQ_PULSE_BUILD_DIR: ${{ github.workspace }}/build/san
+        run: |
+          set -euo pipefail
+          artifacts="$RUNNER_TEMP/rust-tsan-artifacts.jsonl"
+          # Instrument the target standard library and leave host build tools
+          # uninstrumented. The C API and Rust share Clang's dynamic runtime.
+          cargo +"$RUST_TSAN_TOOLCHAIN" test -Zbuild-std --locked --no-default-features \
+            --target "$RUST_TSAN_TARGET" --jobs 2 -p cudaq-pulse --test module \
+            --no-run --message-format=json > "$artifacts"
+          test_binary="$(python3 - "$artifacts" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          records = (json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines())
+          executables = [
+              row['executable'] for row in records
+              if row.get('executable') and row['target']['name'] == 'module'
+              and row['target']['kind'] == ['test']
+          ]
+          if len(executables) != 1:
+              raise SystemExit(f'Expected one Rust module test executable, found {executables}')
+          print(executables[0])
+          PY
+          )"
+          readelf -d "$test_binary" | grep 'Shared library: \[libcudaq_pulse_c\.so'
+          for binary in "$CUDAQ_PULSE_BUILD_DIR/core/capi/libcudaq_pulse_c.so" "$test_binary"; do
+            readelf -d "$binary" | grep -F "Shared library: [$LLVM_TSAN_SONAME]"
+            nm --dynamic --undefined-only "$binary" | grep '__tsan_func_entry'
+            nm --defined-only "$binary" | awk '$NF == "__tsan_init" { print; found = 1 } END { exit found }'
+            dependencies="$(ldd "$binary")"
+            printf '%s\n' "$dependencies"
+            mapfile -t runtimes < <(printf '%s\n' "$dependencies" |
+              awk '$1 ~ /^(libclang_rt\.tsan[-.]|libtsan\.so)/ && $2 == "=>" { print $3 }')
+            test "${#runtimes[@]}" = 1
+            test "$(realpath -e "${runtimes[0]}")" = "$LLVM_TSAN_RUNTIME"
+          done
+          "$test_binary" --list
+          "$test_binary" --test-threads=1
+
       - name: lit
-        if: matrix.sanitizers != 'thread'
+        if: matrix.sanitizers != 'thread' && needs.changes.outputs.python == 'true'
         run: uv run --no-sync cmake --build build/san --target check-pulse-mlir
 
       # The bindings under the sanitizers, in a few tests that block a merge
@@ -154,7 +318,7 @@ jobs:
       # them. Output is captured at the Python level only, so a sanitizer or
       # LLVM report that aborts the process reaches the log.
       - name: Python binding smoke check
-        if: matrix.sanitizers != 'thread'
+        if: matrix.sanitizers != 'thread' && needs.changes.outputs.python == 'true'
         timeout-minutes: 15
         env:
           PYTEST_ADDOPTS: --durations=10

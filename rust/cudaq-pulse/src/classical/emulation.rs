@@ -7,7 +7,9 @@
 
 use std::{
     collections::BTreeMap,
+    convert::Infallible,
     fmt,
+    path::Path,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -15,19 +17,47 @@ use serde::Deserialize;
 
 use crate::{
     ClassicalIqCall, Error, Module, Scheduled,
+    classical::base_name,
     export::{CallManifest, ControllerCall, ExportOptions, ManifestFunction},
-    formatting::{PythonFloat, PythonGeneral},
+    formatting::{PythonFloat, PythonGeneral, PythonString},
     simulation::{ClassicalHandler, ClassicalStop, Measurement, Sampler},
     wire::{Part, Request, Response, Schema, Value},
 };
 
+mod display;
 mod numpy;
 mod udp;
 
 pub use numpy::NumpyEmulationRandom;
 pub use udp::{UdpChannel, UdpHandler, UdpServer, serve_udp};
 
-const NOT_READY: i32 = 4;
+pub(crate) const NOT_READY: i32 = 4;
+
+/// Channel for the CUDA-Q Realtime host-library interoperation entry point.
+#[derive(Debug)]
+#[doc = include_str!("../python_links/classical/emulation/RealtimeChannel.md")]
+pub struct RealtimeChannel {
+    _unavailable: Infallible,
+}
+
+impl RealtimeChannel {
+    /// Report that this interoperation is unavailable. Use [`InProcess`] or [`UdpChannel`].
+    pub fn new(_library: impl AsRef<Path>) -> Result<Self, Error> {
+        Err(Error::UnsupportedFeature(concat!(
+            "a channel through the CUDA-Q Realtime host library is not available yet; ",
+            "emulate with InProcess (wire.native handlers run compiled code) or UdpChannel"
+        )))
+    }
+}
+
+/// Report that exporting CUDA-Q device calls is unavailable. Use the emulator export instead.
+#[doc = include_str!("../python_links/classical/emulation/device_call_text.md")]
+pub fn device_call_text(_program: &Scheduled) -> Result<String, Error> {
+    Err(Error::UnsupportedFeature(concat!(
+        "exporting calls as CUDA-Q cc.device_call operations is not available yet; ",
+        "use ScheduledKernel.export_to_emulator(), whose manifest lists every call"
+    )))
+}
 
 /// The delay for one direction of a classical link.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -232,6 +262,7 @@ impl EmulationResult {
     }
 
     /// Calls made by all shots per second of wall-clock time.
+    #[doc = include_str!("../python_links/classical/emulation/EmulationResult/calls_per_second.md")]
     pub fn calls_per_second(&self) -> f64 {
         if self.wall_s > 0.0 {
             self.calls.iter().map(Vec::len).sum::<usize>() as f64 / self.wall_s
@@ -251,10 +282,12 @@ pub struct ChannelReply {
 }
 
 /// Exchange wire requests and answers with a classical service.
+#[doc = include_str!("../python_links/classical/emulation/Channel.md")]
 pub trait Channel {
     /// Send the encoded request described by `function` and `schema` and return its response.
     ///
-    /// `history` contains calls already completed on the current shot.
+    /// `history` contains earlier calls on the current shot in submission order,
+    /// including calls whose answers the program discards.
     fn call(
         &mut self,
         function: &ManifestFunction,
@@ -264,10 +297,28 @@ pub trait Channel {
     ) -> Result<ChannelReply, Error>;
 }
 
+/// An in-process callback that receives decoded arguments and earlier calls on its shot.
+pub type CallHandlerWithHistory<'a> =
+    dyn Fn(&[Value], &[CallTrace]) -> Result<Vec<Value>, Error> + 'a;
+
+/// Register a shot-history callback by exact compiled name or unspecialized name.
+#[derive(Clone, Copy)]
+pub struct ClassicalHandlerWithHistory<'a> {
+    /// The callback's classical function name.
+    pub function: &'a str,
+    /// The callback, returning values in the function's declared wire order.
+    pub handle: &'a CallHandlerWithHistory<'a>,
+}
+
+enum InProcessHandler<'a> {
+    Plain(&'a crate::simulation::CallHandler<'a>),
+    WithHistory(&'a CallHandlerWithHistory<'a>),
+}
+
 /// A channel that runs named Rust callbacks in this process.
 #[doc = include_str!("../python_links/classical/emulation/InProcess.md")]
 pub struct InProcess<'a> {
-    handlers: BTreeMap<&'a str, &'a crate::simulation::CallHandler<'a>>,
+    handlers: BTreeMap<&'a str, InProcessHandler<'a>>,
 }
 
 impl fmt::Display for InProcess<'_> {
@@ -282,21 +333,48 @@ impl fmt::Display for InProcess<'_> {
 
 impl<'a> InProcess<'a> {
     /// Bind named callback handlers to an in-process channel.
+    /// A compiled function first uses its exact name, then its unspecialized name.
     ///
     /// # Errors
     ///
     /// Returns an error if a handler name is empty or appears more than once.
     pub fn new(handlers: &[ClassicalHandler<'a>]) -> Result<Self, Error> {
+        Self::new_with_history(handlers, &[])
+    }
+
+    /// Bind callbacks that can also read the earlier calls on their current shot.
+    ///
+    /// History handlers take precedence over ordinary handlers. Within either
+    /// group an exact compiled name takes precedence over an unspecialized name.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a handler name is empty or repeated across the supplied registrations.
+    pub fn new_with_history(
+        handlers: &[ClassicalHandler<'a>],
+        history_handlers: &[ClassicalHandlerWithHistory<'a>],
+    ) -> Result<Self, Error> {
+        let ordinary = handlers
+            .iter()
+            .map(|handler| (handler.function, InProcessHandler::Plain(handler.handle)));
+        let with_history = history_handlers.iter().map(|handler| {
+            (
+                handler.function,
+                InProcessHandler::WithHistory(handler.handle),
+            )
+        });
         let mut by_name = BTreeMap::new();
-        for handler in handlers {
-            if handler.function.is_empty()
-                || by_name.insert(handler.function, handler.handle).is_some()
-            {
+        for (name, handler) in ordinary.chain(with_history) {
+            if name.is_empty() || by_name.insert(name, handler).is_some() {
                 return Err(invalid("handler names must be nonempty and distinct"));
             }
         }
         Ok(Self { handlers: by_name })
     }
+
+    /// Close the channel. Local handlers remain callable because they run in this process.
+    #[doc = include_str!("../python_links/classical/emulation/InProcess/close.md")]
+    pub fn close(&mut self) {}
 }
 
 impl Channel for InProcess<'_> {
@@ -305,15 +383,24 @@ impl Channel for InProcess<'_> {
         function: &ManifestFunction,
         schema: &Schema,
         request: &[u8],
-        _history: &[CallTrace],
+        history: &[CallTrace],
     ) -> Result<ChannelReply, Error> {
-        let handler = self.handlers.get(function.name.as_str()).ok_or_else(|| {
-            Error::ClassicalExecution(format!("no service for {:?}", function.name))
-        })?;
+        let name = function.name.as_str();
+        let exact = self.handlers.get(name);
+        let base = self.handlers.get(base_name(name));
+        let handler = match (exact, base) {
+            (Some(InProcessHandler::WithHistory(_)), _) => exact,
+            (_, Some(InProcessHandler::WithHistory(_))) => base,
+            _ => exact.or(base),
+        }
+        .ok_or_else(|| Error::NotFound(format!("no service for {}", PythonString(name))))?;
         let request = Request::decode(request, Some(function.dispatch_key))?;
         let inputs = schema.unpack(Part::Arguments, request.payload)?;
         let start = Instant::now();
-        let answer = handler(&inputs);
+        let answer = match handler {
+            InProcessHandler::Plain(handle) => handle(&inputs),
+            InProcessHandler::WithHistory(handle) => handle(&inputs, history),
+        };
         let service_ns = start.elapsed().as_secs_f64() * 1e9;
         let (status, payload) = match answer {
             Ok(answer) => {
@@ -639,20 +726,22 @@ impl Run<'_, '_> {
         let reply = self.channel.call(function, &schema, &request, traces)?;
         let response = Response::decode(&reply.bytes)?;
         if response.request_id != self.request_id {
-            return Err(Error::ClassicalExecution(format!(
-                "{:?} sent request {} and got the answer to request {}",
-                call.function, self.request_id, response.request_id
-            )));
+            return Err(Error::ClassicalResponseMismatch {
+                function: call.function,
+                request_id: self.request_id,
+                response_id: response.request_id,
+            });
         }
         let ready = response.status == 0;
         if !ready
             && (response.status != NOT_READY
                 || !super::qec::is_decoder_dispatch_key(function.dispatch_key))
         {
-            return Err(Error::ClassicalExecution(format!(
-                "{:?} answered request {} with status {}",
-                call.function, response.request_id, response.status
-            )));
+            return Err(Error::ClassicalHostFailure {
+                function: call.function,
+                request_id: response.request_id,
+                status: response.status,
+            });
         }
         self.request_id = self
             .request_id
@@ -675,10 +764,10 @@ impl Run<'_, '_> {
         let waited = call.timing.taken_ns.is_some();
         let timeout = call.timing.timeout_ns.is_some();
         if waited && !ready && !timeout {
-            return Err(Error::ClassicalExecution(format!(
-                "decoder call {:?} answered request {} with NOT_READY and has no timeout",
-                call.function, response.request_id
-            )));
+            return Err(Error::DecoderNotReadyWithoutTimeout {
+                function: call.function,
+                request_id: response.request_id,
+            });
         }
         let answer = if ready {
             schema.unpack(Part::Results, response.payload)?

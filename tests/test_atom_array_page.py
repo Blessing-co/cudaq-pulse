@@ -40,10 +40,10 @@ def test_the_page_runs_and_prints_what_it_shows(tmp_path, monkeypatch):
 
 
 def test_rust_guide_fixture_matches_the_python_systems():
-    from tests.parity.make_neutral_atom_guides_golden import FIXTURE, fixture
+    from tests.parity.make_neutral_atom_guides_golden import GOLDEN, fixture
 
     actual = json.loads(json.dumps(fixture()))
-    assert actual == json.loads(FIXTURE.read_text(encoding="utf-8"))
+    assert actual == json.loads(GOLDEN.read_text(encoding="utf-8"))
 
 
 @pytest.mark.level0

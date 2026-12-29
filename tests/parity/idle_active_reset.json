@@ -1,4 +1,165 @@
 {
+  "filled_window": {
+    "qudit": 0,
+    "start_cycles": 40,
+    "end_cycles": 2040,
+    "filled": true,
+    "result": "filled by active_reset()",
+    "diagnostic": "NotPlainError"
+  },
+  "short_window": {
+    "qudit": 0,
+    "start_cycles": 40,
+    "end_cycles": 160,
+    "filled": false,
+    "result": "left alone: active_reset() takes 240 cycles here, 120 more than the window",
+    "diagnostic": "LeftAloneError"
+  },
+  "busy_readout_window": {
+    "qudit": 0,
+    "start_cycles": 40,
+    "end_cycles": 2040,
+    "filled": false,
+    "result": "left alone: active_reset() uses the qudit's readout line, which is not free when the window begins (a sync of the kernel holds it, the qudit's own readout, or the time the controller takes to act on one)",
+    "diagnostic": "LeftAloneError"
+  },
+  "authored_readout": {
+    "errors": {
+      "absent": {
+        "code": "unsupported_construct",
+        "message": "idle replacement: fill active_reset() fetches a readout line the kernel does not hold (fetch the qudit's readout line in the kernel, before the window); in this version a fill plays on its own qudit's drive line and readout line and nothing else"
+      },
+      "late": {
+        "code": "unsupported_construct",
+        "message": "idle replacement: fill active_reset() fetches a readout line the kernel does not hold (fetch the qudit's readout line in the kernel, before the window); in this version a fill plays on its own qudit's drive line and readout line and nothing else"
+      }
+    },
+    "unused": {
+      "qudit": 0,
+      "start_cycles": 40,
+      "end_cycles": 2040,
+      "filled": false,
+      "result": "left alone: active_reset() uses a line that reset_host_authored_fetch() fetches and never uses, so the program without the fill does not have it (a sync of that line with the qudit's drive line in the kernel, before the window, is enough)"
+    }
+  },
+  "controller_budget": {
+    "system": {
+      "format": "cudaq-pulse.system/1",
+      "name": "idle reset reference",
+      "model": {
+        "kind": "oscillator",
+        "levels": {
+          "0": 2,
+          "1": 2
+        }
+      },
+      "attribution": "",
+      "qudits": [
+        {
+          "index": 0,
+          "frequency_hz": 5000000000.0,
+          "anharmonicity_hz": null,
+          "t1_us": 0.0,
+          "t2_star_us": 0.0,
+          "label": "",
+          "drive": {
+            "kind": "microwave",
+            "amplitude_scale_rad_per_ns": 0.7853981633974483
+          },
+          "readout": null,
+          "t2_echo_us": null,
+          "thermal_population": 0.0
+        },
+        {
+          "index": 1,
+          "frequency_hz": 5100000000.0,
+          "anharmonicity_hz": null,
+          "t1_us": 0.0,
+          "t2_star_us": 0.0,
+          "label": "",
+          "drive": {
+            "kind": "microwave",
+            "amplitude_scale_rad_per_ns": 0.7853981633974483
+          },
+          "readout": null,
+          "t2_echo_us": null,
+          "thermal_population": 0.0
+        }
+      ],
+      "couplings": [],
+      "residual_zz": [],
+      "layout": [
+        0,
+        1
+      ],
+      "clock_ghz": 2.0,
+      "control_system": {
+        "controllers": [
+          {
+            "clock_ghz": 2.0,
+            "cycles_per_timestep": 1,
+            "instruction_cycles": 1,
+            "min_idle_cycles": 0,
+            "sample_rate_ghz": null,
+            "waveform_memory_samples": null,
+            "max_frequencies_per_line": null,
+            "detectors": {},
+            "detector_recovery_cycles": 0,
+            "feedback_latency_cycles": 0,
+            "max_pulses": 5,
+            "max_fine_delay_ns": 0.0,
+            "alignment_tolerance_cycles": 0,
+            "supports_timeouts": true,
+            "drive_lines": [
+              0,
+              1
+            ],
+            "readout_lines": [
+              0,
+              1
+            ],
+            "clock_skew_cycles": 0,
+            "supports": null,
+            "backend": null,
+            "model": null,
+            "version": null
+          }
+        ],
+        "links": {},
+        "max_concurrent_drives": null,
+        "max_concurrent_readouts": null,
+        "line_switch_penalty_cycles": 0
+      }
+    },
+    "window": {
+      "qudit": 0,
+      "start_cycles": 40,
+      "end_cycles": 2040,
+      "filled": false,
+      "result": "left alone: with active_reset() at the window's start, where its length is read, the program does not fit the control system"
+    }
+  },
+  "readout_only": {
+    "window": {
+      "qudit": 0,
+      "start_cycles": 40,
+      "end_cycles": 2040,
+      "filled": true,
+      "result": "filled by read_only()"
+    },
+    "readouts": [
+      [
+        0,
+        40,
+        240
+      ],
+      [
+        0,
+        2080,
+        2280
+      ]
+    ]
+  },
   "pulses": [
     [
       "drive",

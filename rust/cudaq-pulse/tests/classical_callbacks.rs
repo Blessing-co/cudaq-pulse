@@ -6,12 +6,154 @@ use std::{cell::Cell, collections::BTreeMap, f64::consts::PI};
 use cudaq_pulse::{
     Argument, BuildResult, ClassicalAnswer, ClassicalArgument, ClassicalFunction, ClassicalType,
     CompileOptions, Error, ExitWhen, Expr, LoopExit, LoopMode, Param, Schedule, Scheduled, Target,
+    classical::HostFunction,
     compile,
     export::{ControllerProgram, ExportOptions},
     kernel,
     simulation::{ClassicalHandler, CpuProgramOptions, ReadoutAssignment, SimOptions, simulate},
+    system::QuantumSystem,
     wire::Value,
 };
+
+#[test]
+fn public_classical_declarations_and_cpu_handlers_match_python()
+-> Result<(), Box<dyn std::error::Error>> {
+    #[kernel]
+    fn scheduled(
+        local: &ClassicalFunction,
+        remote: &ClassicalFunction,
+        argument: f64,
+    ) -> BuildResult<()> {
+        let mut local_call =
+            submit_classical(local, &[ClassicalArgument::Numbers(&[argument.into()])])?;
+        let reply = wait_classical(&mut local_call, None)?;
+        let [ClassicalAnswer::Number(value)] = reply.answers.as_slice() else {
+            panic!("the host callback returns a scalar")
+        };
+        let mut remote_call = submit_classical(
+            remote,
+            &[ClassicalArgument::Numbers(std::slice::from_ref(value))],
+        )?;
+        wait_classical(&mut remote_call, None)?;
+        let mut line = drive_line(&qudit(0)?)?;
+        drive(&mut line, square(20, 0.25)?)
+    }
+
+    fn scalar(fields: &[Value]) -> f64 {
+        if let [Value::F64(values)] = fields
+            && let [value] = values.as_slice()
+        {
+            return *value;
+        }
+        panic!("expected one f64 wire value, got {fields:?}");
+    }
+
+    let reference: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/classical_declaration_options.json"
+    ))?;
+    let case = &reference["public_declarations"];
+    let system = QuantumSystem::from_dict(&reference["system"])?;
+    let target = system.target()?;
+    let controls = system.control_configuration().unwrap();
+    let declaration = |options: &serde_json::Value| {
+        let mut function = ClassicalFunction::new(
+            options["name"].as_str().unwrap(),
+            options["max_latency_ns"].as_f64().unwrap(),
+        );
+        function.minimum_ns = options["min_latency_ns"].as_f64().unwrap_or(0.0);
+        function.nominal_ns = options["nominal_latency_ns"]
+            .as_f64()
+            .unwrap_or(function.maximum_ns);
+        function.link = controls
+            .link_index(options["link"].as_str().unwrap())
+            .unwrap();
+        function.args = vec![ClassicalType::F64];
+        function.results = vec![ClassicalType::F64];
+        function
+    };
+
+    let invocations = Cell::new(0);
+    let local = HostFunction::new(declaration(&case["host_options"]), |input: f64| {
+        invocations.set(invocations.get() + 1);
+        input + 0.5
+    });
+    let remote = declaration(&case["external_options"]);
+    let argument = case["argument"].as_f64().unwrap();
+    let expected = case["host_answer"].as_f64().unwrap();
+    let answer = local.submit(argument);
+    assert!(answer.done());
+    assert_eq!(answer.timed_result(), (true, &expected));
+    assert_eq!(answer.into_result(), expected);
+    assert_eq!(invocations.get(), 1);
+
+    let kernel = scheduled(&target, local.declaration(), &remote, argument)?;
+    let program = compile(&kernel, &CompileOptions::default())?.lower(&[])?;
+    let manifest = program.classical_manifest()?;
+    assert_eq!(manifest["format"], case["manifest"]["format"]);
+    let declared = manifest["functions"].as_array().unwrap();
+    let expected = case["manifest"]["functions"].as_array().unwrap();
+    assert_eq!(declared.len(), expected.len());
+    for entry in expected {
+        assert_eq!(
+            declared.iter().find(|row| row["name"] == entry["name"]),
+            Some(entry)
+        );
+    }
+
+    let run_local = |fields: &[Value]| {
+        Ok(vec![Value::F64(vec![
+            local.submit(scalar(fields)).into_result(),
+        ])])
+    };
+    let run_external = |fields: &[Value]| Ok(vec![Value::F64(vec![2.0 * scalar(fields)])]);
+    let handlers = [
+        ClassicalHandler {
+            function: &local.declaration().name,
+            handle: &run_local,
+        },
+        ClassicalHandler {
+            function: &remote.name,
+            handle: &run_external,
+        },
+    ];
+    let options = SimOptions {
+        program: CpuProgramOptions {
+            modes: &[0],
+            level_counts: &[2],
+            ..Default::default()
+        },
+        handlers: &handlers,
+        ..Default::default()
+    };
+    let result = simulate(&program, &options)?;
+    let [branch] = result.branches.as_slice() else {
+        panic!("the numeric callbacks produce one simulation branch")
+    };
+    let calls: Vec<_> = branch.calls.iter().map(|call| {
+        serde_json::json!({
+            "name": call.function, "input": scalar(&call.arguments), "answer": scalar(&call.answer),
+        })
+    }).collect();
+    assert_eq!(calls, *case["calls"].as_array().unwrap());
+    assert_eq!(invocations.get(), 2);
+
+    let error = simulate(
+        &program,
+        &SimOptions {
+            handlers: &handlers[..1],
+            ..options
+        },
+    )
+    .unwrap_err();
+    let Error::InvalidSimulationInput(reason) = error else {
+        panic!("expected an external callback without a handler, got {error}")
+    };
+    assert!(
+        reason.contains(&remote.name) && reason.contains("has no handler"),
+        "{reason}"
+    );
+    Ok(())
+}
 
 fn program() -> (Scheduled, Target) {
     let reference: serde_json::Value = serde_json::from_str(include_str!(

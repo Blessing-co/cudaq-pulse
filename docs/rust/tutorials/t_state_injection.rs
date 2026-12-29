@@ -484,10 +484,9 @@ fn main() -> Result {
             },
             Some(start),
         ) = (&event.kind, event.start_cycles)
+            && kind == "drive"
         {
-            if kind == "drive" {
-                println!("{kind:8} {start:6} {length:6}");
-            }
+            println!("{kind:8} {start:6} {length:6}");
         }
     }
     // [/docs:prepare_t]

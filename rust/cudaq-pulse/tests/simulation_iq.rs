@@ -241,11 +241,25 @@ struct ByLevel {
 
 #[test]
 fn two_level_relaxation_matches_python_readout_models() {
+    use cudaq_pulse::{ReadoutMode, system::QuantumSystem};
+
     let reference: RelaxationReference =
         serde_json::from_str(include_str!("../../../tests/parity/relaxing_iq.json")).unwrap();
-    let target = Target::from_json(include_bytes!(
-        "../../../docs/rust/targets/transmon_surface17.json"
-    ))
+    let target = QuantumSystem::from_dict(&serde_json::json!({
+        "name": "relaxing-iq-demo",
+        "clock_ghz": 2.0,
+        "model": {"kind": "transmon"},
+        "qudits": [{
+            "index": 0, "frequency_hz": 5e9, "anharmonicity_hz": -200e6,
+            "t1_us": 0.15, "t2_star_us": 0.0,
+            "readout": {
+                "kind": "dispersive", "dispersive_shift_hz": -2e6,
+                "linewidth_hz": 6.3e6, "photons_at_unit_amplitude": 1600.0
+            }
+        }]
+    }))
+    .unwrap()
+    .target()
     .unwrap();
     #[kernel]
     fn relaxing_readout() -> BuildResult<()> {
@@ -260,6 +274,7 @@ fn two_level_relaxation_matches_python_readout_models() {
         .unwrap()
         .lower(&[])
         .unwrap();
+    let initial_state_vector = [Complex64::default(), Complex64::new(1.0, 0.0)];
     let options = SimOptions {
         program: CpuProgramOptions {
             modes: &[0],
@@ -267,7 +282,7 @@ fn two_level_relaxation_matches_python_readout_models() {
             t1_ns: &[150.0],
             ..Default::default()
         },
-        initial_state_vector: Some(&[Complex64::default(), Complex64::new(1.0, 0.0)]),
+        initial_state_vector: Some(&initial_state_vector),
         shots_count: Some(reference.shots),
         seed: Some(73),
         ..Default::default()
@@ -280,15 +295,15 @@ fn two_level_relaxation_matches_python_readout_models() {
         efficiency: 0.5,
     };
     for case in reference.cases {
-        let during_window = match case.readout_model.as_str() {
-            "model" => false,
-            "model_with_decay" => true,
+        let readout = match case.readout_model.as_str() {
+            "model" => ReadoutMode::Model,
+            "model_with_decay" => ReadoutMode::ModelWithDecay,
             other => panic!("unexpected Python model {other}"),
         };
         let relaxation = Some(IqRelaxation {
             t1_ns: 150.0,
             thermal_population: 0.0,
-            during_window,
+            during_window: readout == ReadoutMode::ModelWithDecay,
         });
         let iq = resonator
             .sample_window(
@@ -306,14 +321,7 @@ fn two_level_relaxation_matches_python_readout_models() {
             &program,
             &SimOptions {
                 iq: true,
-                iq_callbacks: &[IqCallbackModel {
-                    qudit: 0,
-                    resonator,
-                    receiver: IqReceiver {
-                        relaxation,
-                        ..Default::default()
-                    },
-                }],
+                readout,
                 ..options
             },
         )
@@ -614,6 +622,7 @@ fn result_iq_keeps_skipped_windows_and_postselected_rows() {
         .unwrap()
         .lower(&[])
         .unwrap();
+    let initial_state_vector = [Complex64::new(FRAC_1_SQRT_2, 0.0); 2];
     let settings = SimOptions {
         program: CpuProgramOptions {
             modes: &[0],
@@ -621,7 +630,7 @@ fn result_iq_keeps_skipped_windows_and_postselected_rows() {
             ..Default::default()
         },
         shots_count: Some(128),
-        initial_state_vector: Some(&[Complex64::new(FRAC_1_SQRT_2, 0.0); 2]),
+        initial_state_vector: Some(&initial_state_vector),
         seed: Some(97),
         ..Default::default()
     };

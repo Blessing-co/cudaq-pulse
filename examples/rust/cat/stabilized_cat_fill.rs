@@ -2,22 +2,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cudaq_pulse::{
-    BuildResult, CompileOptions, NS, Schedule, Scheduled, Target, compile, kernel,
+    BuildResult, CompileOptions, IdleReplacement, IdleWindowStatus, NS, Schedule, Scheduled,
+    Target, compile, kernel,
     simulation::CpuProgramOptions,
+    system::{QuantumSystem, cat_chain, pump_fill},
 };
 use cudaq_pulse_examples::ExampleResult;
 use serde::Deserialize;
+use serde_json::json;
 
-use super::{
-    HOLD_NS, check_matrix, close, record_hold,
-    stabilized_cat_simulation::{evolve_storage, hold_window},
-};
+use super::{HOLD_NS, check_matrix, close, record_hold, stabilized_cat_simulation::evolve_storage};
 
 const PAIRS: [[i64; 2]; 2] = [[0, 1], [2, 3]];
 
 #[derive(Deserialize)]
 pub(super) struct Reference {
-    target: serde_json::Value,
     levels: [i64; 4],
     frequency_hz: [f64; 4],
     anharmonicity_hz: [f64; 4],
@@ -71,7 +70,6 @@ fn in_turn(
     buffer_amplitude: f64,
     first_hold: i64,
     extra_hold: i64,
-    fill: Option<PlacedWindow>,
 ) -> BuildResult<()> {
     let [first, second] = PAIRS;
     let first_storage = qudit(first[0])?;
@@ -87,15 +85,6 @@ fn in_turn(
         ))?;
     }
     sync(&mut first_drive, &mut second_drive)?;
-    if let Some(window) = fill {
-        wait(&mut first_drive, window.start - first_hold)?;
-        inline(record_hold(
-            first,
-            reference.pump_hz(first),
-            (window.end - window.start).into(),
-            [1.0.into(), buffer_amplitude.into()],
-        ))?;
-    }
     inline(record_hold(
         second,
         reference.pump_hz(second),
@@ -109,22 +98,10 @@ fn schedule_in_turn(
     target: &Target,
     reference: &Reference,
     buffer_amplitude: f64,
-    fill: Option<PlacedWindow>,
 ) -> ExampleResult<Scheduled> {
     let first_hold = (HOLD_NS * target.clock_ghz()).round() as i64;
     let extra_hold = 2 * first_hold;
-    if let Some(window) = fill {
-        assert_eq!(window.storage, PAIRS[0][0]);
-        assert!(window.start >= first_hold && window.end <= first_hold + extra_hold);
-    }
-    let kernel = in_turn(
-        target,
-        reference,
-        buffer_amplitude,
-        first_hold,
-        extra_hold,
-        fill,
-    )?;
+    let kernel = in_turn(target, reference, buffer_amplitude, first_hold, extra_hold)?;
     let options = CompileOptions {
         schedule: Schedule::Asap,
         ..Default::default()
@@ -171,24 +148,51 @@ pub(super) fn verify(
     gain_hz: f64,
     photons: f64,
 ) -> ExampleResult {
-    let target = Target::from_json(reference.target.to_string())?;
-    let left = schedule_in_turn(&target, reference, amplitude, None)?;
-    let pair = PAIRS[0];
-    let threshold = NS.checked_scale(100.0)?.to_cycles(target.clock_ghz())?;
-    let window = hold_window(&left, pair, threshold)?;
-    let placed = PlacedWindow {
-        storage: pair[0],
-        start: window.start,
-        end: window.end,
+    let mut description = cat_chain(2)?.as_dict();
+    let model = &mut description["model"];
+    model["photons"] = json!(photons);
+    model["buffer"] = json!("eliminated");
+    for (carrier, levels) in reference.levels.iter().enumerate() {
+        model["levels"][carrier.to_string()] = json!(levels);
+    }
+    let system = QuantumSystem::from_dict(&description)?;
+    let target = system.target()?;
+    let left = schedule_in_turn(&target, reference, amplitude)?;
+    let fill = pump_fill(&system, 1.0)?;
+    let rule = IdleReplacement {
+        threshold_cycles: NS.checked_scale(100.0)?.to_cycles(target.clock_ghz())?,
+        qudits: Some(&[PAIRS[0][0]]),
+        leading: true,
+        trailing: true,
+        fill: Some(fill.as_ref()),
+        ..IdleReplacement::default()
     };
-    assert_eq!([placed], reference.windows.as_slice());
-    let kept = schedule_in_turn(&target, reference, amplitude, Some(placed))?;
+    let kept = left.replace_idle(&target, &rule)?;
+    let placed: Vec<_> = kept
+        .windows
+        .iter()
+        .map(|window| {
+            assert_eq!(window.status, IdleWindowStatus::Filled);
+            PlacedWindow {
+                storage: window.interval.qudit,
+                start: window.interval.start_cycles,
+                end: window.interval.end_cycles,
+            }
+        })
+        .collect();
+    assert_eq!(placed, reference.windows);
     let left_leakage =
         verify_product(&left, &target, reference, &reference.left, gain_hz, photons)?;
-    let kept_leakage =
-        verify_product(&kept, &target, reference, &reference.kept, gain_hz, photons)?;
+    let kept_leakage = verify_product(
+        &kept.schedule,
+        &target,
+        reference,
+        &reference.kept,
+        gain_hz,
+        photons,
+    )?;
     println!(
-        "Independent storage evolution: C0 leakage {:.4} left alone, {:.4} with the placed hold",
+        "Independent storage evolution: C0 leakage {:.4} left alone, {:.4} with pump_fill",
         left_leakage[0], kept_leakage[0]
     );
     Ok(())

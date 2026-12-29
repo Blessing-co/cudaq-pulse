@@ -1,6 +1,29 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+struct ControllerTimedWalkOptions {
+  bool holdsProbe = false;
+  bool summarize = false;
+  bool unsynced = false;
+  bool trackFrames = true;
+  bool exactPhases = false;
+};
+
+// Configure the check walk consistently for the Python and C++ consumers.
+inline void
+configureControllerTimedWalk(mlir::ModuleOp module, ControllerEventWalk &walk,
+                             const ControllerTimedWalkOptions &options) {
+  walk.holdsProbe = options.holdsProbe;
+  walk.summarize = options.summarize;
+  walk.unsynced = options.unsynced;
+  walk.trackFrames = options.trackFrames;
+  walk.exactPhases = options.exactPhases;
+  if (classical::declaresClassicalCalls(module)) {
+    walk.segmentWalk.emplace(module);
+    walk.followSegments();
+  }
+}
+
 template <bool RunTime>
 void walkControllerEvents(mlir::ModuleOp module, ControllerEventWalk &walk,
                       std::vector<ControllerLine> &lines,

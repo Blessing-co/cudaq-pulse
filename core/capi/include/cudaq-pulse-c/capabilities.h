@@ -11,6 +11,7 @@ extern "C" {
 #endif
 
 typedef struct {
+  size_t size;
   int64_t controller;
   cqp_control_text name;
 } cqp_control_outcome_forwarding_refusal_input;
@@ -24,8 +25,10 @@ typedef struct {
   size_t outcome_forwarding_refusal_count;
 } cqp_control_capabilities_input;
 
-/* Apply the control system and capability restrictions together. All input
- * buffers are borrowed only for this call. */
+/* Apply the control system and capability restrictions together. Set size
+ * to sizeof(record) for the capabilities, each refusal and each name.
+ * Omit a name with an all-zero record. All input buffers are borrowed
+ * only for this call. */
 CQP_API cqp_status cqp_control_system_attributes_with_capabilities(
     cqp_module module, const cqp_control_system_input *control,
     const cqp_control_capabilities_input *capabilities);

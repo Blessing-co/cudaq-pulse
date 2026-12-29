@@ -7,6 +7,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=CUDAQ_PULSE_C_DIR");
     println!("cargo:rerun-if-env-changed=CUDAQ_PULSE_BUILD_DIR");
     println!("cargo:rerun-if-env-changed=CUDAQ_PULSE_SYS_NO_LINK");
+    println!("cargo:rerun-if-env-changed=CUDAQ_PULSE_SYS_RPATH");
 
     // Rustdoc can describe the Rust API without the native library.
     if matches!(env::var("CUDAQ_PULSE_SYS_NO_LINK").as_deref(), Ok("1")) {
@@ -26,13 +27,13 @@ fn main() {
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../build/dev"));
     let dev_lib = build.join("core/capi");
     let candidates = env::var_os("CUDAQ_PULSE_C_DIR")
-        .map(|prefix| PathBuf::from(prefix).join("lib"))
+        .map(|prefix| (PathBuf::from(prefix).join("lib"), false))
         .into_iter()
-        .chain([dev_lib]);
-    let lib_dir = candidates
-        .inspect(|path| println!("cargo:rerun-if-changed={}", path.join(library).display()))
-        .find(|path| path.join(library).is_file())
-        .and_then(|path| path.canonicalize().ok())
+        .chain([(dev_lib, true)]);
+    let (lib_dir, is_dev_build) = candidates
+        .inspect(|(path, _)| println!("cargo:rerun-if-changed={}", path.join(library).display()))
+        .find(|(path, _)| path.join(library).is_file())
+        .and_then(|(path, is_dev)| path.canonicalize().ok().map(|path| (path, is_dev)))
         .unwrap_or_else(|| {
             panic!(
                 "Could not find {library}. Set CUDAQ_PULSE_C_DIR to its install prefix or \
@@ -46,6 +47,13 @@ fn main() {
 
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
     println!("cargo:rustc-link-lib=dylib=cudaq_pulse_c");
-    println!("cargo:rustc-link-arg=-Wl,-rpath,{}", lib_dir.display());
+    let use_rpath = match env::var("CUDAQ_PULSE_SYS_RPATH").as_deref() {
+        Ok("1") => true,
+        Ok("0") => false,
+        _ => is_dev_build,
+    };
+    if use_rpath {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,{}", lib_dir.display());
+    }
     println!("cargo:lib_dir={}", lib_dir.display());
 }

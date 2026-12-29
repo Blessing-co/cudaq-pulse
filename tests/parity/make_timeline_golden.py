@@ -5,11 +5,14 @@
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
+from tempfile import TemporaryDirectory
+from xml.etree import ElementTree
 
 import cudaq_pulse as pulse
 import matplotlib
 from cudaq_pulse._target import export
+from cudaq_pulse.compiler import ScheduledEvent
+from cudaq_pulse.controller import DriveLine
 from matplotlib import colors
 
 matplotlib.use("Agg")
@@ -29,6 +32,12 @@ def two_lines(q0, q1):
     drive(d1, gaussian(40, 0.1, 10.0))
     sync(d0, r0)
     readout(r0, square(100, 0.05))
+
+
+@pulse.kernel
+def named_line(qudit):
+    line = get_drive_line(qudit, line="auxiliary")
+    drive(line, square(40, 0.1))
 
 
 @pulse.classical(link="decoder", max_latency_ns=60)
@@ -101,17 +110,36 @@ def fixture():
         ("submit", 3, 95, 4),
     ]
     link_events = [
-        SimpleNamespace(kind=kind, line=line, start_cycles=start, duration_cycles=duration)
+        ScheduledEvent(kind, line, -1 if kind in {"submit", "answer"} else 0, start, duration)
         for kind, line, start, duration in raw
     ]
     links = pulse.ControlSystem(links={"decoder": pulse.Link(fixed_ns=4, feedback_ns=8)})
     linked = pulse.compile(
         decode_and_drive, quantum_system=system, control_system=links, schedule="asap"
     ).lower(system.qudits[3])
+    named_control = pulse.ControlSystem(
+        controllers=[pulse.Controller(drive_lines=[DriveLine(3, name="auxiliary")])]
+    )
+    named = pulse.compile(
+        named_line, quantum_system=system, control_system=named_control, schedule="asap"
+    ).lower(system.qudits[3])
+    figure = lowered.timeline(figsize=(7.5, 3.25), title="Timing <demo> & feedback")
+    try:
+        size = figure.get_size_inches().tolist()
+    finally:
+        plt.close(figure)
+    with TemporaryDirectory() as directory:
+        saved = Path(directory) / "timeline.svg"
+        pulse.viz.save_schedule(lowered, saved, figsize=tuple(size))
+        svg = ElementTree.parse(saved).getroot()
+        assert svg.tag == "{http://www.w3.org/2000/svg}svg"
     return {
         "compiled": snapshot(lowered),
+        "figure_size_inches": size,
         "linked": snapshot(linked),
         "linked_control": export(system, links)["control_system"],
+        "named": snapshot(named),
+        "named_control": export(system, named_control)["control_system"],
         "events": snapshot(list(lowered.schedule)),
         "links": snapshot(link_events),
         "link_events": raw,

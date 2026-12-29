@@ -14,7 +14,7 @@ from cudaq_pulse.quantum_systems.calibration import Calibration
 from cudaq_pulse.runtime.simulate import BranchCoverage
 
 
-def run():
+def display_fixture():
     path = Path(__file__)
     document = json.loads((path.parent / "systems" / "measurement-data.json").read_text())
     system = QuantumSystem.from_dict({"name": "transmon_surface17", "layout": [2, 0, 1]})
@@ -64,8 +64,12 @@ def run():
             ),
         },
     }
-    path.with_name("calibration_register_display.json").write_text(
-        json.dumps(values, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    return values
+
+
+def run():
+    Path(__file__).with_name("calibration_register_display.json").write_text(
+        json.dumps(display_fixture(), indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
 
 

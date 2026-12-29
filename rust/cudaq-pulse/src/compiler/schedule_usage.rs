@@ -1,15 +1,143 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeSet;
+use std::{borrow::Cow, collections::BTreeSet, ops::Range};
 
 use serde_json::Value;
 
 use super::{Scheduled, check_schedule};
 use crate::{
-    Detail, Error, ErrorKind, LineRole, Pulse, PulseKind, SiteKind, SiteLineRole,
-    export::shape_key, module::TargetControllerLimits,
+    Detail, Error, ErrorCode, ErrorKind, LineRole, NativeError, Pulse, PulseKind, SiteKind,
+    SiteLineRole,
+    controller::{IndexedPulseLengths, PulseLengthReport, PulseLengthViolation},
+    export::shape_key,
+    module::TargetControllerLimits,
 };
+
+/// Diagnostics from checking an already placed schedule against controller limits.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct ConfiguredControllerLimitReport {
+    /// Diagnostics in program order, with bounded samples for summarized checks.
+    pub violations: Vec<String>,
+    /// Total including violations omitted from a bounded sample.
+    pub violation_count: u64,
+    pub(super) sampled_pulse_lengths: Vec<SampledPulseLengths>,
+    indexed_pulse_lengths: Vec<(IndexedPulseLengths, Option<usize>)>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct SampledPulseLengths {
+    pub(super) samples: Range<usize>,
+    pub(super) exceeded: Vec<PulseLengthViolation>,
+}
+
+impl ConfiguredControllerLimitReport {
+    /// Read a zero-based violation in the complete report, including pulse
+    /// lengths omitted from [`Self::violations`]. A retained loop is indexed
+    /// without visiting its other iterations.
+    pub fn violation(&self, mut index: u64) -> Result<Option<Cow<'_, str>>, Error> {
+        if index >= self.violation_count {
+            return Ok(None);
+        }
+        for (pulses, program) in &self.indexed_pulse_lengths {
+            let first = pulses.samples.start as u64;
+            if index < first {
+                break;
+            }
+            let offset = index - first;
+            let sample_count = pulses.samples.len() as u64;
+            if offset < sample_count {
+                break;
+            }
+            let count = pulses.count();
+            if offset < count {
+                let message = pulses.get(offset)?;
+                return Ok(Some(Cow::Owned(match program {
+                    Some(program) => format!("program {program}: {message}"),
+                    None => message,
+                })));
+            }
+            index -= count - sample_count;
+        }
+        Ok(usize::try_from(index)
+            .ok()
+            .and_then(|index| self.violations.get(index))
+            .map(|message| Cow::Borrowed(message.as_str())))
+    }
+
+    pub(crate) fn index_pulse_lengths(
+        &mut self,
+        index: Option<IndexedPulseLengths>,
+        program: Option<usize>,
+    ) {
+        if let Some(mut index) = index {
+            index.prepend(self.violations.len());
+            self.indexed_pulse_lengths.push((index, program));
+        }
+    }
+
+    pub(crate) fn add(&mut self, violations: Vec<String>, count: u64, program: Option<usize>) {
+        self.violation_count = self.violation_count.saturating_add(count);
+        if let Some(index) = program {
+            self.violations.extend(
+                violations
+                    .into_iter()
+                    .map(|message| format!("program {index}: {message}")),
+            );
+        } else {
+            self.violations.extend(violations);
+        }
+    }
+
+    fn record(&mut self, result: Result<(), Error>, program: Option<usize>) -> Result<(), Error> {
+        let (violations, count) = match result {
+            Ok(()) => return Ok(()),
+            Err(Error::ControllerLimit { violations })
+            | Err(Error::ControlSystemLimit { violations })
+            | Err(Error::UnclockedAlignment { violations, .. }) => {
+                let count = violations.len() as u64;
+                (violations, count)
+            }
+            Err(Error::Compilation {
+                error:
+                    NativeError {
+                        message: Some(violation),
+                        ..
+                    },
+                code: ErrorCode::ControllerLimit,
+            }) => (vec![violation], 1),
+            Err(Error::SummarizedControllerLimit {
+                violations,
+                minimum_pulses,
+            }) => self.record_sampled_pulse_lengths(violations, minimum_pulses.into()),
+            Err(Error::SummarizedPulseLengthLimits { violations, pulses }) => {
+                self.record_sampled_pulse_lengths(violations, pulses)
+            }
+            Err(error) if error.kind() == ErrorKind::ControllerLimit => {
+                (vec![error.to_string()], 1)
+            }
+            Err(error) => return Err(error),
+        };
+        self.add(violations, count, program);
+        Ok(())
+    }
+
+    fn record_sampled_pulse_lengths(
+        &mut self,
+        mut violations: Vec<String>,
+        pulses: PulseLengthReport,
+    ) -> (Vec<String>, u64) {
+        let count = (violations.len() as u64).saturating_add(pulses.violation_count);
+        let first = self.violations.len() + violations.len();
+        self.sampled_pulse_lengths.push(SampledPulseLengths {
+            samples: first..first + pulses.diagnostics.len(),
+            exceeded: pulses.exceeded,
+        });
+        violations.extend(pulses.diagnostics);
+        (violations, count)
+    }
+}
 
 /// Resource usage on a concrete, fixed, flat drive and readout schedule.
 #[derive(Clone, Debug, PartialEq)]
@@ -82,6 +210,50 @@ const OVERFLOW: Error =
     Error::UnsupportedControllerReport("the flat schedule usage counts exceed the supported range");
 
 impl Scheduled {
+    /// Check a placed schedule against its configured hardware and instruction limits.
+    /// This also works after lowering with `CompileOptions::check_program_limits` disabled.
+    /// Existing splits are checked in shot order at their current placement.
+    pub fn check_configured_limits(&self) -> Result<ConfiguredControllerLimitReport, Error> {
+        self.check_configured_limits_with_pulse_diagnostics(|_| {
+            crate::controller::PULSE_LENGTH_SAMPLE_LIMIT
+        })
+    }
+
+    pub(crate) fn check_configured_limits_with_pulse_diagnostics(
+        &self,
+        diagnostic_limit: fn(u64) -> usize,
+    ) -> Result<ConfiguredControllerLimitReport, Error> {
+        let target = self.target();
+        let configured = TargetControllerLimits::for_target(target);
+        let programs = self.programs();
+        let mut report = ConfiguredControllerLimitReport::default();
+        for (index, program) in programs.iter().enumerate() {
+            let part = (programs.len() > 1).then_some(index);
+            report.record(
+                program
+                    .module
+                    .check_target_program_limits(program.schedule.readout_latency, target),
+                part,
+            )?;
+            if let Some(limits) = &configured {
+                let mut pulses = None;
+                let result = limits.check_with_pulse_diagnostics(
+                    &program.module,
+                    diagnostic_limit,
+                    Some(&mut pulses),
+                );
+                report.index_pulse_lengths(pulses, part);
+                report.record(result, part)?;
+            }
+            if target.has_instruction_limits() {
+                let violations = super::split::instruction_violations(program)?;
+                let count = violations.len() as u64;
+                report.add(violations, count, part);
+            }
+        }
+        Ok(report)
+    }
+
     /// Measure the placed schedule and check its declared controller and lane limits.
     ///
     /// To inspect a placement that controller checks would refuse, compile with
@@ -108,14 +280,14 @@ impl Scheduled {
         let duration_cycles = self.duration_cycles()?;
         let target = self.target();
         let control = target.export_control_system();
-        let mut pulses_by_line = vec![Vec::new(); detail.lines.len()];
-        for pulse in &detail.pulses {
-            if pulse.kind == PulseKind::Probe {
-                return Err(UNSUPPORTED);
-            }
-            let line = pulse.line.ok_or(UNSUPPORTED)?;
-            pulses_by_line[line].push(pulse);
+        if detail
+            .pulses
+            .iter()
+            .any(|pulse| pulse.kind == PulseKind::Probe)
+        {
+            return Err(UNSUPPORTED);
         }
+        let pulses_by_line = pulses_by_line(&detail)?;
 
         let mut lines = Vec::with_capacity(detail.lines.len());
         let mut drive_edges = Vec::new();
@@ -129,10 +301,6 @@ impl Scheduled {
                 _ => return Err(UNSUPPORTED),
             };
             let controller = line_controller(control, &entry.role, qudit);
-            let [num, den] = controller.map_or([1, 1], |owner| {
-                let rate = &control["controllers"][owner]["samples_per_controller_cycle"];
-                [rate[0].as_u64().unwrap_or(1), rate[1].as_u64().unwrap_or(1)]
-            });
             let delay = target
                 .native_control()
                 .line_delay_cycles(role == LineRole::Readout, qudit);
@@ -147,11 +315,8 @@ impl Scheduled {
                     edges.extend([(start, 1), (end, -1)]);
                 }
             }
-            let tones: BTreeSet<_> = pulses
-                .iter()
-                .filter_map(|pulse| pulse.frequency_hz)
-                .map(|hz| if hz == 0.0 { 0 } else { hz.to_bits() })
-                .collect();
+            let (tones, waveform_samples) =
+                line_waveform_usage(&detail, pulses, control, controller)?;
             lines.push(LineUsage {
                 line,
                 role,
@@ -160,32 +325,22 @@ impl Scheduled {
                 pulses: pulses.len(),
                 busy_cycles,
                 idle_cycles: duration_cycles.checked_sub(busy_cycles).ok_or(OVERFLOW)?,
-                tones: tones.len(),
-                waveform_samples: waveform_samples(&detail, pulses, num, den)?,
+                tones,
+                waveform_samples,
             });
         }
         lines.sort_by_key(|row| (row.qudit, row.role));
         let limits = TargetControllerLimits::for_target(target);
-        let (controller_violations, controller_violation_count) =
-            match check_schedule(&self.module, self.schedule.readout_latency, limits.as_ref()) {
-                Ok(()) => (Vec::new(), 0),
-                Err(Error::ControllerLimit { violations }) => {
-                    let count = violations.len() as u64;
-                    (violations, count)
-                }
-                Err(Error::SummarizedControllerLimit {
-                    mut violations,
-                    minimum_pulses,
-                }) => {
-                    let count = violations.len() as u64 + minimum_pulses.violation_count;
-                    violations.extend(minimum_pulses.diagnostics);
-                    (violations, count)
-                }
-                Err(error) if error.kind() == ErrorKind::ControllerLimit => {
-                    (vec![error.to_string()], 1)
-                }
-                Err(error) => return Err(error),
-            };
+        let mut report = ConfiguredControllerLimitReport::default();
+        report.record(
+            check_schedule(
+                &self.module,
+                self.schedule.readout_latency,
+                target,
+                limits.as_ref(),
+            ),
+            None,
+        )?;
         Ok(FlatScheduleUsage {
             duration_cycles,
             clock_ghz: detail.clock_ghz,
@@ -193,13 +348,25 @@ impl Scheduled {
             drive: lane_usage(drive_edges, control["max_concurrent_drives"].as_i64()),
             readout: lane_usage(readout_edges, control["max_concurrent_readouts"].as_i64()),
             lines,
-            controller_violations,
-            controller_violation_count,
+            controller_violations: report.violations,
+            controller_violation_count: report.violation_count,
         })
     }
 }
 
-fn line_controller(control: &Value, role: &str, qudit: i64) -> Option<usize> {
+pub(super) fn pulses_by_line(detail: &Detail) -> Result<Vec<Vec<&Pulse>>, Error> {
+    let mut lines = vec![Vec::new(); detail.lines.len()];
+    for pulse in &detail.pulses {
+        let line = pulse
+            .line
+            .and_then(|index| lines.get_mut(index))
+            .ok_or(UNSUPPORTED)?;
+        line.push(pulse);
+    }
+    Ok(lines)
+}
+
+pub(super) fn line_controller(control: &Value, role: &str, qudit: i64) -> Option<usize> {
     let controllers = control["controllers"].as_array()?;
     if controllers.len() == 1 {
         return Some(0);
@@ -233,7 +400,30 @@ fn lane_usage(mut edges: Vec<(i64, i64)>, most: Option<i64>) -> LaneUsage {
     lane
 }
 
-fn waveform_samples(detail: &Detail, pulses: &[&Pulse], num: u64, den: u64) -> Result<u64, Error> {
+pub(super) fn line_waveform_usage(
+    detail: &Detail,
+    pulses: &[&Pulse],
+    control: &Value,
+    controller: Option<usize>,
+) -> Result<(usize, u64), Error> {
+    let [num, den] = controller.map_or([1, 1], |owner| {
+        let rate = &control["controllers"][owner]["samples_per_controller_cycle"];
+        [rate[0].as_u64().unwrap_or(1), rate[1].as_u64().unwrap_or(1)]
+    });
+    let tones: BTreeSet<_> = pulses
+        .iter()
+        .filter_map(|pulse| pulse.frequency_hz)
+        .map(|hz| if hz == 0.0 { 0 } else { hz.to_bits() })
+        .collect();
+    Ok((tones.len(), waveform_samples(detail, pulses, num, den)?))
+}
+
+pub(crate) fn waveform_samples(
+    detail: &Detail,
+    pulses: &[&Pulse],
+    num: u64,
+    den: u64,
+) -> Result<u64, Error> {
     let mut shapes = Vec::new();
     let mut total = 0_u64;
     for pulse in pulses {

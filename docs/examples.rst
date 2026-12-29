@@ -483,13 +483,7 @@ For people who run programs without control electronics. Run first:
 
       Source: :example:`Python <cat/stabilized_cat.py>`,
       :example:`Rust <rust/cat/stabilized_cat.rs>` for the CPU holds, code-state projection,
-      and independent-storage evolution with a hold placed in the idle interval.
-
-      The Rust example reads idle intervals from a fixed, flat schedule and
-      builds the pump and buffer drive for the selected interval. Its CPU
-      replay uses the two storage modes' independent dynamics. General idle
-      replacement, including arbitrary fills and control flow, is tracked
-      separately in the Rust parity ledger.
+      and independent-storage evolution with a ``pump_fill`` idle replacement.
 
    .. grid-item-card:: ``neutral_atom/transition_carriers.py``
 

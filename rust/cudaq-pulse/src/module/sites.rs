@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::{mem, ops::Range};
+use std::{collections::BTreeMap, mem, ops::Range};
 
 use cudaq_pulse_sys as sys;
 
@@ -149,6 +149,21 @@ impl Module {
     /// Read scheduled source sites with loops and branch arms preserved.
     /// Expand retained calibration calls before requesting a site tree.
     pub fn site_tree(&self) -> Result<SiteTree, Error> {
+        self.read_sites(None)
+    }
+
+    pub(crate) fn sites_with_coupling_members(
+        &self,
+    ) -> Result<(SiteTree, BTreeMap<usize, Vec<i64>>), Error> {
+        let mut members = BTreeMap::new();
+        let tree = self.read_sites(Some(&mut members))?;
+        Ok((tree, members))
+    }
+
+    fn read_sites(
+        &self,
+        members: Option<&mut BTreeMap<usize, Vec<i64>>>,
+    ) -> Result<SiteTree, Error> {
         // SAFETY: The C view consists of integer and nullable pointer fields.
         let mut raw: sys::cqp_site_table = unsafe { mem::zeroed() };
         raw.size = mem::size_of::<sys::cqp_site_table>();
@@ -156,7 +171,7 @@ impl Module {
         let status = unsafe { sys::cqp_module_site_tree(self.raw.as_ptr(), &mut raw) };
         let storage = Buffer(raw.storage);
         check_status(status)?;
-        copy_tree(&raw, &storage)
+        copy_tree(&raw, &storage, members)
     }
 
     /// Read the scheduled sites and known tone changes. The tree keeps loops
@@ -169,7 +184,7 @@ impl Module {
         let status = unsafe { sys::cqp_module_site_tree_with_tones(self.raw.as_ptr(), &mut raw) };
         let storage = Buffer(raw.sites.storage);
         check_status(status)?;
-        let sites = copy_tree(&raw.sites, &storage)?;
+        let sites = copy_tree(&raw.sites, &storage, None)?;
         // SAFETY: The ABI supplies one amount per site in the same owned buffer.
         let amounts = unsafe { storage.column(raw.tone_amounts, raw.sites.row_count, OPERATION)? };
         let tone_amounts = amounts
@@ -183,16 +198,20 @@ impl Module {
     }
 }
 
-fn copy_tree(raw: &sys::cqp_site_table, storage: &Buffer) -> Result<SiteTree, Error> {
+fn copy_tree(
+    raw: &sys::cqp_site_table,
+    storage: &Buffer,
+    mut members: Option<&mut BTreeMap<usize, Vec<i64>>>,
+) -> Result<SiteTree, Error> {
     // SAFETY: The native header associates each pointer with the initialized
     // column length supplied here, all inside the same owned buffer.
     let (lines, rows, shifts, presence, operands, strings) = unsafe {
         (
             storage.column(raw.lines, raw.line_count, OPERATION)?,
             storage.column(raw.rows, raw.row_count, OPERATION)?,
-            storage.column(raw.shifts.data, raw.shifts.size, OPERATION)?,
-            storage.column(raw.shift_present, raw.shifts.size, OPERATION)?,
-            storage.column(raw.operands.data, raw.operands.size, OPERATION)?,
+            storage.column(raw.shifts.data, raw.shifts.count, OPERATION)?,
+            storage.column(raw.shift_present, raw.shifts.count, OPERATION)?,
+            storage.column(raw.operands.data, raw.operands.count, OPERATION)?,
             storage.table_strings(raw.strings, OPERATION)?,
         )
     };
@@ -251,6 +270,19 @@ fn copy_tree(raw: &sys::cqp_site_table, storage: &Buffer) -> Result<SiteTree, Er
             .zip(range(presence, row.shifts)?)
             .map(|(&shift, &found)| (found != 0).then_some(shift))
             .collect();
+        if row.kind == 0
+            && row.operands.count != 0
+            && let Some(members) = members.as_deref_mut()
+        {
+            members.insert(
+                index,
+                range(operands, row.operands)?
+                    .iter()
+                    .copied()
+                    .filter(|&carrier| carrier >= 0)
+                    .collect(),
+            );
+        }
         sites.push(Site {
             kind,
             operation: strings.get(row.operation)?.to_owned(),

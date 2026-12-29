@@ -238,8 +238,10 @@ Choosing the integrator
 
 .. lang-only:: rust
 
-   The Rust GPU backend uses the runtime's default fourth-order Runge-Kutta
-   integrator. Set ``SimOptions::dt_ns`` to specify the maximum step size.
+   Set ``SimOptions::integrator`` to choose ``SimulationIntegrator::Rk1``,
+   ``Rk2``, ``Rk4``, ``Magnus``, or ``CrankNicolson``. The GPU backend
+   defaults to fourth-order Runge-Kutta. Set ``SimOptions::dt_ns`` to
+   specify the maximum step size.
 
 .. _gpu-simulation-what-runs:
 

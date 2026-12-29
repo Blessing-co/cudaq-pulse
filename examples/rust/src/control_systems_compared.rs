@@ -194,7 +194,7 @@ pub fn qec_round(fixture: &Fixture) -> BuildResult<()> {
         .map(|&(aux, _)| aux)
         .collect::<BTreeSet<_>>();
     let slot = NS.checked_scale(fixture.cz_ns)?;
-    for (half, layers) in fixture.cz_layers.chunks_exact(4).enumerate() {
+    for (half, layers) in fixture.cz_layers.as_chunks::<4>().0.iter().enumerate() {
         let mut turned = layers
             .iter()
             .flatten()

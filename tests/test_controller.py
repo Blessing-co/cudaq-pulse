@@ -2176,6 +2176,35 @@ def test_detail_example_runs_as_written(capsys):
     assert capsys.readouterr().out == textwrap.dedent(printed).strip() + "\n"
 
 
+def test_measured_detail_tone_changes_keep_conditions_and_frequencies():
+    from cudaq_pulse.compiler import ToneChange
+
+    @pulse.kernel
+    def retuned(q):
+        d = get_drive_line(q)
+        r = get_readout_line(q)
+        bit = readout(r, square(32, 0.05))
+        sync(r, d)
+        if bit:
+            drive(d, square(16, 0.1))
+            set_frequency(d.tone, 5.01e9)
+        else:
+            drive(d, square(16, 0.1))
+            set_frequency(d.tone, 5.02e9)
+
+    detail = pulse.compile(retuned, passes=()).lower(Q[0]).detail()
+    changes = [event for event in detail.events if isinstance(event, ToneChange)]
+    assert [(event.change, event.frequency_hz) for event in changes] == [
+        ("set_frequency", 5.01e9),
+        ("set_frequency", 5.02e9),
+    ]
+    for event, arm in zip(changes, (True, False), strict=True):
+        (condition,) = event.conditions
+        assert (condition["branch"], condition["arm"]) == (0, arm)
+        assert condition["test"] == "is_set"
+        assert condition["readouts"] == [0]
+
+
 def test_the_detail_records_are_importable_from_compiler():
     from cudaq_pulse import _detail
     from cudaq_pulse.compiler import Acquisition, Detail, Pulse, ToneChange, Wait

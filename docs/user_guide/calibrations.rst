@@ -120,8 +120,9 @@ at, and one that gives it 24 plays 24:
 
 .. lang-only:: rust
 
-   ``Definition`` declares the argument types in order. Pass both the
-   amplitude and the width to ``call`` inside ``#[kernel]``.
+   ``gate`` looks up the calibration by name. Pass its arguments by name
+   to ``call_gate`` inside ``#[kernel]``. An omitted width uses the
+   calibration's declared default.
 
 .. code-block:: python
 

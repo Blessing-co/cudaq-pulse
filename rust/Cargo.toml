@@ -5,7 +5,10 @@
 members = [
     "cudaq-pulse-sys",
     "cudaq-pulse",
+    "cudaq-pulse-codec",
+    "cudaq-pulse-electronics",
     "cudaq-pulse-macros",
+    "cudaq-pulse-spectra",
     "cudaq-pulse-bench",
     "../docs/rust",
     "../examples/rust",
@@ -15,7 +18,7 @@ resolver = "3"
 [workspace.package]
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 license = "Apache-2.0"
 repository = "https://github.com/NVIDIA/cudaq-pulse"
 publish = false
@@ -25,3 +28,4 @@ unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
+incompatible_msrv = "deny"

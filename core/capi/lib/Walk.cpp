@@ -4,6 +4,7 @@
 #include "cudaq-pulse-c/walk.h"
 #include "cudaq-pulse-c/simulate.h"
 
+#include "AbiSize.h"
 #include "ControllerDetail.h"
 #include "ControllerExportClassical.h"
 #include "EventTiming.h"
@@ -18,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <functional>
 #include <limits>
@@ -56,6 +58,12 @@ public:
           std::memcpy(out + offset, data, bytes);
           field = reinterpret_cast<View *>(out + offset);
         });
+  }
+
+  template <typename Span, typename T>
+  void addSpan(Span &field, const std::vector<T> &values) {
+    field = {sizeof(Span), nullptr, values.size()};
+    add(field.data, values);
   }
 
   void finish(cqp_buffer &storage) {
@@ -107,15 +115,26 @@ cqp_walk_range append(std::vector<T> &column, const std::vector<T> &values) {
   return {begin, values.size()};
 }
 
-template <typename T>
+// All of these records have a size prefix. Pin the minimum to the end of
+// the existing fields, including their alignment padding, so adding a new
+// trailing field cannot change the minimum accepted from an older caller.
+template <size_t PrefixEnd, typename T>
+void writeResult(T *out, const T &value) {
+  constexpr size_t minimum = capi::prefixSize<T>(PrefixEnd);
+  capi::storeSizedOutput<minimum>(out, value, value.size);
+}
+
+template <size_t PrefixEnd, typename T>
 size_t prepare(cqp_module module, T *out) {
   if (!out)
     throw std::invalid_argument("out must be provided");
+  constexpr size_t minimum = capi::prefixSize<T>(PrefixEnd);
   const size_t size = out->size;
-  if (size < sizeof(T))
+  if (size < minimum)
     throw capi::AbiError("schedule result struct is too small");
-  *out = {};
-  out->size = size;
+  T empty{};
+  empty.size = size;
+  writeResult<PrefixEnd>(out, empty);
   if (!module)
     throw std::invalid_argument("module must be provided");
   return size;
@@ -177,8 +196,7 @@ void collectEvents(const EventTable &source, cqp_event_table &out) {
   storage.add(out.call_lines, source.callLines);
   storage.add(out.definitions, definitions);
   out.definition_count = definitions.size();
-  storage.add(out.qudits_by_line.data, source.quditsByLine);
-  out.qudits_by_line.size = source.quditsByLine.size();
+  storage.addSpan(out.qudits_by_line, source.quditsByLine);
   storage.finish(out.storage);
 }
 
@@ -197,15 +215,13 @@ public:
     strings.pack(storage, out.strings);
     storage.add(out.lines, lines);
     storage.add(out.rows, rows);
-    storage.add(out.shifts.data, shifts);
+    storage.addSpan(out.shifts, shifts);
     storage.add(out.shift_present, shiftPresent);
-    storage.add(out.operands.data, operands);
+    storage.addSpan(out.operands, operands);
     if (amounts)
       storage.add(*amounts, toneAmounts);
     out.line_count = lines.size();
     out.row_count = rows.size();
-    out.shifts.size = shifts.size();
-    out.operands.size = operands.size();
     storage.finish(out.storage);
   }
 
@@ -281,8 +297,7 @@ void collectTiming(const TimingRead &source,
   out.loop_count = loopRows.size();
   storage.add(out.reserved, reservedRows);
   out.reserved_count = reservedRows.size();
-  storage.add(out.line_lists.data, lineLists);
-  out.line_lists.size = lineLists.size();
+  storage.addSpan(out.line_lists, lineLists);
   storage.finish(out.storage);
 }
 
@@ -324,18 +339,24 @@ void collectClassicalReport(
   strings.pack(storage, out.strings);
   storage.add(out.calls, rows);
   out.count = rows.size();
-  storage.add(out.iterations.data, iterations);
-  out.iterations.size = iterations.size();
+  storage.addSpan(out.iterations, iterations);
   storage.finish(out.storage);
+}
+
+std::vector<cqp_segment> segmentRows(const std::vector<SegmentBoundary> &source,
+                                     StringTable &strings) {
+  std::vector<cqp_segment> rows;
+  rows.reserve(source.size());
+  for (const auto &[kind, line, start, lowest, highest, previous] : source)
+    rows.push_back(
+        {strings.index(kind), line, start, lowest, highest, previous});
+  return rows;
 }
 
 void collectSegments(const std::vector<SegmentBoundary> &source,
                      cqp_segment_table &out) {
   StringTable strings;
-  std::vector<cqp_segment> rows;
-  for (const auto &[kind, line, start, lowest, highest, previous] : source)
-    rows.push_back(
-        {strings.index(kind), line, start, lowest, highest, previous});
+  auto rows = segmentRows(source, strings);
   TableStorage storage;
   strings.pack(storage, out.strings);
   storage.add(out.segments, rows);
@@ -351,11 +372,12 @@ SimulationPathEntries simulationPathEntries(const cqp_span_i64 *path,
   SimulationPathEntries entries;
   entries.reserve(count);
   for (size_t i = 0; i < count; ++i) {
-    auto entry = path[i];
-    if (!entry.data || entry.size < 2 || entry.size > limit / sizeof(int64_t))
+    const auto &entry = path[i];
+    const size_t length = capi::spanCount(entry, "simulation path entry");
+    if (!entry.data || length < 2 || length > limit / sizeof(int64_t))
       throw std::invalid_argument(
           "path entries are [readout index, iteration..., outcome]");
-    entries.emplace_back(entry.data, entry.data + entry.size);
+    entries.emplace_back(entry.data, entry.data + length);
   }
   return entries;
 }
@@ -368,7 +390,6 @@ void collectClassicalCall(const SimulationClassicalCall &source,
   view.start_ns = source.startNs;
   view.input_count = source.inputTypes.size();
   view.result_count = source.resultTypes.size();
-  view.input_values.size = source.inputs.size();
   std::vector<char> texts(source.function.begin(), source.function.end());
   texts.push_back('\0');
   std::vector<size_t> offsets;
@@ -390,16 +411,17 @@ void collectClassicalCall(const SimulationClassicalCall &source,
     inputs.reserve(source.iqInputs.size());
     ranges.reserve(source.iqInputs.size());
     for (const auto &input : source.iqInputs) {
-      inputs.push_back({input.valueOffset,
-                        input.readout,
-                        {nullptr, input.iteration.size()}});
+      inputs.push_back(
+          {input.valueOffset,
+           input.readout,
+           {sizeof(cqp_span_i64), nullptr, input.iteration.size()}});
       ranges.push_back(append(iterations, input.iteration));
     }
   }
   TableStorage storage;
   storage.add(view.function, texts);
   storage.add(packedTypes, pointers);
-  storage.add(view.input_values.data, source.inputs);
+  storage.addSpan(view.input_values, source.inputs);
   storage.add(packedIq, inputs);
   storage.add(packedIterations, iterations);
   storage.finish(view.storage);
@@ -438,18 +460,19 @@ void collectReadoutSignals(const std::vector<SimulationReadoutSignal> &source,
   rows.reserve(source.size());
   ranges.reserve(source.size());
   for (const auto &signal : source) {
-    rows.push_back({signal.readout,
-                    {nullptr, signal.iteration.size()},
-                    signal.qudit,
-                    signal.startCycles,
-                    signal.frequencyHz,
-                    signal.peakAmplitude,
-                    signal.initialFrequencyHz,
-                    {nullptr, signal.envelope.size()},
-                    signal.offsetCycles,
-                    signal.windowCycles,
-                    {nullptr, signal.weights.size()},
-                    static_cast<uint8_t>(signal.acquisition)});
+    rows.push_back(
+        {signal.readout,
+         {sizeof(cqp_span_i64), nullptr, signal.iteration.size()},
+         signal.qudit,
+         signal.startCycles,
+         signal.frequencyHz,
+         signal.peakAmplitude,
+         signal.initialFrequencyHz,
+         {sizeof(cqp_span_complex_f64), nullptr, signal.envelope.size()},
+         signal.offsetCycles,
+         signal.windowCycles,
+         {sizeof(cqp_span_complex_f64), nullptr, signal.weights.size()},
+         static_cast<uint8_t>(signal.acquisition)});
     ranges.push_back({append(iterations, signal.iteration),
                       appendSamples(signal.envelope),
                       appendSamples(signal.weights)});
@@ -488,8 +511,12 @@ void collectExpectationStops(
     offsets.emplace_back(names.size(), append(qudits, on));
     names.insert(names.end(), name.begin(), name.end());
     names.push_back('\0');
-    stops.push_back(
-        {number, nullptr, name.size(), {nullptr, on.size()}, start, before});
+    stops.push_back({number,
+                     nullptr,
+                     name.size(),
+                     {sizeof(cqp_span_i64), nullptr, on.size()},
+                     start,
+                     before});
   }
 
   TableStorage storage;
@@ -523,6 +550,22 @@ public:
     }
     for (const ControllerDetailEvent &event : source.events)
       addEvent(event);
+    for (const auto &[event, trips, first, body] : source.loops)
+      loops.push_back({event, trips, first, body});
+    for (const auto &repeat : source.timedRepeats)
+      repeats.push_back({repeat.begin,
+                         repeat.end,
+                         repeat.copies,
+                         repeat.period,
+                         repeat.depth,
+                         repeat.branch,
+                         repeat.stride,
+                         {repeat.periodBegin, repeat.periodCount}});
+    for (const auto &[cycles, event, line] : source.timedLinePeriods)
+      linePeriods.push_back({cycles, event.value_or(CQP_INDEX_NONE), line});
+    boundaries = segmentRows(source.segmentBoundaries, strings);
+    for (const auto &[before, first, step, copies] : source.timedSegmentSkips)
+      segmentSkips.push_back({before, first, step, copies});
     for (const auto &tree : source.waveforms) {
       size_t begin = waveformNodes.size();
       for (const auto &[name, values, children] : tree)
@@ -568,8 +611,8 @@ public:
                ? append(expressionIndices, *runtime.submitOperands)
                : cqp_walk_range{CQP_INDEX_NONE, 0}});
     }
-    for (const auto &frame : source.finalFrames)
-      finalFrames.push_back(asTone(frame));
+    for (const auto &tone : source.finalFrames)
+      finalToneStates.push_back(asTone(tone));
     for (const auto &tone : source.runtimeTones)
       runtimeTones.push_back(asTone(tone));
 
@@ -594,12 +637,12 @@ private:
   }
 
   cqp_walk_range addUpdates(const std::vector<ControllerFrameUpdate> &updates) {
-    size_t begin = frameUpdates.size();
+    size_t begin = toneStateUpdates.size();
     for (const auto &update : updates)
-      frameUpdates.push_back({update.sequence, strings.index(update.operation),
-                              update.expression, update.start.value_or(0),
-                              update.start.has_value(),
-                              addConditions(update.conditions)});
+      toneStateUpdates.push_back(
+          {update.sequence, strings.index(update.operation), update.expression,
+           update.start.value_or(0), update.start.has_value(),
+           addConditions(update.conditions)});
     return {begin, updates.size()};
   }
 
@@ -628,8 +671,8 @@ private:
     callees.push_back(strings.index(event.callee));
     waitModes.push_back(strings.index(event.waitMode));
     timeouts.push_back(event.timeout);
-    frameChanges.push_back(strings.index(event.frameChange));
-    frameValues.push_back(event.frameValue);
+    toneStateChanges.push_back(strings.index(event.frameChange));
+    toneStateValues.push_back(event.frameValue);
     segments.push_back(event.segment);
     runtimeIndices.push_back(event.runtimeValues);
     acquisitionsByEvent.push_back(
@@ -659,8 +702,8 @@ private:
     storage.add(out.callees, callees);
     storage.add(out.wait_modes, waitModes);
     storage.add(out.timeouts, timeouts);
-    storage.add(out.frame_changes, frameChanges);
-    storage.add(out.frame_values, frameValues);
+    storage.add(out.tone_state_changes, toneStateChanges);
+    storage.add(out.tone_state_values, toneStateValues);
     storage.add(out.segments, segments);
     storage.add(out.runtime_indices, runtimeIndices);
     storage.add(out.acquisitions_by_event, acquisitionsByEvent);
@@ -677,41 +720,55 @@ private:
     out.expression_count = expressions.size();
     storage.add(out.runtime_values, runtimeValues);
     out.runtime_value_count = runtimeValues.size();
-    storage.add(out.frame_updates, frameUpdates);
-    out.frame_update_count = frameUpdates.size();
+    storage.add(out.tone_state_updates, toneStateUpdates);
+    out.tone_state_update_count = toneStateUpdates.size();
     storage.add(out.waveform_operands, waveformOperands);
     out.waveform_operand_count = waveformOperands.size();
-    storage.add(out.final_frames, finalFrames);
-    out.final_frame_count = finalFrames.size();
+    storage.add(out.final_tone_states, finalToneStates);
+    out.final_tone_state_count = finalToneStates.size();
     storage.add(out.runtime_tones, runtimeTones);
     out.runtime_tone_count = runtimeTones.size();
-    storage.add(out.integers.data, integers);
-    out.integers.size = integers.size();
+    storage.addSpan(out.integers, integers);
     storage.add(out.expression_indices, expressionIndices);
     out.expression_index_count = expressionIndices.size();
-    storage.add(out.numbers.data, numbers);
-    out.numbers.size = numbers.size();
+    storage.addSpan(out.numbers, numbers);
+    storage.add(out.loops, loops);
+    out.loop_count = loops.size();
+    storage.add(out.timed_repeats, repeats);
+    out.timed_repeat_count = repeats.size();
+    storage.add(out.timed_line_periods, linePeriods);
+    out.timed_line_period_count = linePeriods.size();
+    storage.add(out.segment_boundaries, boundaries);
+    out.segment_boundary_count = boundaries.size();
+    storage.add(out.timed_segment_skips, segmentSkips);
+    out.timed_segment_skip_count = segmentSkips.size();
     storage.finish(out.storage);
   }
 
   StringTable strings;
   std::vector<cqp_detail_line> lines;
-  std::vector<size_t> kinds, waveformIndices, callees, waitModes, frameChanges;
+  std::vector<size_t> kinds, waveformIndices, callees, waitModes,
+      toneStateChanges;
   std::vector<int64_t> eventLines, qudits, starts, durations, ends, segments,
       operationIds, integers;
   std::vector<uint8_t> present;
   std::vector<cqp_walk_range> iterations, conditions, joined, refs,
       acquisitionsByEvent, waveforms;
   std::vector<double> frequencies, phases, timeouts, numbers;
-  std::vector<int32_t> frameValues, runtimeIndices, expressionIndices;
+  std::vector<int32_t> toneStateValues, runtimeIndices, expressionIndices;
   std::vector<cqp_waveform_node> waveformNodes;
   std::vector<cqp_detail_acquisition> acquisitions;
   std::vector<cqp_detail_condition> conditionRows;
   std::vector<cqp_detail_expression> expressions;
   std::vector<cqp_detail_runtime_value> runtimeValues;
-  std::vector<cqp_detail_frame_update> frameUpdates;
+  std::vector<cqp_detail_tone_state_update> toneStateUpdates;
   std::vector<cqp_detail_waveform_operand> waveformOperands;
-  std::vector<cqp_detail_tone> finalFrames, runtimeTones;
+  std::vector<cqp_detail_tone> finalToneStates, runtimeTones;
+  std::vector<cqp_detail_loop> loops;
+  std::vector<cqp_detail_timed_repeat> repeats;
+  std::vector<cqp_detail_timed_line_period> linePeriods;
+  std::vector<cqp_segment> boundaries;
+  std::vector<cqp_detail_timed_segment_skip> segmentSkips;
 };
 
 } // namespace
@@ -730,22 +787,26 @@ cqp_status cqp_module_duration_cycles(cqp_module module, int64_t *out) {
 cqp_status cqp_module_events(cqp_module module, int64_t inline_limit,
                              cqp_event_table *out) {
   return capi::protect([&] {
+    constexpr size_t end = offsetof(cqp_event_table, qudits_by_line) +
+                           sizeof(cqp_event_table::qudits_by_line);
     cqp_event_table view{};
-    view.size = prepare(module, out);
+    view.size = prepare<end>(module, out);
     auto events = readModule(module, [&](mlir::ModuleOp ir) {
       EventWalkOptions options;
       options.limit = inline_limit;
       return readEventTable(ir, options);
     });
     collectEvents(events, view);
-    *out = view;
+    writeResult<end>(out, view);
   });
 }
 
 cqp_status cqp_module_lines(cqp_module module, cqp_program_line_table *out) {
   return capi::protect([&] {
+    constexpr size_t end = offsetof(cqp_program_line_table, qudits) +
+                           sizeof(cqp_program_line_table::qudits);
     cqp_program_line_table view{};
-    view.size = prepare(module, out);
+    view.size = prepare<end>(module, out);
     const auto lines = readModule(module, readProgramLines);
     std::vector<cqp_program_line> records;
     records.reserve(lines.size());
@@ -763,58 +824,126 @@ cqp_status cqp_module_lines(cqp_module module, cqp_program_line_table *out) {
     TableStorage storage;
     storage.add(view.lines, records);
     view.line_count = records.size();
-    storage.add(view.qudits.data, qudits);
-    view.qudits.size = qudits.size();
+    storage.addSpan(view.qudits, qudits);
     storage.finish(view.storage);
-    *out = view;
+    writeResult<end>(out, view);
+  });
+}
+
+cqp_status cqp_module_root_event_count(cqp_module module, size_t *out,
+                                       uint8_t *available) {
+  return capi::protect([&] {
+    if (!out || !available)
+      throw std::invalid_argument("out and available must be provided");
+    *out = 0;
+    *available = 0;
+    if (!module)
+      throw std::invalid_argument("module must be provided");
+    if (const auto count = readModule(module, countRootEventsWithoutCalls)) {
+      *out = *count;
+      *available = 1;
+    }
   });
 }
 
 cqp_status cqp_module_site_tree(cqp_module module, cqp_site_table *out) {
   return capi::protect([&] {
+    constexpr size_t end =
+        offsetof(cqp_site_table, operands) + sizeof(cqp_site_table::operands);
     cqp_site_table view{};
-    view.size = prepare(module, out);
+    view.size = prepare<end>(module, out);
     SiteColumns{}.collect(readModule(module, readSiteTree), view);
-    *out = view;
+    writeResult<end>(out, view);
   });
 }
 
 cqp_status cqp_module_site_tree_with_tones(cqp_module module,
                                            cqp_site_tone_table *out) {
   return capi::protect([&] {
+    constexpr size_t end = offsetof(cqp_site_tone_table, tone_amounts) +
+                           sizeof(cqp_site_tone_table::tone_amounts);
     cqp_site_tone_table view{};
-    view.size = prepare(module, out);
+    view.size = prepare<end>(module, out);
     view.sites.size = sizeof(view.sites);
     SiteColumns{}.collect(readModule(module, readSiteTreeWithTones), view.sites,
                           &view.tone_amounts);
-    *out = view;
+    writeResult<end>(out, view);
   });
 }
 
 cqp_status cqp_module_detail(cqp_module module, uint32_t flags,
                              cqp_detail_table *out) {
   return capi::protect([&] {
+    constexpr size_t end =
+        offsetof(cqp_detail_table, numbers) + sizeof(cqp_detail_table::numbers);
     cqp_detail_table view{};
-    view.size = prepare(module, out);
-    if (flags & ~(CQP_DETAIL_SEGMENTS | CQP_DETAIL_ROLLED_LOOPS))
+    view.size = prepare<end>(module, out);
+    constexpr uint32_t accepted =
+        CQP_DETAIL_SEGMENTS | CQP_DETAIL_ROLLED_LOOPS |
+        CQP_DETAIL_INSTRUCTIONS | CQP_DETAIL_TIMED_CHECK |
+        CQP_DETAIL_TIMED_REPEATS | CQP_DETAIL_TIMED_LINE_PERIODS |
+        CQP_DETAIL_BOUNDED_REPLAY | CQP_DETAIL_TIMED_SEGMENTS;
+    if (flags & ~accepted)
       throw std::invalid_argument("unknown controller detail flags");
+    const bool instructions = (flags & CQP_DETAIL_INSTRUCTIONS) != 0;
+    const bool timed = (flags & CQP_DETAIL_TIMED_CHECK) != 0;
+    const bool summarize = (flags & CQP_DETAIL_TIMED_REPEATS) != 0;
+    const bool unsynced = (flags & CQP_DETAIL_TIMED_LINE_PERIODS) != 0;
+    const bool replay = (flags & CQP_DETAIL_BOUNDED_REPLAY) != 0;
+    const bool timedSegments = (flags & CQP_DETAIL_TIMED_SEGMENTS) != 0;
+    if ((!timed && (summarize || unsynced)) || (unsynced && !summarize) ||
+        (timed &&
+         (flags & (CQP_DETAIL_ROLLED_LOOPS | CQP_DETAIL_INSTRUCTIONS))))
+      throw std::invalid_argument("incompatible timed controller detail flags");
+    if (replay && (timed || instructions || (flags & CQP_DETAIL_ROLLED_LOOPS)))
+      throw std::invalid_argument(
+          "incompatible bounded controller replay flags");
+    if (timedSegments && !timed)
+      throw std::invalid_argument(
+          "timed segment boundaries need the timed check walk");
+    if (timed && view.size < CQP_ABI_SIZE_THROUGH(cqp_detail_table,
+                                                  timed_line_period_count))
+      throw capi::AbiError(
+          "controller detail result has no timed repeat columns");
+    if (timedSegments &&
+        view.size <
+            CQP_ABI_SIZE_THROUGH(cqp_detail_table, timed_segment_skip_count))
+      throw capi::AbiError(
+          "controller detail result has no timed segment columns");
+    if (replay && view.size < CQP_ABI_SIZE_THROUGH(cqp_detail_table,
+                                                   segment_boundary_count))
+      throw capi::AbiError(
+          "controller replay result has no segment boundaries");
+    if (instructions &&
+        view.size < CQP_ABI_SIZE_THROUGH(cqp_detail_table, loop_count))
+      throw capi::AbiError("controller detail result has no loop column");
     auto detail = readModule(module, [&](mlir::ModuleOp ir) {
+      if (timed)
+        return readControllerTimedDetail(ir,
+                                         {.runtime = module->decoded.runTime,
+                                          .summarize = summarize,
+                                          .unsynced = unsynced,
+                                          .segments = timedSegments});
       ControllerDetailOptions options;
       options.runtime = module->decoded.runTime;
       options.segments = (flags & CQP_DETAIL_SEGMENTS) != 0;
       options.rolledLoops = (flags & CQP_DETAIL_ROLLED_LOOPS) != 0;
+      options.instructions = instructions;
+      options.boundedReplay = replay;
       return readControllerDetail(ir, options);
     });
     DetailColumns{}.collect(detail, view);
-    *out = view;
+    writeResult<end>(out, view);
   });
 }
 
 cqp_status cqp_module_acquisition_windows(cqp_module module,
                                           cqp_acquisition_window_table *out) {
   return capi::protect([&] {
+    constexpr size_t end = offsetof(cqp_acquisition_window_table, round_count) +
+                           sizeof(cqp_acquisition_window_table::round_count);
     cqp_acquisition_window_table view{};
-    view.size = prepare(module, out);
+    view.size = prepare<end>(module, out);
     auto source = readModule(
         module, [](mlir::ModuleOp ir) { return readAcquisitionWindows(ir); });
     std::vector<cqp_acquisition_window> windows;
@@ -833,15 +962,17 @@ cqp_status cqp_module_acquisition_windows(cqp_module module,
     view.window_count = windows.size();
     view.round_count = rounds.size();
     storage.finish(view.storage);
-    *out = view;
+    writeResult<end>(out, view);
   });
 }
 
 cqp_status cqp_module_window_tones(cqp_module module, int64_t start_cycles,
                                    cqp_window_tone_table *out) {
   return capi::protect([&] {
+    constexpr size_t end = offsetof(cqp_window_tone_table, storage) +
+                           sizeof(cqp_window_tone_table::storage);
     cqp_window_tone_table view{};
-    view.size = prepare(module, out);
+    view.size = prepare<end>(module, out);
     if (start_cycles < 0)
       throw InvalidValue("a program window start must be nonnegative");
     const auto tones = readModule(module, [&](mlir::ModuleOp ir) {
@@ -860,19 +991,21 @@ cqp_status cqp_module_window_tones(cqp_module module, int64_t start_cycles,
     storage.add(view.tones, rows);
     view.count = rows.size();
     storage.finish(view.storage);
-    *out = view;
+    writeResult<end>(out, view);
   });
 }
 
 cqp_status cqp_module_timing(cqp_module module, cqp_timing_table *out) {
   return capi::protect([&] {
+    constexpr size_t end = offsetof(cqp_timing_table, line_lists) +
+                           sizeof(cqp_timing_table::line_lists);
     cqp_timing_table view{};
-    view.size = prepare(module, out);
+    view.size = prepare<end>(module, out);
     auto [timing, loops] = readModule(module, [](mlir::ModuleOp ir) {
       return std::pair{timingBreaks(ir), readLoopTimings(ir)};
     });
     collectTiming(timing, loops, view);
-    *out = view;
+    writeResult<end>(out, view);
   });
 }
 
@@ -880,11 +1013,13 @@ cqp_status cqp_module_classical_report(cqp_module module,
                                        cqp_span_f64 depletion,
                                        cqp_classical_report *out) {
   return capi::protect([&] {
+    constexpr size_t end = offsetof(cqp_classical_report, iterations) +
+                           sizeof(cqp_classical_report::iterations);
     cqp_classical_report view{};
-    view.size = prepare(module, out);
-    if (depletion.size && !depletion.data)
-      throw std::invalid_argument("readout depletion values must be provided");
-    const std::span<const double> times(depletion.data, depletion.size);
+    view.size = prepare<end>(module, out);
+    const auto count = capi::spanCount(depletion, "readout depletion");
+    const auto times =
+        capi::inputSpan(depletion.data, count, "readout depletion");
     if (std::any_of(times.begin(), times.end(), [](double value) {
           return !std::isfinite(value) || value < 0;
         }))
@@ -894,21 +1029,23 @@ cqp_status cqp_module_classical_report(cqp_module module,
       return controller_export::readClassicalReport(ir, times);
     });
     collectClassicalReport(source, view);
-    *out = view;
+    writeResult<end>(out, view);
   });
 }
 
 cqp_status cqp_module_segments(cqp_module module, cqp_segment_table *out) {
   return capi::protect([&] {
+    constexpr size_t end =
+        offsetof(cqp_segment_table, count) + sizeof(cqp_segment_table::count);
     cqp_segment_table view{};
-    view.size = prepare(module, out);
+    view.size = prepare<end>(module, out);
     auto segments = readModule(module, [](mlir::ModuleOp ir) {
       if (ir->hasAttr("pulse.coupling_lines"))
         throw Unsupported("segment export does not support coupling lines");
       return readSegments(ir);
     });
     collectSegments(segments, view);
-    *out = view;
+    writeResult<end>(out, view);
   });
 }
 
@@ -932,8 +1069,12 @@ cqp_status cqp_module_next_measurement(cqp_module module,
                                        size_t path_count,
                                        cqp_measurement_stop *out) {
   return capi::protect([&] {
+    constexpr size_t end = offsetof(cqp_measurement_stop, end_ns) +
+                           sizeof(cqp_measurement_stop::end_ns);
     cqp_measurement_stop view{};
-    view.size = prepare(module, out);
+    view.size = prepare<end>(module, out);
+    view.iteration.size = sizeof(view.iteration);
+    view.kernel_iteration.size = sizeof(view.kernel_iteration);
     const auto entries = simulationPathEntries(path, path_count);
     SimulationReadoutKey kernelKey;
     auto stop = readModule(module, [&](mlir::ModuleOp ir) {
@@ -944,17 +1085,15 @@ cqp_status cqp_module_next_measurement(cqp_module module,
       view.found = 1;
       view.index = index;
       view.qudit = qudit;
-      view.iteration.size = iteration.size();
       view.kernel_number = kernelKey.first;
-      view.kernel_iteration.size = kernelKey.second.size();
       view.start_ns = start;
       view.end_ns = end;
       TableStorage storage;
-      storage.add(view.iteration.data, iteration);
-      storage.add(view.kernel_iteration.data, kernelKey.second);
+      storage.addSpan(view.iteration, iteration);
+      storage.addSpan(view.kernel_iteration, kernelKey.second);
       storage.finish(view.storage);
     }
-    *out = view;
+    writeResult<end>(out, view);
   });
 }
 
@@ -963,15 +1102,18 @@ cqp_status cqp_module_next_classical_call(cqp_module module,
                                           size_t path_count,
                                           cqp_classical_call_stop *out) {
   return capi::protect([&] {
+    constexpr size_t end = offsetof(cqp_classical_call_stop, input_values) +
+                           sizeof(cqp_classical_call_stop::input_values);
     cqp_classical_call_stop view{};
-    view.size = prepare(module, out);
+    view.size = prepare<end>(module, out);
+    view.input_values.size = sizeof(view.input_values);
     const auto entries = simulationPathEntries(path, path_count);
     auto stop = readModule(module, [&](mlir::ModuleOp ir) {
       return readClassicalCallStop(ir, entries);
     });
     if (stop)
       collectClassicalCall(*stop, view);
-    *out = view;
+    writeResult<end>(out, view);
   });
 }
 
@@ -984,11 +1126,12 @@ static cqp_status nextClassicalCallWithIq(cqp_module module,
     if (!out)
       throw std::invalid_argument("out must be provided");
     constexpr size_t original = offsetof(cqp_classical_call_iq_stop, timing);
+    constexpr size_t withTiming = original + sizeof(cqp_classical_call_timing);
     const size_t capacity = out->size;
-    if (capacity < (emulation ? sizeof(*out) : original))
+    if (capacity < (emulation ? withTiming : original))
       throw capi::AbiError("classical call result struct is too small");
-    const bool timed = capacity >= sizeof(*out);
-    const size_t written = timed ? sizeof(*out) : original;
+    const bool timed = capacity >= withTiming;
+    const size_t written = timed ? withTiming : original;
     std::memset(out, 0, written);
     out->size = capacity;
     if (!module)
@@ -996,6 +1139,7 @@ static cqp_status nextClassicalCallWithIq(cqp_module module,
     cqp_classical_call_iq_stop view{};
     view.size = capacity;
     view.call.size = sizeof(view.call);
+    view.call.input_values.size = sizeof(view.call.input_values);
     const auto entries = simulationPathEntries(path, path_count);
     auto stop = readModule(module, [&](mlir::ModuleOp ir) {
       const auto mode = emulation ? SimulationCallMode::Emulation
@@ -1033,14 +1177,16 @@ cqp_status cqp_module_readout_signals(cqp_module module,
                                       size_t path_count,
                                       cqp_readout_signal_table *out) {
   return capi::protect([&] {
+    constexpr size_t end = offsetof(cqp_readout_signal_table, count) +
+                           sizeof(cqp_readout_signal_table::count);
     cqp_readout_signal_table view{};
-    view.size = prepare(module, out);
+    view.size = prepare<end>(module, out);
     const auto entries = simulationPathEntries(path, path_count);
     auto signals = readModule(module, [&](mlir::ModuleOp ir) {
       return readSimulationReadoutSignals(ir, entries);
     });
     collectReadoutSignals(signals, view);
-    *out = view;
+    writeResult<end>(out, view);
   });
 }
 
@@ -1049,8 +1195,11 @@ cqp_status cqp_module_final_drive_tones(cqp_module module,
                                         size_t path_count,
                                         cqp_final_drive_tone_table *out) {
   return capi::protect([&] {
+    constexpr size_t end =
+        offsetof(cqp_final_drive_tone_table, tones_on_branches) +
+        sizeof(cqp_final_drive_tone_table::tones_on_branches);
     cqp_final_drive_tone_table view{};
-    view.size = prepare(module, out);
+    view.size = prepare<end>(module, out);
     const auto entries = simulationPathEntries(path, path_count);
     auto frames = readModule(module, [&](mlir::ModuleOp ir) {
       view.tones_on_branches = entries.empty() && simulationTonesOnBranches(ir);
@@ -1065,20 +1214,22 @@ cqp_status cqp_module_final_drive_tones(cqp_module module,
     TableStorage storage;
     storage.add(view.tones, tones);
     storage.finish(view.storage);
-    *out = view;
+    writeResult<end>(out, view);
   });
 }
 
 cqp_status cqp_module_expectation_stops(cqp_module module,
                                         cqp_expectation_stop_table *out) {
   return capi::protect([&] {
+    constexpr size_t end = offsetof(cqp_expectation_stop_table, count) +
+                           sizeof(cqp_expectation_stop_table::count);
     cqp_expectation_stop_table view{};
-    view.size = prepare(module, out);
+    view.size = prepare<end>(module, out);
     auto stops = readModule(module, [&](mlir::ModuleOp ir) {
       view.clock_ghz = simulationClockGHz(ir);
       return readExpectationStops(ir);
     });
     collectExpectationStops(stops, view);
-    *out = view;
+    writeResult<end>(out, view);
   });
 }

@@ -113,7 +113,7 @@ def processor_case():
     }
 
 
-def main():
+def configuration_fixture():
     cases = {
         "fits exactly": link_case("controller", None, [0, 8], [8, 16], 1, 32),
         "shared numeric link": link_case(None, None, [0, 1], [8, 9], 1, 32),
@@ -121,16 +121,16 @@ def main():
         "slots fit but the message is too large": link_case("controller", 0, [0], [8], 1, 28),
     }
     fractional = LimitExceeded("fit__1", "max_latency_ns", 4.25, 4.0, "ns")
+    return {
+        "cases": cases,
+        "fractional": record(fractional),
+        "shared_processor": processor_case(),
+    }
+
+
+def main():
     Path(__file__).with_name("controller_link_limits.json").write_text(
-        json.dumps(
-            {
-                "cases": cases,
-                "fractional": record(fractional),
-                "shared_processor": processor_case(),
-            },
-            indent=2,
-        )
-        + "\n",
+        json.dumps(configuration_fixture(), indent=2) + "\n",
         encoding="utf-8",
     )
 

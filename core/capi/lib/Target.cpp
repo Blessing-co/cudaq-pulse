@@ -3,6 +3,7 @@
 
 #include "cudaq-pulse-c/capabilities.h"
 
+#include "AbiSize.h"
 #include "ControlSystemAttributes.h"
 #include "Handle.h"
 #include "Status.h"
@@ -26,13 +27,15 @@ std::span<const T> array(const T *data, size_t count, const char *name) {
   return {data, count};
 }
 
-std::string text(cqp_control_text input) {
-  auto value = array(input.data, input.size, "name");
+std::string text(const cqp_control_text &input) {
+  capi::checkTextLayout(input, "control-system name");
+  auto value = array(input.data, input.length, "name");
   return value.empty() ? std::string{}
                        : std::string(value.data(), value.size());
 }
 
 ControlControllerInput controller(const cqp_control_controller_input &row) {
+  capi::checkFixedLayout(row, "control-system controller");
   constexpr uint32_t flags = CQP_CONTROL_PEER_LATENCY_STATED |
                              CQP_CONTROL_PERSISTENT_FRAMES |
                              CQP_CONTROL_BLOCKS_ON_CALLS;
@@ -45,20 +48,24 @@ ControlControllerInput controller(const cqp_control_controller_input &row) {
   result.feedbackLatencyCycles = row.feedback_latency_cycles;
   if (row.flags & CQP_CONTROL_PEER_LATENCY_STATED)
     result.peerLatency = row.peer_latency_cycles;
-  for (const auto &[controller, cycles] :
-       array(row.peers, row.peer_count, "peers"))
-    result.peerLatencies.emplace_back(controller, cycles);
+  for (const auto &peer : array(row.peers, row.peer_count, "peers")) {
+    capi::checkFixedLayout(peer, "control-system peer");
+    result.peerLatencies.emplace_back(peer.controller, peer.latency_cycles);
+  }
   result.startUncertaintyCycles = row.start_uncertainty_cycles;
   result.persistentFrames = (row.flags & CQP_CONTROL_PERSISTENT_FRAMES) != 0;
   result.blocksOnCalls = (row.flags & CQP_CONTROL_BLOCKS_ON_CALLS) != 0;
   return result;
 }
 
-ControlSystemInputs options(const cqp_control_system_input &input) {
+ControlSystemInputs options(const cqp_control_system_input *source) {
   constexpr size_t baseSize =
-      offsetof(cqp_control_system_input, unclocked_alignment_tolerances);
-  if (input.size < baseSize ||
-      input.version != CQP_CONTROL_SYSTEM_INPUT_VERSION)
+      CQP_ABI_SIZE_THROUGH(cqp_control_system_input, link_count);
+  constexpr size_t alignmentSize = CQP_ABI_SIZE_THROUGH(
+      cqp_control_system_input, unclocked_alignment_tolerances);
+  const auto input = capi::readSizedInput<baseSize>(
+      source, "unsupported control-system input size or version");
+  if (input.version != CQP_CONTROL_SYSTEM_INPUT_VERSION)
     throw capi::AbiError("unsupported control-system input size or version");
   if (input.max_duration_cycles < -1)
     throw std::invalid_argument("invalid control-system program budget");
@@ -68,6 +75,7 @@ ControlSystemInputs options(const cqp_control_system_input &input) {
   if (input.max_duration_cycles >= 0)
     out.maxDurationCycles = input.max_duration_cycles;
   for (const auto &row : array(input.lines, input.line_count, "lines")) {
+    capi::checkFixedLayout(row, "control-system line");
     if (row.kind != CQP_CONTROL_LINE_DRIVE &&
         row.kind != CQP_CONTROL_LINE_READOUT)
       throw std::invalid_argument("unknown control-system line kind");
@@ -77,14 +85,17 @@ ControlSystemInputs options(const cqp_control_system_input &input) {
   for (const auto &row :
        array(input.controllers, input.controller_count, "controllers"))
     out.controllers.push_back(controller(row));
-  for (const auto &row :
-       array(input.program_limits, input.program_limit_count, "program limits"))
+  for (const auto &row : array(input.program_limits, input.program_limit_count,
+                               "program limits")) {
+    capi::checkFixedLayout(row, "control-system program limit");
     out.programLimits.push_back(
         {row.controller, row.duration_ns, text(row.name)});
+  }
   for (int64_t link :
        array(input.used_links, input.used_link_count, "used links"))
     out.usedLinks.push_back(link);
   for (const auto &row : array(input.links, input.link_count, "links")) {
+    capi::checkFixedLayout(row, "control-system link");
     if (row.flags & ~CQP_CONTROL_PER_CONTROLLER_LINK)
       throw std::invalid_argument("unknown classical link flags");
     out.links.push_back(
@@ -92,9 +103,10 @@ ControlSystemInputs options(const cqp_control_system_input &input) {
          row.start_uncertainty_ns, row.slots, row.slot_bytes,
          (row.flags & CQP_CONTROL_PER_CONTROLLER_LINK) != 0, text(row.name)});
   }
-  if (input.size >= sizeof(input)) {
-    auto alignment = input.unclocked_alignment_tolerances;
-    auto values = array(alignment.data, alignment.size, "alignment tolerances");
+  if (input.size >= alignmentSize) {
+    const auto &alignment = input.unclocked_alignment_tolerances;
+    const size_t count = capi::spanCount(alignment, "alignment tolerances");
+    auto values = array(alignment.data, count, "alignment tolerances");
     out.unclockedAlignmentTolerances.emplace();
     if (!values.empty())
       out.unclockedAlignmentTolerances->assign(values.begin(), values.end());
@@ -111,7 +123,7 @@ cqp_control_system_attributes(cqp_module module,
     if (!module || !input)
       throw std::invalid_argument(
           "module and control-system input must be provided");
-    auto facts = options(*input);
+    auto facts = options(input);
     std::lock_guard guard(module->mutex);
     module->clearCachedModuleState();
     applyControlSystemAttributes(*module->decoded.module, facts);
@@ -125,14 +137,18 @@ cqp_status cqp_control_system_attributes_with_capabilities(
     if (!module || !control || !capabilities)
       throw std::invalid_argument(
           "module, control-system input and capabilities must be provided");
-    if (capabilities->size < sizeof(*capabilities))
+    if (capabilities->size <
+        CQP_ABI_SIZE_THROUGH(cqp_control_capabilities_input,
+                             outcome_forwarding_refusal_count))
       throw capi::AbiError("unsupported control capability input size");
-    auto facts = options(*control);
+    auto facts = options(control);
     auto &refusals = facts.outcomeForwardingRefusals.emplace();
     for (const auto &row : array(capabilities->outcome_forwarding_refusals,
                                  capabilities->outcome_forwarding_refusal_count,
-                                 "outcome forwarding refusals"))
+                                 "outcome forwarding refusals")) {
+      capi::checkFixedLayout(row, "control-system outcome-forwarding refusal");
       refusals.emplace_back(row.controller, text(row.name));
+    }
     std::lock_guard guard(module->mutex);
     module->clearCachedModuleState();
     applyControlSystemAttributes(*module->decoded.module, facts);

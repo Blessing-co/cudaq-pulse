@@ -71,6 +71,11 @@ public:
           times(update, {"start_cycles"});
       if (auto *tree = event.find("waveform"))
         waveform(*tree);
+      if (auto *windows = event.find("acquisitions"))
+        for (auto &window : std::get<Value::Array>(windows->data)) {
+          times(window, {"offset_cycles", "window_cycles"});
+          waveform(*window.find("weights"));
+        }
     }
     for (auto &segment : array(program, "segments")) {
       times(segment, {"start_cycles", "max_shift_cycles"});
@@ -133,6 +138,28 @@ private:
   int64_t num, den;
 };
 
+std::vector<int64_t> ownersOfLines(const Value::Array &lines,
+                                   pulse::ControlSystemAttr control) {
+  std::map<std::pair<std::string_view, int64_t>, int64_t> owners;
+  for (auto row : control.getLines()) {
+    std::string_view role =
+        row.getKind() == pulse::LineKind::Drive ? "drive" : "readout";
+    for (int64_t qudit : row.getQudits())
+      owners[{role, qudit}] = row.getController();
+  }
+  std::vector<int64_t> result;
+  result.reserve(lines.size());
+  for (const auto &line : lines) {
+    auto owner = owners.find({text(line, "role"), *integer(line, "qudit")});
+    if (owner == owners.end())
+      throw ControllerLimitError("line " +
+                                 std::to_string(*integer(line, "line")) +
+                                 " is on no controller");
+    result.push_back(owner->second);
+  }
+  return result;
+}
+
 /// Select placements before moving records so their global indices continue
 /// to identify readouts, answers and syncs across independently read parts.
 class ControllerParts {
@@ -140,24 +167,9 @@ public:
   ControllerParts(Value &program, pulse::ControlSystemAttr control)
       : program(program), lines(array(program, "lines")),
         events(array(program, "events")),
-        count(control.getControllers().size()) {
-    std::map<std::pair<std::string_view, int64_t>, int64_t> owners;
-    for (auto row : control.getLines()) {
-      std::string_view role =
-          row.getKind() == pulse::LineKind::Drive ? "drive" : "readout";
-      for (int64_t qudit : row.getQudits())
-        owners[{role, qudit}] = row.getController();
-    }
-    lineOwners.reserve(lines.size());
-    for (const auto &line : lines) {
-      auto owner = owners.find({text(line, "role"), *integer(line, "qudit")});
-      if (owner == owners.end())
-        throw ControllerLimitError("line " +
-                                   std::to_string(*integer(line, "line")) +
-                                   " is on no controller");
-      lineOwners.push_back(owner->second);
-      used.insert(owner->second);
-    }
+        count(control.getControllers().size()),
+        lineOwners(ownersOfLines(lines, control)),
+        used(lineOwners.begin(), lineOwners.end()) {
     if (std::any_of(events.begin(), events.end(), [](const Value &event) {
           return text(event, "kind") == "answer";
         }))
@@ -339,6 +351,34 @@ void selectFlatController(mlir::ModuleOp module, Value &program,
     selector = ControllerParts(program, control).select(selector);
   else
     selector = 0;
+  ControllerClock(controllers[selector]).apply(program);
+}
+
+void selectControllerDetailPart(mlir::ModuleOp module, Value &program,
+                                int64_t selector) {
+  auto control = pulse::controlSystemOf(module);
+  if (!control || control.getControllers().empty()) {
+    if (selector != 0)
+      throw InvalidValue("controller index is outside the control system");
+    return;
+  }
+  auto controllers = control.getControllers();
+  if (selector < 0 || static_cast<uint64_t>(selector) >= controllers.size())
+    throw InvalidValue("controller index is outside the control system");
+
+  if (controllers.size() > 1) {
+    auto &lines = array(program, "lines");
+    auto owners = ownersOfLines(lines, control);
+    const bool plays =
+        std::find(owners.begin(), owners.end(), selector) != owners.end();
+    std::erase_if(array(program, "events"), [&](const Value &record) {
+      auto line = integer(record, "line");
+      return line ? owners.at(*line) != selector : !plays;
+    });
+    std::erase_if(lines, [&](const Value &line) {
+      return owners.at(*integer(line, "line")) != selector;
+    });
+  }
   ControllerClock(controllers[selector]).apply(program);
 }
 

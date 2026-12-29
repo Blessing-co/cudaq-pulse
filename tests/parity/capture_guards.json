@@ -1,4 +1,59 @@
 {
+  "cache_capacity": {
+    "before_clear": [
+      {
+        "cycles": 40,
+        "info": {
+          "size": 1,
+          "compiled": 1,
+          "evicted": 0,
+          "capacity": 2
+        }
+      },
+      {
+        "cycles": 48,
+        "info": {
+          "size": 2,
+          "compiled": 2,
+          "evicted": 0,
+          "capacity": 2
+        }
+      },
+      {
+        "cycles": 40,
+        "info": {
+          "size": 2,
+          "compiled": 2,
+          "evicted": 0,
+          "capacity": 2
+        }
+      },
+      {
+        "cycles": 56,
+        "info": {
+          "size": 2,
+          "compiled": 3,
+          "evicted": 1,
+          "capacity": 2
+        }
+      }
+    ],
+    "cleared": {
+      "size": 0,
+      "compiled": 3,
+      "evicted": 1,
+      "capacity": 2
+    },
+    "after_clear": {
+      "cycles": 48,
+      "info": {
+        "size": 1,
+        "compiled": 4,
+        "evicted": 1,
+        "capacity": 2
+      }
+    }
+  },
   "projected": [
     {
       "compiled": 1,

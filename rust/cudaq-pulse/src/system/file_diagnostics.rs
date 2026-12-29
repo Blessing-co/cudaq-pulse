@@ -26,6 +26,9 @@ pub struct LocatedProblem<'a> {
     /// One-based Unicode character column of the value.
     #[doc = include_str!("../python_links/system/LocatedProblem/column.md")]
     pub column: usize,
+    /// The trimmed source text of the line as it was read.
+    #[doc = include_str!("../python_links/system/LocatedProblem/source.md")]
+    pub source: &'a str,
 }
 
 impl fmt::Display for LocatedProblem<'_> {
@@ -47,6 +50,7 @@ pub struct FileDiagnostics {
     file: PathBuf,
     problems: Vec<Problem>,
     positions: Vec<(usize, usize)>,
+    source_lines: BTreeMap<usize, Box<str>>,
     pub(super) json: Option<serde_json::Error>,
 }
 
@@ -71,6 +75,7 @@ impl FileDiagnostics {
                 file: &self.file,
                 line,
                 column,
+                source: self.source_lines.get(&line).map_or("", Box::as_ref),
             })
     }
 }
@@ -104,7 +109,7 @@ pub(super) fn read(
     let document: Value =
         serde_json::from_str(&text).map_err(|error| syntax_error(path, &text, error))?;
     let problems = if !document.is_object() {
-        let kind = match document {
+        let kind = match &document {
             Value::Array(_) => "list",
             Value::String(_) => "str",
             Value::Bool(_) => "bool",
@@ -113,9 +118,10 @@ pub(super) fn read(
             Value::Null => "NoneType",
             Value::Object(_) => unreachable!("checked above"),
         };
-        vec![problem(format!(
-            "the file must hold a JSON object, got {kind}"
-        ))]
+        vec![problem(
+            format!("the file must hold a JSON object, got {kind}"),
+            Some(document),
+        )]
     } else {
         match decode(&document) {
             Err(SystemError::Definition(problems)) => problems,
@@ -123,19 +129,22 @@ pub(super) fn read(
         }
     };
     let positions = positions(&text, &problems);
+    let source_lines = source_lines(&text, &positions);
     Err(SystemError::FileDefinition(Box::new(FileDiagnostics {
         file: path.into(),
         problems,
         positions,
+        source_lines,
         json: None,
     })))
 }
 
-fn problem(message: String) -> Problem {
+fn problem(message: String, value: Option<Value>) -> Problem {
     Problem {
         path: String::new(),
         kind: ProblemKind::Invalid,
         message,
+        value,
         fix: None,
     }
 }
@@ -200,10 +209,20 @@ fn syntax_error(path: &Path, text: &str, error: serde_json::Error) -> SystemErro
     };
     SystemError::FileDefinition(Box::new(FileDiagnostics {
         file: path.into(),
-        problems: vec![problem(message)],
+        problems: vec![problem(message, None)],
         positions: vec![position],
+        source_lines: source_lines(text, &[position]),
         json: Some(error),
     }))
+}
+
+fn source_lines(text: &str, positions: &[(usize, usize)]) -> BTreeMap<usize, Box<str>> {
+    let wanted: BTreeSet<_> = positions.iter().map(|&(line, _)| line).collect();
+    text.split('\n')
+        .zip(1..)
+        .filter(|(_, line)| wanted.contains(line))
+        .map(|(source, line)| (line, source.trim().into()))
+        .collect()
 }
 
 const EXPECTING_PROPERTY_NAME: &str = "Expecting property name enclosed in double quotes";

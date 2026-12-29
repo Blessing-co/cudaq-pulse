@@ -230,6 +230,7 @@ struct BoundLaw {
 }
 
 /// Independent, reproducible drift histories for selected system parameters.
+#[doc = include_str!("../../python_links/system/drift/Drift.md")]
 pub struct Drift {
     seed: u128,
     entries: Vec<BoundLaw>,
@@ -413,6 +414,7 @@ fn problem(path: &str, kind: ProblemKind, message: &str) -> SystemError {
         path: path.into(),
         kind,
         message: message.into(),
+        value: None,
         fix: None,
     }])
 }

@@ -14,6 +14,7 @@ fn system_definition_diagnostic_display_matches_python() {
         path: "controllers[0].drives".into(),
         kind: ProblemKind::Invalid,
         message: "no drives are assigned".into(),
+        value: None,
         fix: Some("assign a drive line".into()),
     };
     let many = (0..13)
@@ -25,6 +26,7 @@ fn system_definition_diagnostic_display_matches_python() {
             },
             kind: ProblemKind::Invalid,
             message: format!("invalid line Ω{index}"),
+            value: None,
             fix: None,
         })
         .collect();
@@ -65,6 +67,27 @@ fn unknown_system_diagnostic_display_matches_python() {
             error.to_string(),
             expected[case].as_str().unwrap(),
             "{case}"
+        );
+    }
+}
+
+#[test]
+fn unknown_system_suggestions_keep_the_argument() {
+    for (spec, suggestion) in [
+        ("transmon_latice:4:ring", "transmon_lattice:4:ring"),
+        ("Transmon_Lattice:4", "transmon_lattice:4"),
+        ("atom_aray:16:grid", "atom_array:16:grid"),
+        ("cat_chian:3", "cat_chain:3"),
+    ] {
+        let Err(error) = QuantumSystem::from_spec(spec) else {
+            panic!("{spec} unexpectedly resolved to a registered quantum system");
+        };
+        assert!(matches!(&error, SystemError::UnknownSystem(found) if found == spec));
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("did you mean '{suggestion}'?")),
+            "{error}"
         );
     }
 }

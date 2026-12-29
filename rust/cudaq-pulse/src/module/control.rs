@@ -5,9 +5,10 @@ use std::mem;
 
 use cudaq_pulse_sys as sys;
 use serde::Deserialize;
+use serde_json::Value;
 
 use super::{Module, check_status};
-use crate::{Error, LineRole, Target};
+use crate::{Error, LineRole, Target, formatting::PythonFloat};
 
 type LineAttributes = (bool, i64, i64, i64, f64);
 type ControllerAttributes = (
@@ -75,16 +76,86 @@ impl ControlAttributes {
     pub(crate) fn has_line_delays(&self) -> bool {
         self.line_fine_delays().next().is_some()
     }
+
+    pub(crate) fn per_controller_links(&self) -> impl Iterator<Item = i64> + '_ {
+        self.links
+            .iter()
+            .filter_map(|&(id, _, _, _, _, _, _, per_controller, _)| per_controller.then_some(id))
+    }
 }
 
 fn control_text(name: &str) -> sys::cqp_control_text {
     sys::cqp_control_text {
+        size: mem::size_of::<sys::cqp_control_text>(),
         data: name.as_ptr().cast(),
-        size: name.len(),
+        length: name.len(),
     }
 }
 
+fn labeled_controller<'a>(
+    label: &'a str,
+    controllers: &'a [Value],
+) -> Option<(&'a str, &'a Value)> {
+    let index: usize = label
+        .strip_prefix("controllers[")?
+        .strip_suffix(']')?
+        .parse()
+        .ok()?;
+    let controller = controllers.get(index)?;
+    Some((controller["name"].as_str().unwrap_or(label), controller))
+}
+
+fn label_alignment_violation(violation: &str, controllers: &[Value]) -> Option<String> {
+    let (owner, sync) = violation.split_once(": the sync at ")?;
+    let (owner, controller) = labeled_controller(owner, controllers)?;
+    let (sync, peers) = sync.split_once(" with the pulses of ")?;
+    let (peers, spread) = peers.split_once(", but they land within ")?;
+    let peers = peers
+        .split(", ")
+        .map(|peer| labeled_controller(peer, controllers).map(|(label, _)| label))
+        .collect::<Option<Vec<_>>>()?
+        .join(", ");
+    let (spread, tolerance) = spread.split_once("alignment_tolerance_cycles of ")?;
+    let (tolerance, advice) = tolerance.split_once(';')?;
+    let tolerance = match controller["limits"]["alignment_tolerance_cycles"].as_number() {
+        Some(value) if value.is_f64() => PythonFloat(value.as_f64()?).to_string(),
+        Some(value) => value.to_string(),
+        None => tolerance.to_owned(),
+    };
+    Some(format!(
+        "{owner}: the sync at {sync} with the pulses of {peers}, but they land within \
+         {spread}alignment_tolerance_cycles of {tolerance};{advice}"
+    ))
+}
+
 impl Module {
+    pub(crate) fn check_target_program_limits(
+        &self,
+        readout_latency_cycles: i64,
+        target: &Target,
+    ) -> Result<(), Error> {
+        self.check_program_limits(readout_latency_cycles)
+            .map_err(|error| match error {
+                Error::UnclockedAlignment {
+                    error,
+                    mut violations,
+                } => {
+                    if let Some(controllers) =
+                        target.export_control_system()["controllers"].as_array()
+                    {
+                        for violation in &mut violations {
+                            if let Some(labeled) = label_alignment_violation(violation, controllers)
+                            {
+                                *violation = labeled;
+                            }
+                        }
+                    }
+                    Error::UnclockedAlignment { error, violations }
+                }
+                error => error,
+            })
+    }
+
     /// Attach the target's controller placement, program limits, and costs for the used links.
     pub fn apply_target(
         &self,
@@ -107,6 +178,7 @@ impl Module {
             .iter()
             .map(|&(readout, qudit, owner, delay_cycles, fine_delay_ns)| {
                 sys::cqp_control_line_input {
+                    size: mem::size_of::<sys::cqp_control_line_input>(),
                     kind: if readout {
                         sys::CQP_CONTROL_LINE_READOUT
                     } else {
@@ -127,6 +199,7 @@ impl Module {
                     .iter()
                     .map(
                         |&(controller, latency_cycles)| sys::cqp_control_peer_input {
+                            size: mem::size_of::<sys::cqp_control_peer_input>(),
                             controller,
                             latency_cycles,
                         },
@@ -155,6 +228,7 @@ impl Module {
                 let persistent = u32::from(persistent) * sys::CQP_CONTROL_PERSISTENT_FRAMES;
                 let blocks = u32::from(blocks) * sys::CQP_CONTROL_BLOCKS_ON_CALLS;
                 sys::cqp_control_controller_input {
+                    size: mem::size_of::<sys::cqp_control_controller_input>(),
                     grid_cycles,
                     clock_ratio_numerator,
                     clock_ratio_denominator,
@@ -172,6 +246,7 @@ impl Module {
             .iter()
             .map(
                 |(controller, duration_ns, name)| sys::cqp_control_program_limit_input {
+                    size: mem::size_of::<sys::cqp_control_program_limit_input>(),
                     controller: *controller,
                     duration_ns: *duration_ns,
                     name: control_text(name),
@@ -194,6 +269,7 @@ impl Module {
                     name,
                 ) = row;
                 sys::cqp_control_link_input {
+                    size: mem::size_of::<sys::cqp_control_link_input>(),
                     id: *id,
                     fixed_ns: *fixed_ns,
                     bytes_per_ns: *bytes_per_ns,
@@ -215,9 +291,14 @@ impl Module {
             .map(|rows| {
                 rows.iter()
                     .map(|row| {
-                        row["limits"]["alignment_tolerance_cycles"]
-                            .as_i64()
-                            .unwrap_or(0)
+                        let tolerance = &row["limits"]["alignment_tolerance_cycles"];
+                        // Native start uncertainty is integral. Use Python's
+                        // tolerance margin before rounding down to that grid.
+                        tolerance.as_i64().unwrap_or_else(|| {
+                            tolerance
+                                .as_f64()
+                                .map_or(0, |cycles| (cycles + 1e-9).floor() as i64)
+                        })
                     })
                     .collect::<Vec<_>>()
             })
@@ -230,6 +311,7 @@ impl Module {
                 let supports = row["limits"]["supports"].as_array()?;
                 (!supports.iter().any(|word| word == "forward_outcome")).then(|| {
                     sys::cqp_control_outcome_forwarding_refusal_input {
+                        size: mem::size_of::<sys::cqp_control_outcome_forwarding_refusal_input>(),
                         controller: index as i64,
                         name: control_text(row["name"].as_str().unwrap_or_default()),
                     }
@@ -252,8 +334,9 @@ impl Module {
             links: links.as_ptr(),
             link_count: links.len(),
             unclocked_alignment_tolerances: sys::cqp_span_i64 {
+                size: mem::size_of::<sys::cqp_span_i64>(),
                 data: unclocked_alignment_tolerances.as_ptr(),
-                size: unclocked_alignment_tolerances.len(),
+                count: unclocked_alignment_tolerances.len(),
             },
         };
         let capabilities = sys::cqp_control_capabilities_input {

@@ -256,9 +256,9 @@ step during instruction emission:
    step 0 is off the timestep
 
 Python’s ``cudaq_pulse.controller.check`` checks a scheduled program against
-another controller without raising. In Rust, ``Scheduled::check_limits``
-checks the feedback latency, and the example checks minimum pulse length
-on the flat schedule.
+another controller without raising. Rust’s ``Scheduled::check_limits`` returns
+diagnostics for the supplied pulse length and feedback latency limits on the
+placed schedule.
 
 .. code-block:: python
 
@@ -285,8 +285,8 @@ on the flat schedule.
 
 .. rust-output::
 
-   - line 0: the drive at 0 lasts 40 cycles; minimum 64
-   - line 0: the drive at 440 lasts 40 cycles; minimum 64
+   - line 0 (drive of qudit 0): the drive at 0 lasts 40 cycles; the controller plays none shorter than 64 (Controller.min_pulse_cycles)
+   - line 0 (drive of qudit 0): the drive at 440 lasts 40 cycles; the controller plays none shorter than 64 (Controller.min_pulse_cycles)
    - line 0: the drive at 440 depends on the readout ending at 240; the controller needs 400 cycles of feedback latency (start at 640 or later; schedule with rcp and readout_latency_cycles >= feedback_latency_cycles)
 
 .. themed-figure:: figures/controller_refusals.svg

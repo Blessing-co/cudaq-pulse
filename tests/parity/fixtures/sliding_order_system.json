@@ -1,0 +1,98 @@
+{
+  "format": "cudaq-pulse.system/1",
+  "written_by": "cudaq-pulse 0.1.dev1",
+  "name": "ladder:3",
+  "model": {
+    "kind": "transmon"
+  },
+  "attribution": "",
+  "qudits": [
+    {
+      "index": 0,
+      "frequency_hz": 5000000000.0,
+      "anharmonicity_hz": -300000000.0,
+      "t1_us": 50.0,
+      "t2_star_us": 30.0,
+      "label": "",
+      "drive": null,
+      "readout": null,
+      "t2_echo_us": null,
+      "thermal_population": 0.0
+    },
+    {
+      "index": 1,
+      "frequency_hz": 5100000000.0,
+      "anharmonicity_hz": -300000000.0,
+      "t1_us": 50.0,
+      "t2_star_us": 30.0,
+      "label": "",
+      "drive": null,
+      "readout": null,
+      "t2_echo_us": null,
+      "thermal_population": 0.0
+    },
+    {
+      "index": 2,
+      "frequency_hz": 5200000000.0,
+      "anharmonicity_hz": -300000000.0,
+      "t1_us": 50.0,
+      "t2_star_us": 30.0,
+      "label": "",
+      "drive": null,
+      "readout": null,
+      "t2_echo_us": null,
+      "thermal_population": 0.0
+    }
+  ],
+  "couplings": [],
+  "residual_zz": [],
+  "layout": [
+    0,
+    1,
+    2
+  ],
+  "clock_ghz": 2.0,
+  "control_system": {
+    "controllers": [
+      {
+        "clock_ghz": null,
+        "cycles_per_timestep": 1,
+        "instruction_cycles": 1,
+        "min_idle_cycles": 0,
+        "sample_rate_ghz": null,
+        "waveform_memory_samples": null,
+        "max_frequencies_per_line": null,
+        "detectors": {},
+        "detector_recovery_cycles": 0,
+        "feedback_latency_cycles": 0,
+        "max_pulses": null,
+        "max_fine_delay_ns": 0.0,
+        "alignment_tolerance_cycles": 0,
+        "supports_timeouts": true,
+        "drive_lines": [
+          0,
+          1,
+          2
+        ],
+        "readout_lines": [],
+        "clock_skew_cycles": 0,
+        "supports": null,
+        "backend": null,
+        "model": null,
+        "version": null
+      }
+    ],
+    "links": {
+      "controller": {
+        "fixed_ns": 0.0,
+        "bytes_per_ns": 0.0,
+        "feedback_ns": 0.0,
+        "slots": 64,
+        "slot_bytes": 1024
+      }
+    },
+    "max_concurrent_drives": 3,
+    "max_concurrent_readouts": null,
+    "line_switch_penalty_cycles": 0
+  }
+}

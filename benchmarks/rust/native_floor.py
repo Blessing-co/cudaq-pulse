@@ -10,7 +10,7 @@ from pathlib import Path
 from runpy import run_path
 
 ROOT = Path(__file__).resolve().parents[2]
-NATIVE_LIBRARY = "libcudaq_pulse_c.so"
+NATIVE_LIBRARY = re.compile(r"libcudaq_pulse_c\.so(?:\.\d+)*")
 C_API = re.compile(r"cqp_[a-z0-9_]+(?:'\d+)?")
 
 
@@ -55,7 +55,7 @@ def native_instructions(path: Path) -> int:
             elif line.startswith("calls="):
                 read_cost = (
                     caller_object == executable
-                    and Path(target_object).name == NATIVE_LIBRARY
+                    and NATIVE_LIBRARY.fullmatch(Path(target_object).name) is not None
                     and C_API.fullmatch(target) is not None
                 )
     if not executable or instruction_column is None or read_cost:

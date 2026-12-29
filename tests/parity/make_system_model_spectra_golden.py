@@ -55,7 +55,7 @@ def transition_tables():
     return result
 
 
-def main():
+def spectra_fixture():
     fixtures = Path(__file__).with_name("systems")
     models = {
         "generic": SimulationModel({2: 4}),
@@ -97,14 +97,17 @@ def main():
             SimulationModel(overrides)
         except InvalidValueError as error:
             invalid.append(str(error))
-    result = {
+    return {
         "spectra": cases,
         "levels": levels,
         "invalid_overrides": invalid,
         "transition_tables": transition_tables(),
     }
+
+
+def main():
     Path(__file__).with_name("system_model_spectra.json").write_text(
-        json.dumps(result, allow_nan=False, separators=(",", ":")) + "\n"
+        json.dumps(spectra_fixture(), allow_nan=False, separators=(",", ":")) + "\n"
     )
 
 

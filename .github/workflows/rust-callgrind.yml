@@ -111,7 +111,9 @@ jobs:
       - name: Check the Python benchmark fixtures
         env:
           PYTHONPATH: build/dev/python
-        run: uv run --no-sync python -m pytest tests/test_rust_perf_twins.py -q
+        run: |
+          uv run --no-sync python tools/perf-gate-rust.py --strict --check-twins
+          uv run --no-sync python -m pytest tests/test_rust_perf_twins.py -q
       - name: Check benchmark sizes and measure instructions
         id: measure
         working-directory: rust

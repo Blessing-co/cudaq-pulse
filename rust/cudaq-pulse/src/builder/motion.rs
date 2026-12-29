@@ -364,7 +364,36 @@ impl KernelBuilder<'_> {
         Ok(CouplingLine { key, carriers })
     }
 
-    /// Allocate the line's own tone from the target's resolved pump facts.
+    /// Resolve and allocate the line's own tone from the target operator.
+    #[track_caller]
+    pub fn inferred_coupling_tone(&mut self, line: &CouplingLine) -> BuildResult<Tone> {
+        let state = self.line_state(line.key)?;
+        if let Some(index) = state
+            .tone
+            .filter(|index| self.scopes.contains(&self.tones[*index].scope))
+        {
+            return Ok(Tone {
+                owner: self.owner,
+                index,
+            });
+        }
+        let &[a, b] = line.carriers.as_slice() else {
+            return Err(BuildError::InvalidInput(
+                "a coupling tone needs a line of two qudits",
+            ));
+        };
+        if a < 0 || b < 0 {
+            return Err(BuildError::InvalidInput(
+                "a coupling tone needs two static qudits on its line",
+            ));
+        }
+        let target = self.target.ok_or(BuildError::InvalidInput(
+            "a coupling tone needs its compile target",
+        ))?;
+        self.coupling_tone(line, target.coupling_pump([a, b])?)
+    }
+
+    /// Allocate the line's own tone from an explicit frequency and followers.
     #[track_caller]
     pub fn coupling_tone(&mut self, line: &CouplingLine, pump: CouplingPump) -> BuildResult<Tone> {
         let state = self.line_state(line.key)?;

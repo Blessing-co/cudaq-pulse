@@ -4,7 +4,7 @@
 //! Export four simultaneous readouts on one feedline in controller format /2.
 
 use cudaq_pulse::{
-    BuildResult, CompileOptions, Error, Target, compile,
+    BuildResult, CompileOptions, ErrorCode, ErrorKind, Target, compile,
     export::{ControllerProgram, EventKind, ExportOptions, Format, LineRole},
     kernel,
 };
@@ -83,10 +83,24 @@ fn main() -> ExampleResult {
     assert_eq!(seen, ANCILLAS.len());
 
     let limited = Target::from_json(include_str!("../targets/multiplexed_readout_two.json"))?;
-    let error = export(&limited).expect_err("four concurrent readouts cannot use two slots");
+    let kernel = measure_ancillas(&limited)?;
+    let error = compile(&kernel, &CompileOptions::default())
+        .and_then(|compiled| compiled.lower(&[]))
+        .expect_err("four concurrent readouts cannot use two slots");
+    assert_eq!(error.kind(), ErrorKind::ControllerLimit);
+    assert_eq!(error.error_code(), Some(ErrorCode::ControllerLimit));
     assert!(
-        matches!(error.downcast_ref::<Error>(), Some(Error::InvalidExport(message)) if message.contains("no shared tone slot")),
+        error
+            .to_string()
+            .contains("plays at most 2 (max_concurrent_tones)"),
         "unexpected rejection: {error}",
+    );
+    assert_eq!(
+        serde_json::to_value(error.controller_limits_exceeded()?)?,
+        serde_json::json!([{
+            "where": "controllers[0]", "limit": "max_concurrent_tones",
+            "line": null, "count": 1, "value": 3, "bound": 2, "unit": "tones", "cycle": 0,
+        }])
     );
     println!("two tone slots: {error}");
     Ok(())

@@ -7,7 +7,7 @@
     "across_listing": {
       "abridged": false,
       "gpu": false,
-      "output": "; controller 0\nset_freq ch0.0 5000000000\nacquire ch0.0 w0 0.05 m0\nset_freq ch0.1 5300000000\nacquire ch0.1 w0 0.05 m1\nwait 70\nsubmit L0 m0 m1\nwait 18\npoll L0 a3\nbranch a3.ok end1\nset_freq ch1 5300000000\nplay ch1 w1 0.5\nend1:\n; controller 1\nwait 88\npoll L0 a3\nbranch !a3 end0\nset_freq ch0 5600000000\nplay ch0 w0 0.5\nend0:"
+      "output": "; controller 0\nset_freq ch0.0 5000000000\nacquire ch0.0 w0 0.05 m0\nset_freq ch0.1 5300000000\nacquire ch0.1 w0 0.05 m1\nwait 70\nsubmit L0 m0 m1\nwait 18\npoll L0 a3\nbranch a3.ok end1\nset_freq ch1 5300000000\ndrive ch1 w1 0.5\nend1:\n; controller 1\nwait 88\npoll L0 a3\nbranch !a3 end0\nset_freq ch0 5600000000\ndrive ch0 w0 0.5\nend0:"
     },
     "aligned": {
       "abridged": false,
@@ -22,7 +22,7 @@
     "deadline_listing": {
       "abridged": false,
       "gpu": false,
-      "output": "set_freq ch0.0 5000000000\nacquire ch0.0 w0 0.05 m0\nset_freq ch0.1 5300000000\nacquire ch0.1 w0 0.05 m1\nwait 70\nsubmit L0 m0 m1\nwait 18\npoll L0 a3\nbranch !a3 end0\nset_freq ch1 5000000000\nplay ch1 w1 0.5\nend0:\nbranch a3.ok end1\nset_freq ch2 5300000000\nplay ch2 w1 0.5\nend1:"
+      "output": "set_freq ch0.0 5000000000\nacquire ch0.0 w0 0.05 m0\nset_freq ch0.1 5300000000\nacquire ch0.1 w0 0.05 m1\nwait 70\nsubmit L0 m0 m1\nwait 18\npoll L0 a3\nbranch !a3 end0\nset_freq ch1 5000000000\ndrive ch1 w1 0.5\nend0:\nbranch a3.ok end1\nset_freq ch2 5300000000\ndrive ch2 w1 0.5\nend1:"
     },
     "deadline_round": {
       "gpu": false,
@@ -40,7 +40,7 @@
     "feedback_branch": {
       "abridged": false,
       "gpu": false,
-      "output": ".chan ch0 drive q2\n.wave w0 40\nwait 80\nbranch !m0 end0\nset_freq ch0 5600000000\nplay ch0 w0 0.5\nend0:"
+      "output": ".chan ch0 drive q2\n.wave w0 40\nwait 80\nbranch !m0 end0\nset_freq ch0 5600000000\ndrive ch0 w0 0.5\nend0:"
     },
     "flip_other": {
       "gpu": false,
@@ -104,7 +104,7 @@
     "unclocked": {
       "abridged": false,
       "gpu": false,
-      "output": "controllers[0]: the sync at 40 lines up the drive on line 0 with\nthe pulses of controllers[1], but they land within 1 of its\ncycles of where they are meant to (1 without a shared\nreference_clock_ghz), more than its alignment_tolerance_cycles\nof 0; share a reference_clock_ghz between them, or raise its\nalignment_tolerance_cycles to 1"
+      "output": "controllers[0] (toy.sequencer): the sync at 40 lines up the\ndrive on line 0 with the pulses of controllers[1]\n(toy.sequencer), but they land within 1 of its cycles of where\nthey are meant to (1 without a shared reference_clock_ghz), more\nthan its alignment_tolerance_cycles of 0; share a\nreference_clock_ghz between them, or raise its\nalignment_tolerance_cycles to 1"
     },
     "widths": {
       "gpu": false,
