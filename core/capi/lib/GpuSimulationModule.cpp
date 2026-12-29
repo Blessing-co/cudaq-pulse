@@ -72,17 +72,16 @@ void runGpu(cqp_gpu_runtime_s &runtime, mlir::ModuleOp module,
   const auto shape = densityShape(module);
 
   std::vector<cqp_complex_f64> initial;
-  if (options.initial_density.size) {
-    if (!options.initial_density.data ||
-        options.initial_density.size != shape.cells)
+  const auto &density = options.initial_density;
+  if (const auto cells = capi::spanCount(density, "initial density"); cells) {
+    if (!density.data || cells != shape.cells)
       throw InvalidValue(
           "GPU simulation initial density does not match its modes");
     initial.resize(shape.cells);
     // cuDensityMat stores the ket index first.
     for (size_t row = 0; row < shape.dimension; ++row)
       for (size_t column = 0; column < shape.dimension; ++column) {
-        auto value =
-            options.initial_density.data[row * shape.dimension + column];
+        auto value = density.data[row * shape.dimension + column];
         if (!std::isfinite(value.real) || !std::isfinite(value.imaginary))
           throw InvalidValue("GPU simulation initial density must be finite");
         initial[column * shape.dimension + row] = value;
@@ -132,7 +131,7 @@ void runGpu(cqp_gpu_runtime_s &runtime, mlir::ModuleOp module,
 } // namespace
 
 cqp_status cqp_module_simulate_gpu(cqp_gpu_runtime runtime, cqp_module module,
-                                   const cqp_cpu_program_options *options,
+                                   const cqp_cpu_program_options *inputOptions,
                                    cqp_buffer *result, size_t *dimension) {
   return capi::protect([&] {
     if (!result || !dimension)
@@ -140,14 +139,13 @@ cqp_status cqp_module_simulate_gpu(cqp_gpu_runtime runtime, cqp_module module,
           "GPU simulation result and dimension must be provided");
     *result = {};
     *dimension = 0;
-    if (!runtime || !module || !options)
+    if (!runtime || !module || !inputOptions)
       throw InvalidValue("GPU simulation needs a runtime, module and options");
-    if (options->size < capi::simulationOptionsRequiredSize ||
-        options->version != CQP_CPU_SIMULATION_VERSION)
-      throw capi::AbiError("unsupported GPU program simulation input layout");
-    if (capi::hasFluxTunings(*options))
+    const auto options = capi::readSimulationOptions(
+        inputOptions, "unsupported GPU program simulation input layout");
+    if (capi::hasFluxTunings(options))
       throw Unsupported("GPU simulation does not support sampled flux tuning");
-    if (capi::hasPairControlCallbacks(*options))
+    if (capi::hasPairControlCallbacks(options))
       throw Unsupported(
           "GPU simulation does not support coupling control callbacks");
     runtime->checkProcess();
@@ -155,10 +153,10 @@ cqp_status cqp_module_simulate_gpu(cqp_gpu_runtime runtime, cqp_module module,
       std::lock_guard guard(module->mutex);
       return copyForLowering(*module->decoded.module, loweringDialectRegistry);
     }();
-    capi::applySimulationOptions(*copy, *options);
+    capi::applySimulationOptions(*copy, options);
     if ((*copy)->hasAttr("pulse.operator_terms"))
       throw Unsupported(
           "GPU simulation does not support custom coupling operators");
-    runGpu(*runtime, *copy, *options, *result, *dimension);
+    runGpu(*runtime, *copy, options, *result, *dimension);
   });
 }

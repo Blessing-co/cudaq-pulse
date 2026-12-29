@@ -4,18 +4,36 @@
 #ifndef CUDAQ_PULSE_C_STATUS_H
 #define CUDAQ_PULSE_C_STATUS_H
 
+#include "AbiSize.h"
 #include "Errors.h"
 #include "cudaq-pulse-c/types.h"
 #include "cudaq-pulse/Analysis/DiagnosticCode.h"
 
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 namespace cudaq_pulse::capi {
 
-struct AbiError : std::invalid_argument {
-  using std::invalid_argument::invalid_argument;
-};
+// Records embedded by value or stored in arrays have a fixed stride.
+template <typename T>
+void checkFixedLayout(const T &record, const char *name) {
+  if (record.size != sizeof(T))
+    throw AbiError(std::string(name) + " has the wrong record size");
+}
+
+template <typename T>
+void checkTextLayout(const T &text, const char *name) {
+  if (text.size || text.data || text.length)
+    checkFixedLayout(text, name);
+}
+
+template <typename T>
+size_t spanCount(const T &span, const char *name) {
+  if (span.size || span.data || span.count)
+    checkFixedLayout(span, name);
+  return span.count;
+}
 
 void resetError() noexcept;
 const cqp_error *lastError() noexcept;

@@ -392,7 +392,7 @@ impl Module {
                 storage.column(raw.breaks, raw.break_count, TIMING)?,
                 storage.column(raw.loops, raw.loop_count, TIMING)?,
                 storage.column(raw.reserved, raw.reserved_count, TIMING)?,
-                storage.column(raw.line_lists.data, raw.line_lists.size, TIMING)?,
+                storage.column(raw.line_lists.data, raw.line_lists.count, TIMING)?,
             )
         };
         let lines = lines

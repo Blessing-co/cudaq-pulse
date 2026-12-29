@@ -351,6 +351,17 @@ fn each_per_controller_link_instance_matches_its_python_timeline_row() {
         "../../../tests/parity/controller_usage_placement.json"
     ))
     .unwrap();
+    let mut document = placement["target"].clone();
+    // Match the off-board decoder used by the Python timeline regression.
+    for controller in document["control_system"]["controllers"]
+        .as_array_mut()
+        .unwrap()
+    {
+        controller["limits"]
+            .as_object_mut()
+            .unwrap()
+            .remove("processors");
+    }
 
     #[kernel]
     fn two_rounds() -> BuildResult<()> {
@@ -383,7 +394,6 @@ fn each_per_controller_link_instance_matches_its_python_timeline_row() {
     }
 
     for per_controller in [false, true] {
-        let mut document = placement["target"].clone();
         document["control_system"]["links"][0]["per_controller"] = per_controller.into();
         let target = Target::from_json(document.to_string()).unwrap();
         let scheduled = compile(

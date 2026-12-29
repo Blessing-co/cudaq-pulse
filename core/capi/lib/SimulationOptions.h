@@ -4,6 +4,7 @@
 #ifndef CUDAQ_PULSE_C_SIMULATION_OPTIONS_INTERNAL_H
 #define CUDAQ_PULSE_C_SIMULATION_OPTIONS_INTERNAL_H
 
+#include "AbiSize.h"
 #include "cudaq-pulse-c/simulate.h"
 
 namespace mlir {
@@ -14,6 +15,16 @@ namespace cudaq_pulse::capi {
 
 inline constexpr size_t simulationOptionsRequiredSize =
     offsetof(cqp_cpu_program_options, thermal_populations);
+
+inline cqp_cpu_program_options
+readSimulationOptions(const cqp_cpu_program_options *source,
+                      const char *layoutError) {
+  auto options =
+      readSizedInput<simulationOptionsRequiredSize>(source, layoutError);
+  if (options.version != CQP_CPU_SIMULATION_VERSION)
+    throw AbiError(layoutError);
+  return options;
+}
 
 inline bool hasFluxTunings(const cqp_cpu_program_options &options) {
   constexpr auto fluxSize =
