@@ -218,7 +218,7 @@ const SweepBuilder = ({
       ? <Link className={button} to={compilerLink}>{unsavedSource ? "Save in Compiler" : "Open in Compiler"}</Link>
       : <div className="flex flex-wrap items-center gap-2">
         {calibration && <Link className={button} to={compilerLink}>Open in Compiler</Link>}
-        <LearnButton topic="parameter_sweep" />
+        <LearnButton topic={calibration ? "pulse_lab_calibration_axes" : "parameter_sweep"} />
       </div>}>
       <div className="sweep-form min-w-0 space-y-4 text-xs">
         {calibration && <p id="program" className="scroll-mt-24 text-[var(--muted)]">

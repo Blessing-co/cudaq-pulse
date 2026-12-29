@@ -8,6 +8,8 @@ export const GLOSSARY_TERMS: Record<string, string> = {
   pulse_lab_control: "Control composition and wiring",
   pulse_lab_compiler: "Compiler source and artifacts",
   pulse_lab_calibration: "Calibration database and sweeps",
+  pulse_lab_calibration_axes: "Set up a calibration sweep",
+  pulse_lab_wire_ports: "Wire compatible ports",
   pulse_lab_run: "Experiment runs and results",
   pulse_lab_iq: "Recorded I/Q measurements",
   pulse_lab_qec: "Detector and decoder checks",

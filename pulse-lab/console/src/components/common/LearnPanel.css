@@ -27,6 +27,31 @@
   font-weight: var(--pl-weight-semibold);
 }
 
+.pl-learn .pl-learn__back, .pl-learn .pl-learn__topic {
+  height: auto;
+  min-height: var(--pl-control-height);
+  text-align: start;
+  white-space: normal;
+}
+
+.pl-learn__back { justify-self: start; }
+
+.pl-learn__topics { display: grid; gap: var(--pl-space-2); }
+
+.pl-learn .pl-learn__topic {
+  display: grid;
+  justify-content: stretch;
+  gap: var(--pl-space-1);
+  width: 100%;
+  padding: var(--pl-space-2) var(--pl-space-3);
+  font-weight: var(--pl-weight-semibold);
+}
+
+.pl-learn__topic-description {
+  color: var(--pl-fg-muted);
+  font-weight: normal;
+}
+
 .pl-learn__copy > * + *, .pl-learn__copy li + li, .pl-learn__references li + li {
   margin-top: var(--pl-space-2);
 }

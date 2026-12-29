@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { renderToString } from "katex";
 import ReactMarkdown from "react-markdown";
 import { getGlossaryEntry } from "../../config/educationGlossary";
@@ -17,15 +17,32 @@ function MarkdownCopy({ children }: { children: string }) {
 export default function LearnPanel() {
   const topic = useExperimentStore(state => state.learnPanelTopic);
   const setTopic = useExperimentStore(state => state.setLearnPanelTopic);
+  const [history, setHistory] = useState<string[]>([]);
   const panelRef = useRef<HTMLDialogElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const headingId = useId();
   const entry = topic ? getGlossaryEntry(topic) : undefined;
+  const previousTopic = history[history.length - 1];
+  const previous = previousTopic ? getGlossaryEntry(previousTopic) : undefined;
+  const workflows = entry?.workflowTopics?.flatMap(key => {
+    const concept = getGlossaryEntry(key);
+    return concept ? [{ key, term: concept.term, description: concept.shortDefinition }] : [];
+  });
   const related = entry?.relatedConcepts.flatMap(key => {
     const concept = getGlossaryEntry(key);
-    return concept ? [{ key, term: concept.term }] : [];
+    return concept && !entry.workflowTopics?.includes(key) ? [{ key, term: concept.term }] : [];
   });
+
+  function openTopic(key: string) {
+    if (topic) setHistory(current => [...current, topic]);
+    setTopic(key);
+  }
+
+  function goBack() {
+    setHistory(current => current.slice(0, -1));
+    setTopic(previousTopic);
+  }
 
   useEffect(() => {
     const panel = panelRef.current;
@@ -56,7 +73,24 @@ export default function LearnPanel() {
 
     <div className="pl-drawer__body pl-learn__body" ref={bodyRef}>
       {entry ? <>
+        {previous && <button type="button" className="pl-button pl-learn__back" onClick={goBack}>Back to {previous.term}</button>}
         <p className="pl-learn__definition">{entry.shortDefinition}</p>
+        {workflows && workflows.length > 0 && <section>
+          <h3>Topics</h3>
+          <ul className="pl-learn__topics">
+            {workflows.map(({ key, term, description }) => {
+              const titleId = `${headingId}-${key}`;
+              const detailId = `${titleId}-description`;
+              return <li key={key}>
+                <button type="button" className="pl-button pl-learn__topic" onClick={() => openTopic(key)}
+                  aria-labelledby={titleId} aria-describedby={detailId}>
+                  <span id={titleId}>{term}</span>
+                  <span id={detailId} className="pl-learn__topic-description">{description}</span>
+                </button>
+              </li>;
+            })}
+          </ul>
+        </section>}
         <MarkdownCopy>{entry.deepDefinition}</MarkdownCopy>
         {entry.labContext && <section>
           <h3>In the lab</h3>
@@ -83,7 +117,7 @@ export default function LearnPanel() {
           <h3>Related concepts</h3>
           <ul className="flex flex-wrap gap-2">
             {related.map(({ key, term }) => <li key={key}>
-              <button type="button" className="pl-button" onClick={() => setTopic(key)}>{term}</button>
+              <button type="button" className="pl-button" onClick={() => openTopic(key)}>{term}</button>
             </li>)}
           </ul>
         </section>}

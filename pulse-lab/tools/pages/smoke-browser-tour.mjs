@@ -55,5 +55,22 @@ export async function smokeBrowserTour({ url, openWorkspace, evaluate, until }) 
   await until(() => evaluate(`!document.querySelector("dialog.pl-tour[open]") &&
     [...document.querySelectorAll("dialog[open] h2")].some(heading => /workspace/i.test(heading.textContent))`),
   "the contextual Workspace Learn panel opened from the tour");
-  console.log("Chrome verified the seven-step guided tour, live highlights, back/finish navigation, focus restoration, and contextual Learn.");
+  const learn = "dialog.pl-learn[open]";
+  const focusedTopic = title => until(() => evaluate(`(() => {
+    const heading = document.querySelector(${JSON.stringify(learn + " h2")});
+    return heading?.textContent === ${JSON.stringify(title)} && document.activeElement === heading;
+  })()`), `the focused Learn topic ${title}`);
+  await click(learn, "Compiler source and artifacts");
+  await focusedTopic("Compiler source and artifacts");
+  await until(() => evaluate(`(() => {
+    const button = [...document.querySelectorAll(${JSON.stringify(learn + " .pl-learn__topic")})]
+      .find(item => item.firstElementChild?.textContent === "Choose a compiler output");
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`), "the compiler output workflow in the Learn topic list");
+  await focusedTopic("Choose a compiler output");
+  await click(learn, "Back to Compiler source and artifacts");
+  await focusedTopic("Compiler source and artifacts");
+  console.log("Chrome verified the guided tour, live highlights, focus restoration, and Learn topic navigation.");
 }
