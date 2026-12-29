@@ -3,6 +3,7 @@
 
 // Displace storage mode C0 twice. The sweep measures the vacuum population.
 // Equal pulses at opposite phases cancel; equal phases add.
+// Vary the second pulse's phase and amplitude to trace that interference.
 module @cat_displacement_interference attributes {
   pulse.param_names = ["amplitude", "phase_rad"]
 } {

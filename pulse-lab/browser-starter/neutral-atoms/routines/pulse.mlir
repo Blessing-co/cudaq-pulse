@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+// The initial 250 ns optical drive uses zero detuning and a fixed
+// amplitude. Scheduled times are in 1 ns cycles.
+
 module @rydberg_rabi attributes {
   pulse.control_system = #pulse.control_system<clock_period_fs = 1000000>,
   pulse.param_names = ["amplitude", "detuning_hz"],

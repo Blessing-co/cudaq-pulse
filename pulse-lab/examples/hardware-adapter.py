@@ -1,6 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+# Implement acquire_point() for your control system. The adapter
+# handles per-point progress and the final JSON response.
+
 """Connect a site's Python integration to the Pulse Lab adapter protocol."""
 
 import json

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Sweep the returned delay. The entry already allocates its physical carrier.
+// The classical reply sets the wait length and selects whether to
+// apply a drive afterward.
 module @parity_classical_numeric attributes {
   classical.links = {
     "0" = {

@@ -1,6 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+# Align two drive lines after pulses of different lengths. Then compare
+# absolute tone settings on the left with relative shifts on the right.
+
 import cudaq_pulse as pulse
 
 

@@ -3,6 +3,7 @@
 
 // The registered decode_bit handler inverts the measured bit. The recorded
 // branch shows the call, its reply and the next pulse.
+// A verification readout follows the conditional correction.
 module @parity_classical attributes {
   classical.links = {
     "0" = {

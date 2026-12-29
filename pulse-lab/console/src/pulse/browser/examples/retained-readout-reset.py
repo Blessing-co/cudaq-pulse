@@ -1,6 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+# Each round prepares, reads out and resets on a 1. The final sync
+# aligns readout and drive before the next round starts.
+
 import cudaq_pulse as pulse
 
 

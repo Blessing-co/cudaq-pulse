@@ -3,6 +3,7 @@
 
 // Surface-17 transmon D1. The target clock is 2 GHz (0.5 ns per cycle).
 // Use the tutorial's 32 ns Gaussian with an 8 ns sigma.
+// Vary drive amplitude and detuning to map the excited-state response.
 module @rabi attributes {pulse.param_names = ["amplitude", "detuning_hz"]} {
   func.func @chevron(%q: !pulse.qudit, %amplitude: f64, %detuning_hz: f64) {
     %line, %tone = pulse.get_drive_line %q

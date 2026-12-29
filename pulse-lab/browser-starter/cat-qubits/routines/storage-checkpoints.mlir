@@ -3,6 +3,7 @@
 
 // Ideal storage oscillator. Compare Number and Parity in the vacuum, after a
 // resonant displacement, and after an equal displacement with opposite phase.
+// Inspect the expectation checkpoints in Run.
 module @oscillator_observations attributes {
   pulse.control_system = #pulse.control_system<clock_period_fs = 1000000>,
   pulse.quantum_system = #pulse.quantum_system<

@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+# Measure after the preparation drive. Apply a correction only on a 1.
+
 import cudaq_pulse as pulse
 
 

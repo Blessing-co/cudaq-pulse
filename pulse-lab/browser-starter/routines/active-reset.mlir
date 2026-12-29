@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+// Read out the prepared transmon, correct on a 1, then read out again
+// to inspect the result of the reset.
+
 module @active_reset attributes {
   pulse.control_system = #pulse.control_system<clock_period_fs = 500000>,
   pulse.quantum_system = #pulse.quantum_system<

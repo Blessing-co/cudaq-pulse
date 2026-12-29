@@ -1,6 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+# Prepare one transmon, then drive its flux line for a tunable duration.
+# The device profile supplies the flux-to-frequency calibration.
+
 import cudaq_pulse as pulse
 
 

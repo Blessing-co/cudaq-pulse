@@ -1,6 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+# Choose a different drive for each measured bit. In Run, compare
+# the two feedback branches and their probabilities.
+
 import cudaq_pulse as pulse
 
 

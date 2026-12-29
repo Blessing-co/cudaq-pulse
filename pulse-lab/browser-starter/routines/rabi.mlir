@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+// A resonant square drive on one transmon, timed at 0.5 ns per cycle.
+
 module attributes {
   pulse.control_system = #pulse.control_system<clock_period_fs = 500000>,
   pulse.quantum_system = #pulse.quantum_system<qudit_frequency_hz = [5.0e+9]>,

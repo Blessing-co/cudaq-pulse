@@ -3,6 +3,7 @@
 
 // Sweep the amplitude and detuning of one 250 ns laser pulse on A0.
 // The workspace shows the full 16-site device; the simulation evolves A0.
+// Read the final population across the sweep to see the Rabi chevron.
 module @rydberg_chevron attributes {
   pulse.param_names = ["amplitude", "detuning_hz"]
 } {

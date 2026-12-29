@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+// Displace storage mode C0 with a resonant 32 ns square drive.
+
 module @storage_displacement attributes {
   pulse.control_system = #pulse.control_system<clock_period_fs = 1000000>,
   pulse.param_names = ["drive_amplitude"],

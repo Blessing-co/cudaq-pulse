@@ -1,6 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+# Each round acquires a window inside the probe and resets on a 1.
+# The zero unroll threshold keeps the loop in scheduled Pulse MLIR.
+
 import cudaq_pulse as pulse
 
 

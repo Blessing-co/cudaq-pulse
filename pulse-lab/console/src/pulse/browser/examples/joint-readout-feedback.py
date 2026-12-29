@@ -1,6 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+# Start both readouts together. Use the right result to drive the left
+# transmon, and compare the joint outcome probabilities in Run.
+
 import cudaq_pulse as pulse
 
 
