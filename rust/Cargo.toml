@@ -7,6 +7,7 @@ members = [
     "cudaq-pulse",
     "cudaq-pulse-electronics",
     "cudaq-pulse-macros",
+    "cudaq-pulse-spectra",
     "cudaq-pulse-bench",
     "../docs/rust",
     "../examples/rust",

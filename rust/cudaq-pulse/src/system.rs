@@ -52,7 +52,7 @@ pub use cat::pump_fill;
 pub use cat::{CatBuffer, CatModel, two_photon_exchange};
 pub use controls::{BackendReference, ControlSystem, ControllerConfiguration};
 pub use crosstalk::{ReadoutChi, ReadoutCrosstalk};
-use dressing::{BareQudit, Exchange, Spectrum};
+use dressing::{Exchange, Spectrum, bare_qudit};
 pub use dressing::{Frequency, ModelKind};
 pub use factories::{LatticeTopology, atom_array, cat_chain, transmon_lattice};
 pub use file_diagnostics::{FileDiagnostics, LocatedProblem};
@@ -2039,16 +2039,7 @@ fn prepare_spectrum<'a>(
 ) -> Result<Spectrum, dressing::SpectrumError> {
     let bare = qudits
         .iter()
-        .map(|(&index, qudit)| {
-            (
-                index,
-                BareQudit {
-                    frequency: qudit.frequency,
-                    anharmonicity_hz: qudit.anharmonicity_hz,
-                    levels: model.levels_of(index),
-                },
-            )
-        })
+        .map(|(&index, qudit)| (index, bare_qudit(qudit, model.levels_of(index))))
         .collect();
     let exchanges = couplings
         .into_iter()
@@ -2065,7 +2056,7 @@ fn prepare_spectrum<'a>(
         })
         .collect();
     Spectrum::new(
-        model.kind.unwrap_or(ModelKind::Generic),
+        model.kind.unwrap_or(ModelKind::Generic).spectral_ladder(),
         bare,
         exchanges,
         dress,

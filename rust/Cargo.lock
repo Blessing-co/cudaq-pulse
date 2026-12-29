@@ -111,6 +111,7 @@ dependencies = [
  "blake2",
  "cudaq-pulse-electronics",
  "cudaq-pulse-macros",
+ "cudaq-pulse-spectra",
  "cudaq-pulse-sys",
  "libc",
  "num-bigint",
@@ -175,6 +176,10 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
+
+[[package]]
+name = "cudaq-pulse-spectra"
+version = "0.0.0"
 
 [[package]]
 name = "cudaq-pulse-sys"
