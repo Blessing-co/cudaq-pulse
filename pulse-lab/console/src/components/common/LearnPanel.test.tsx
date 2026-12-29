@@ -55,3 +55,53 @@ it("opens individual workflow topics and restores focus when returning to the wo
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(opener).toHaveFocus();
 });
+
+it("finds a topic by its description and returns to the previous article", () => {
+  render(<CompilerLearn />);
+  const opener = screen.getByRole("button", { name: "Learn about Compiler source and artifacts" });
+  fireEvent.click(opener);
+  let panel = within(screen.getByRole("dialog"));
+  const search = panel.getByRole("searchbox", { name: "Find a Learn topic" });
+  expect(panel.getByRole("button", { name: "Choose a compiler output" })).toBeVisible();
+  expect(panel.queryByRole("button", { name: "Wire compatible ports" })).not.toBeInTheDocument();
+
+  fireEvent.change(search, { target: { value: "accepts signal" } });
+  expect(panel.getByRole("status")).toHaveTextContent("1 topic matches.");
+  expect(panel.getByRole("button", { name: "Wire compatible ports" })).toHaveAccessibleDescription(/accepts that signal/i);
+  expect(panel.queryByRole("button", { name: "Choose a compiler output" })).not.toBeInTheDocument();
+  fireEvent.submit(panel.getByRole("search", { name: "Learn topics" }));
+
+  panel = within(screen.getByRole("dialog", { name: "Wire compatible ports" }));
+  expect(panel.getByRole("heading", { level: 2 })).toHaveFocus();
+  expect(panel.getByRole("searchbox")).toHaveValue("");
+  fireEvent.click(panel.getByRole("button", { name: "Back to Compiler source and artifacts" }));
+  expect(screen.getByRole("heading", { name: "Compiler source and artifacts" })).toHaveFocus();
+  expect(screen.getByRole("button", { name: "Choose a compiler output" })).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "Close learn panel" }));
+  expect(opener).toHaveFocus();
+});
+
+it("matches I/Q terminology, keeps search in Pulse Lab, and handles an empty result", () => {
+  render(<CompilerLearn />);
+  const opener = screen.getByRole("button", { name: "Learn about Compiler source and artifacts" });
+  fireEvent.click(opener);
+  const dialog = screen.getByRole("dialog");
+  const panel = within(dialog);
+  const search = panel.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "IQ" } });
+  const matches = within(panel.getByRole("region", { name: "Matching Learn topics" }));
+  expect(matches.getAllByRole("button")[0]).toHaveAccessibleName("Recorded I/Q measurements");
+
+  fireEvent.change(search, { target: { value: "Energy relaxation time" } });
+  expect(panel.getByRole("status")).toHaveTextContent("No matching topics.");
+  expect(panel.queryByRole("region", { name: "Matching Learn topics" })).not.toBeInTheDocument();
+  fireEvent.submit(panel.getByRole("search", { name: "Learn topics" }));
+  expect(dialog).toBeVisible();
+
+  fireEvent.change(search, { target: { value: "" } });
+  expect(panel.getByRole("button", { name: "Choose a compiler output" })).toBeVisible();
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(opener).toHaveFocus();
+});

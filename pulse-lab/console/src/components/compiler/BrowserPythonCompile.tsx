@@ -9,6 +9,7 @@ import { captureBrowserPython, MAX_BROWSER_PYTHON_CARRIERS, prepareBrowserPython
 import { browserPythonExampleDevices, browserPythonExampleKernels } from "../../pulse/browser/pythonExamples";
 import { pythonStarters } from "../../pulse/browser/pythonStarters";
 import type { BrowserDeviceProfile } from "../../pulse/browser/workspace";
+import LearnButton from "../common/LearnButton";
 import { describeError, type ProjectFile, type PythonCapture, type PythonCompiler } from "./pulseCompiler";
 import BrowserPythonRun from "./BrowserPythonRun";
 
@@ -141,6 +142,7 @@ const BrowserPythonCompile = forwardRef<PythonCompiler, BrowserPythonProps>(func
               setLatestCapture(undefined);
             }} />
         </label>
+        <div><LearnButton topic="pulse_lab_python_bindings" compact /></div>
       </div>
     </details>, toolsHost)}
   </>;

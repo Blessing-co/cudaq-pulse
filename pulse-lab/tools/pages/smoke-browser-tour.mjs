@@ -72,5 +72,17 @@ export async function smokeBrowserTour({ url, openWorkspace, evaluate, until }) 
   await focusedTopic("Choose a compiler output");
   await click(learn, "Back to Compiler source and artifacts");
   await focusedTopic("Compiler source and artifacts");
-  console.log("Chrome verified the guided tour, live highlights, focus restoration, and Learn topic navigation.");
+  await evaluate(`(() => {
+    const input = document.querySelector(${JSON.stringify(learn + ' input[type="search"]')});
+    input.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "heatmap slice");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await until(() => evaluate(`document.querySelector(${JSON.stringify(learn + ' [aria-label="Matching Learn topics"]')})
+    ?.textContent.includes("Read a heatmap slice")`), "the heatmap guide found from Compiler Learn");
+  await evaluate(`document.querySelector(${JSON.stringify(learn + " form")}).requestSubmit()`);
+  await focusedTopic("Read a heatmap slice");
+  await click(learn, "Back to Compiler source and artifacts");
+  await focusedTopic("Compiler source and artifacts");
+  console.log("Chrome verified the guided tour, Learn navigation, and workflow search across tabs.");
 }

@@ -4,7 +4,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { renderToString } from "katex";
 import ReactMarkdown from "react-markdown";
-import { getGlossaryEntry } from "../../config/educationGlossary";
+import { GLOSSARY, getGlossaryEntry } from "../../config/educationGlossary";
 import { Icon } from "../../design/icons";
 import { useExperimentStore } from "../../stores/experimentStore";
 import "katex/dist/katex.min.css";
@@ -14,14 +14,57 @@ function MarkdownCopy({ children }: { children: string }) {
   return <div className="pl-learn__copy"><ReactMarkdown>{children}</ReactMarkdown></div>;
 }
 
+type TopicLink = { key: string; term: string; description: string };
+const resultLimit = 6;
+const searchWords = (value: string): string[] => value.toLowerCase().replace(/\bi\s*\/\s*q\b/g, "iq").match(/[\p{L}\p{N}]+/gu) ?? [];
+const searchTopics = Object.entries(GLOSSARY).filter(([key]) => key.startsWith("pulse_lab_")).map(([key, entry]) => ({
+  key, term: entry.term, description: entry.shortDefinition,
+  titleWords: searchWords(entry.term), descriptionWords: searchWords(entry.shortDefinition),
+}));
+
+function findTopics(words: string[]) {
+  if (!words.length) return [];
+  return searchTopics.flatMap(topic => {
+    let relevance = 0;
+    for (const word of words) {
+      if (topic.titleWords.includes(word)) relevance += 3;
+      else if (topic.titleWords.some(title => title.startsWith(word))) relevance += 2;
+      else if (topic.descriptionWords.some(description => description.startsWith(word))) relevance++;
+      else return [];
+    }
+    return [{ ...topic, relevance }];
+  }).sort((first, second) => second.relevance - first.relevance);
+}
+
+function TopicList({ topics, id, onOpen }: { topics: TopicLink[]; id: string; onOpen: (key: string) => void }) {
+  return <ul className="pl-learn__topics">
+    {topics.map(({ key, term, description }) => {
+      const titleId = `${id}-${key}`;
+      const detailId = `${titleId}-description`;
+      return <li key={key}>
+        <button type="button" className="pl-button pl-learn__topic" onClick={() => onOpen(key)}
+          aria-labelledby={titleId} aria-describedby={detailId}>
+          <span id={titleId}>{term}</span>
+          <span id={detailId} className="pl-learn__topic-description">{description}</span>
+        </button>
+      </li>;
+    })}
+  </ul>;
+}
+
 export default function LearnPanel() {
   const topic = useExperimentStore(state => state.learnPanelTopic);
   const setTopic = useExperimentStore(state => state.setLearnPanelTopic);
   const [history, setHistory] = useState<string[]>([]);
+  const [query, setQuery] = useState("");
   const panelRef = useRef<HTMLDialogElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const headingId = useId();
+  const words = searchWords(query);
+  const finding = words.length > 0;
+  const results = findTopics(words);
+  const capped = results.length > resultLimit;
   const entry = topic ? getGlossaryEntry(topic) : undefined;
   const previousTopic = history[history.length - 1];
   const previous = previousTopic ? getGlossaryEntry(previousTopic) : undefined;
@@ -35,11 +78,18 @@ export default function LearnPanel() {
   });
 
   function openTopic(key: string) {
+    setQuery("");
+    if (topic === key) {
+      headingRef.current?.focus({ preventScroll: true });
+      bodyRef.current?.scrollTo({ top: 0, behavior: "instant" });
+      return;
+    }
     if (topic) setHistory(current => [...current, topic]);
     setTopic(key);
   }
 
   function goBack() {
+    setQuery("");
     setHistory(current => current.slice(0, -1));
     setTopic(previousTopic);
   }
@@ -71,25 +121,31 @@ export default function LearnPanel() {
         onClick={() => setTopic(null)}><Icon name="close" size={16} /></button>
     </div>
 
+    <form className="pl-learn__search" role="search" aria-label="Learn topics" onSubmit={event => {
+      event.preventDefault();
+      if (results[0]) openTopic(results[0].key);
+    }}>
+      <Icon name="search" size={15} />
+      <input type="search" aria-label="Find a Learn topic" placeholder="Find a Learn topic" value={query}
+        autoComplete="off" enterKeyHint="search" onChange={event => {
+          setQuery(event.target.value);
+          bodyRef.current?.scrollTo({ top: 0, behavior: "instant" });
+        }} />
+    </form>
+
     <div className="pl-drawer__body pl-learn__body" ref={bodyRef}>
-      {entry ? <>
-        {previous && <button type="button" className="pl-button pl-learn__back" onClick={goBack}>Back to {previous.term}</button>}
+      {previous && <button type="button" className="pl-button pl-learn__back" onClick={goBack}>Back to {previous.term}</button>}
+      <p role="status" className={finding && (!results.length || capped) ? "pl-learn__search-status" : "sr-only"}>
+        {finding && (capped ? `Showing ${resultLimit} of ${results.length} matching topics.` :
+          results.length ? `${results.length} ${results.length === 1 ? "topic matches" : "topics match"}.` : "No matching topics.")}
+      </p>
+      {finding ? (results.length > 0 && <section aria-label="Matching Learn topics">
+        <TopicList topics={results.slice(0, resultLimit)} id={headingId} onOpen={openTopic} />
+      </section>) : entry ? <>
         <p className="pl-learn__definition">{entry.shortDefinition}</p>
         {workflows && workflows.length > 0 && <section>
           <h3>Topics</h3>
-          <ul className="pl-learn__topics">
-            {workflows.map(({ key, term, description }) => {
-              const titleId = `${headingId}-${key}`;
-              const detailId = `${titleId}-description`;
-              return <li key={key}>
-                <button type="button" className="pl-button pl-learn__topic" onClick={() => openTopic(key)}
-                  aria-labelledby={titleId} aria-describedby={detailId}>
-                  <span id={titleId}>{term}</span>
-                  <span id={detailId} className="pl-learn__topic-description">{description}</span>
-                </button>
-              </li>;
-            })}
-          </ul>
+          <TopicList topics={workflows} id={headingId} onOpen={openTopic} />
         </section>}
         <MarkdownCopy>{entry.deepDefinition}</MarkdownCopy>
         {entry.labContext && <section>

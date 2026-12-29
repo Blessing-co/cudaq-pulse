@@ -15,6 +15,7 @@ import ScheduleGantt from "./gantt/ScheduleGantt";
 import { eventSource, linkLines } from "./gantt/scheduleLinks";
 import type { LineFocus } from "./SourceEditor";
 import { hideMlirLocations } from "../../../../web/mlir-locations.js";
+import LearnButton from "../common/LearnButton";
 
 const FILTER_KEYS: Array<{ key: keyof OutputFilters; label: string }> = [
   { key: "comments", label: "Comments" },
@@ -487,6 +488,7 @@ const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, se
       </p>}
       {showDiagnostics && !!diagnostics.length && (
         <div className="max-h-40 overflow-y-auto border-b border-[var(--border)] bg-[var(--bg)] px-3 py-2">
+          <LearnButton topic="pulse_lab_compile_diagnostics" compact />
           {diagnostics.map((message, index) => <pre key={index} className="whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-amber-500">{describeError(message)}</pre>)}
         </div>
       )}
