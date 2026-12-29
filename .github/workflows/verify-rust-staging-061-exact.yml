@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-name: Verify the typed timeline fixture on the exact staged Python build
+name: Replay the timeline-affected controller export shards
 
 on:
   push:
@@ -12,8 +12,13 @@ permissions:
 
 jobs:
   verify:
+    name: Exact controller export shard (${{ matrix.shard }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["5/8", "6/8"]
     env:
       CANDIDATE: dc0d3a34b3764273c5a10f6dcd4bdecc3acacc09
       PYTHON_RUN: '52421603838'
@@ -21,6 +26,7 @@ jobs:
       PYTHONPATH: ${{ github.workspace }}/build/dev/python
       OPENBLAS_NUM_THREADS: '1'
       OMP_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,10 +54,13 @@ jobs:
           path: ${{ runner.temp }}/python-build
           run-id: ${{ env.PYTHON_RUN }}
           github-token: ${{ github.token }}
-      - name: Check the timeline oracle against the original Python library
+      - name: Compare frozen exports with only the timeline oracle corrected
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
           tar -xf "$RUNNER_TEMP/python-build/build.tar"
           test -d "$PYTHONPATH/cudaq_pulse"
-          uv run --no-sync python -m pytest -q tests/test_viz.py \
-            'tests/parity/test_runtime_fixtures.py::test_runtime_fixture_matches_python[timeline]'
+          uv run --no-sync python -m pytest -p tests.export_v2.plugin --export-v2-mode=compare \
+            -m 'not gpu' --level 3 -n 2 --dist worksteal tests -q \
+            --shard="$SHARD" --durations-log="$RUNNER_TEMP/export-v2-durations.tsv"
