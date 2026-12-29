@@ -177,7 +177,7 @@ export function uniqueScheduledPythonLines(captured: string, scheduled: string[]
   const beforeFunctions = indexOperations(captured.split(/\r?\n/));
   const afterFunctions = indexOperations(scheduled);
   const result = new Map<number, number>();
-  const supported = /^(?:pulse\.(?:get_\w+_line|drive|probe|readout|acquire|sync(?:_move)?|wait|move|is_set|(?:set|shift)_(?:phase|frequency)|square|gaussian|drag|cosine|gaussian_square|tanh_ramp|custom_samples|derivative|scale|add|sub|mul|neg)|scf\.(?:if|for)|classical\.(?:submit|wait))$/;
+  const supported = /^(?:pulse\.(?:get_\w+_line|drive|probe|readout|acquire|sync(?:_move)?|wait|move|is_set|(?:set|shift)_(?:phase|frequency)|square|gaussian|drag|cosine|gaussian_square|tanh_ramp|custom_samples|derivative|scale|add|sub|mul|neg)|scf\.(?:if|for)|classical\.(?:submit|wait)|arith\.(?:add[fi]|sub[fi]|mul[fi]|divf|divsi|floordivsi|remsi|negf))$/;
   const renamedEntry = entry && beforeFunctions.has(entry) && !afterFunctions.has(entry) &&
     afterFunctions.size === 1 && afterFunctions.has("main") ? entry : undefined;
   let parameterNames: string[] = [];

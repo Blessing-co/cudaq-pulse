@@ -96,6 +96,24 @@ it("leaves ambiguous and rewritten instructions unlinked without hiding unaffect
   expect([...uniqueScheduledPythonLines(capturedPython, retained)]).toEqual([[6, 3], [7, 6]]);
 });
 
+it("maps retained arithmetic and leaves a folded constant without its own source link", () => {
+  const captured = [
+    "func.func @main() {",
+    "  %x = arith.constant 1.0 : f64",
+    "  %y = arith.constant 2.0 : f64",
+    '  %sum = arith.addf %x, %y : f64 loc("example.py":7:11)',
+    '  %value = arith.negf %sum : f64 loc("example.py":8:13)',
+    "}",
+  ];
+  const scheduled = [
+    captured[0], captured[2], captured[1],
+    "  %tmp = arith.addf %x, %y : f64",
+    "  %folded = arith.constant -3.0 : f64",
+    "}",
+  ];
+  expect([...uniqueScheduledPythonLines(captured.join("\n"), scheduled)]).toEqual([[4, 4]]);
+});
+
 it("resolves reused SSA names in separate branch arms and follows hoisted constants", () => {
   const captured = [
     "func.func @main() {",

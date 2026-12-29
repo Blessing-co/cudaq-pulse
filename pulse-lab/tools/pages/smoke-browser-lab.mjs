@@ -1818,10 +1818,18 @@ def ramsey(q: pulse.Qudit, amplitude: float = 0.125, detuning_hz: float = 0.0, p
     pythonRoute.hash = "/?" + new URLSearchParams({ source: syncPath });
     await navigate(pythonRoute.href);
     const editedSync = await editPythonValue(syncPath, /\bphase_rad\s*:\s*float\s*=\s*(?<value>0\.25)(?=\s*[,)]\s*)/, "0.5");
-    const syncCapture = await capturePython(editedSync, { onPreview: async () => {
+    const syncCapture = await capturePython(editedSync, { onPreview: async preview => {
       await hoverCodeLink(/\bwait\(left_port,/, /\bpulse\.wait\b/);
       await hoverCodeLink(/\bsync\(left_port, right_port\)/, /\bpulse\.sync\b/);
       await hoverCodeLink(/\bshift_frequency\(right_port\.tone,/, /\bpulse\.shift_frequency\b/);
+      const captured = await rpc("read_artifact", { id: preview.id, name: "captured_mlir", index: preview.point_index });
+      for (const [expression, operation] of [
+        ["5.3e9 + detuning_hz", "arith.addf"], ["-detuning_hz", "arith.negf"], ["-phase_rad", "arith.negf"],
+      ]) {
+        const line = editedSync.split("\n").findIndex(text => text.includes(expression)) + 1;
+        assert(line && captured.text.split("\n").some(row => row.includes(operation) && row.includes(`loc("${syncPath}":${line}:`)),
+          `Captured arithmetic must link to the authored ${expression} on line ${line}`);
+      }
     } });
     assert.equal(syncCapture.recipe.parameters.phase_rad, 0.5);
     for (const [index, expected] of syncFixture.points.entries()) {

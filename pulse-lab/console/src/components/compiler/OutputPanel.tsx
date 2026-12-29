@@ -288,6 +288,17 @@ const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, se
     return loadedText.split(/\r?\n/).map((text, index) => ({ text, number: index + 1 }));
   }, [capturedText, linkedMlir, loadedText, point, run, selected, source]);
   const visible = useMemo(() => filteredLines(actualLines, filters, selected?.language ?? ""), [actualLines, filters, selected]);
+  const outputBySourceLine = useMemo(() => {
+    const index = new Map<number, { line: number; outputLine: number; column?: number }[]>();
+    if (codeLinks && currentSource) visible.forEach(({ source: location, number }, position) => {
+      if (location?.path !== source) return;
+      const rows = index.get(location.line) ?? [];
+      rows.push({ line: position + 1, outputLine: number, column: location.column });
+      index.set(location.line, rows);
+    });
+    return index;
+  }, [codeLinks, currentSource, source, visible]);
+  const sourceLines = useMemo(() => sourceText.split(/\r?\n/), [sourceText]);
   const plain = useMemo(() => actualLines.map(({ text }) => text).join("\n"), [actualLines]);
   const display = useMemo(() => visible.map(({ text }) => text).join("\n"), [visible]);
   const events = useMemo(() => run?.schedule?.events ?? run?.schedule?.instructions ?? [], [run]);
@@ -302,8 +313,8 @@ const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, se
   linksEnabled.current = codeLinks;
 
   useEffect(() => {
-    onMappedLines(codeLinks && currentSource ? [...new Set(visible.flatMap(({ source: loc }) => loc?.path === source ? [loc.line] : []))] : []);
-  }, [codeLinks, currentSource, onMappedLines, source, visible]);
+    onMappedLines([...outputBySourceLine.keys()]);
+  }, [onMappedLines, outputBySourceLine]);
 
   const onOpen = (line: number) => {
     const loc = visible[line - 1]?.source;
@@ -389,11 +400,11 @@ const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, se
 
   useEffect(() => {
     const editor = editorRef.current;
-    const match = codeLinks && currentSource && highlight && !notice && !assetError
-      ? visible.flatMap(({ source: loc, number }, index) => loc?.path === source && loc.line === highlight.line &&
-          (highlight.outputLine === undefined || number === highlight.outputLine) ? [{ line: index + 1, column: loc.column }] : [])
-      : [];
-    const sourceLine = highlight?.column === undefined || match.length < 2 ? undefined : sourceText.split(/\r?\n/)[highlight.line - 1];
+    const rows = highlight && !notice && !assetError ? outputBySourceLine.get(highlight.line) ?? [] : [];
+    const match = highlight?.outputLine === undefined
+      ? rows
+      : rows.filter(({ outputLine }) => outputLine === highlight.outputLine);
+    const sourceLine = highlight?.column === undefined || match.length < 2 ? undefined : sourceLines[highlight.line - 1];
     const byteColumn = sourceLine === undefined || highlight?.column === undefined ? undefined :
       new TextEncoder().encode(sourceLine.slice(0, highlight.column - 1)).length + 1;
     const nearest = byteColumn === undefined ? 0 : Math.max(0, ...match.map(({ column }) => column && column <= byteColumn ? column : 0));
@@ -403,7 +414,7 @@ const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, se
       options: { isWholeLine: true, className: "pulse-code-link", linesDecorationsClassName: "pulse-code-link-gutter" },
     })));
     if (highlight?.follow && selected.length) editor?.revealLineInCenterIfOutsideViewport(selected[0].line);
-  }, [assetError, codeLinks, currentSource, editorReady, highlight, notice, source, sourceText, visible]);
+  }, [assetError, editorReady, highlight, notice, outputBySourceLine, sourceLines]);
 
   const message = notice ? `Compilation error:\n\n${notice}` : assetError ||
     (artifact && artifact.encoding !== "utf-8" ? `Download this recorded artifact (${artifact.size ?? 0} bytes).`
