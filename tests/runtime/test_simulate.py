@@ -680,6 +680,7 @@ def test_a_step_too_coarse_for_the_anharmonicity_warns_at_the_caller():
     with pytest.warns(pulse.PulseWarning) as caught:
         coarse = _run(_shaped, levels=3, initial_state=_ZERO_TWO, dt_ns=0.5)
     (warning,) = caught
+    assert isinstance(warning.message, pulse.PulseWarning)
     assert issubclass(warning.category, RuntimeWarning)
     assert warning.filename == __file__
     message = str(warning.message)

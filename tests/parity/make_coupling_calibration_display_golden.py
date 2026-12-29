@@ -16,7 +16,7 @@ def pulse_fields(calibration):
     return fields
 
 
-def run():
+def display_fixture():
     data = {
         "format": "cudaq-pulse.system/1",
         "name": "display_couplings",
@@ -91,8 +91,12 @@ def run():
         "residual_zz": [str(term) for term in system.residual_zz],
         "readout_crosstalk": [str(term) for term in system.readout_crosstalk],
     }
+    return values
+
+
+def run():
     Path(__file__).with_name("coupling_calibration_display.json").write_text(
-        json.dumps(values, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        json.dumps(display_fixture(), indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
 
 

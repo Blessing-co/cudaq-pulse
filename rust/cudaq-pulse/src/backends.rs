@@ -18,10 +18,12 @@ use crate::system::QuantumSystem;
 
 #[cfg(feature = "macros")]
 mod corpus;
+mod diagnostics;
 mod validation;
 
 #[cfg(feature = "macros")]
 pub use corpus::{ValidationOptions, validate, validate_flat, validate_with_options};
+pub use diagnostics::BackendProblem;
 pub use validation::{
     BackendValidator, ValidationEvent, ValidationReport, ValidationResult, ValidationStatus,
 };
@@ -410,6 +412,14 @@ pub enum BackendError {
     InvalidProgram(serde_json::Error),
     /// The run failed after emission.
     Execution(String),
+    /// A backend supplied structured details about a failure or refusal.
+    #[non_exhaustive]
+    WithProblems {
+        /// The original error and its category.
+        error: Box<Self>,
+        /// The backend's problems in reporting order.
+        problems: Vec<BackendProblem>,
+    },
 }
 
 impl fmt::Display for BackendError {
@@ -418,6 +428,17 @@ impl fmt::Display for BackendError {
             Self::NotFound(missing) => missing.fmt(f),
             Self::Incompatible(message) | Self::Execution(message) => f.write_str(message),
             Self::InvalidProgram(error) => write!(f, "invalid flat controller program: {error}"),
+            Self::WithProblems { error, problems } => {
+                const SHOWN: usize = 10;
+                write!(f, "{error}:")?;
+                for problem in problems.iter().take(SHOWN) {
+                    write!(f, "\n  {problem}")?;
+                }
+                if problems.len() > SHOWN {
+                    write!(f, "\n  ... and {} more", problems.len() - SHOWN)?;
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -426,6 +447,7 @@ impl std::error::Error for BackendError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::InvalidProgram(error) => Some(error),
+            Self::WithProblems { error, .. } => std::error::Error::source(error.as_ref()),
             _ => None,
         }
     }

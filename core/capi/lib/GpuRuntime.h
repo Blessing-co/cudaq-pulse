@@ -12,6 +12,7 @@
 struct cqp_gpu_runtime_s {
   explicit cqp_gpu_runtime_s(std::vector<std::string> paths);
 
+  bool inOwnerProcess() const noexcept;
   void checkProcess() const;
   std::string errorMessage() const;
 

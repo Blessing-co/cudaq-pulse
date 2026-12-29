@@ -51,7 +51,7 @@ def test_backend_instruction_counts_oracle():
     error = caught.value
     assert type(error).__name__ == ORACLE["kind"]
     assert error.code == ORACLE["code"]
-    assert ORACLE["line_diagnostic"] in str(error)
+    assert str(error) == ORACLE["diagnostic"]
 
     with pytest.raises(pulse.InvalidValueError, match=re.escape(ORACLE["invalid_line"])):
         lower(Station(8, line=9))

@@ -182,7 +182,7 @@ impl KernelBuilder<'_> {
     }
 
     /// Record a counted loop whose body has a fixed packed shape.
-    /// Use a Rust `for` loop when each round should be emitted separately.
+    /// In `#[kernel]`, select `LoopMode::Expanded` to emit each round separately.
     #[track_caller]
     pub fn repeat(
         &mut self,
@@ -199,8 +199,9 @@ impl KernelBuilder<'_> {
 
     /// Record a loop and retain the measurement of its last iteration.
     /// The empty range has no measurement.
+    #[cfg(test)]
     #[track_caller]
-    pub fn repeat_measurement(
+    pub(crate) fn repeat_measurement(
         &mut self,
         lower: i64,
         upper: i64,
@@ -265,6 +266,11 @@ impl KernelBuilder<'_> {
         if step <= 0 {
             return Err(BuildError::InvalidInput(
                 "a recorded loop needs a positive step",
+            ));
+        }
+        if lower < upper && upper.checked_sub(lower).is_none() {
+            return Err(BuildError::LimitExceeded(
+                "a pulse loop may have at most i64::MAX trips",
             ));
         }
         let before = entering.map(|value| self.condition_id(value)).transpose()?;

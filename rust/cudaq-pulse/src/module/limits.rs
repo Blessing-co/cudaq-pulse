@@ -8,16 +8,20 @@ use cudaq_pulse_sys as sys;
 use super::{Buffer, Module, c_string, check_status, string_pointers};
 use crate::{
     Error, Target,
+    compiler::SlidingLaneLimits,
     controller::{
-        MinimumPulseLimit, WaveformMemoryScope, acquisition::AcquisitionTiming,
-        check_pulse_lengths, minimum_pulse_events,
+        IndexedPulseLengths, PULSE_LENGTH_SAMPLE_LIMIT, PulseLengthBound, PulseLengthLimits,
+        WaveformMemoryScope, acquisition::AcquisitionTiming, check_pulse_lengths,
+        pulse_length_events,
     },
 };
 
 mod coupling;
 mod drive;
+mod shared;
 use coupling::CouplingVoltage;
 use drive::{ControllerFrequencyOffset, ControllerSlew, diagnostic_line};
+use shared::SharedOutputs;
 
 /// Limits of a controller, in program cycles unless otherwise specified.
 #[derive(Clone, Copy, Debug)]
@@ -37,6 +41,31 @@ pub struct ControllerLimits<'a> {
     pub max_frequencies_per_line: Option<i64>,
     /// Maximum scheduled pulse occurrences, counting loop repetitions, if limited.
     pub max_events: Option<i64>,
+    /// Maximum drive and readout instructions held by the controller.
+    /// Retained loops count according to [`Self::supports_loops`].
+    pub max_pulses: Option<u64>,
+    /// Minimum drive or readout duration in program cycles. Zero leaves it unbounded.
+    pub min_pulse_cycles: u64,
+    /// Maximum drive or readout duration in program cycles.
+    pub max_pulse_cycles: Option<u64>,
+    /// Maximum instructions held across all lines of the controller.
+    /// A supplied limit must be positive.
+    pub max_instructions: Option<u64>,
+    /// Whether pulse and instruction budgets count a retained loop body once.
+    pub supports_loops: bool,
+    /// Maximum distinct readouts governing an operation in measured branches.
+    pub max_condition_readouts: Option<u64>,
+    /// Alternate wiring, per-line instruction capacities, and feedback routing for this check.
+    pub instruction_lines: Option<crate::system::ControllerConfiguration<'a>>,
+    /// Alternate drive slew and frequency-offset limits for a placed schedule.
+    /// Supply these through [`crate::Scheduled::check_limits`] so the program's
+    /// clock and carrier reference frequencies are available.
+    pub analog_lines: Option<crate::system::ControllerConfiguration<'a>>,
+    /// Alternate wiring, concurrent tones, and stored waveform and frequency capacity
+    /// for shared output lines.
+    /// Supply through [`crate::Scheduled::check_limits`] to use the program's clock
+    /// and carrier mode.
+    pub shared_output_lines: Option<crate::system::ControllerConfiguration<'a>>,
     /// Maximum envelope magnitude on a drive or readout line.
     pub max_amplitude: Option<f64>,
     /// Minimum recovery time between acquisition windows on the same detector.
@@ -73,6 +102,15 @@ impl Default for ControllerLimits<'_> {
             waveform_samples: None,
             max_frequencies_per_line: None,
             max_events: None,
+            max_pulses: None,
+            min_pulse_cycles: 0,
+            max_pulse_cycles: None,
+            max_instructions: None,
+            supports_loops: true,
+            max_condition_readouts: None,
+            instruction_lines: None,
+            analog_lines: None,
+            shared_output_lines: None,
             max_amplitude: None,
             detector_recovery_cycles: 0,
             feedback_latency_cycles: 0,
@@ -90,6 +128,18 @@ impl Default for ControllerLimits<'_> {
 }
 
 impl ControllerLimits<'_> {
+    pub(crate) fn has_native_constraints(&self) -> bool {
+        self.issue_cycles != 1
+            || self.gap_cycles != 1
+            || self.waveform_samples.is_some()
+            || self.max_frequencies_per_line.is_some()
+            || self.max_events.is_some()
+            || self.max_amplitude.is_some()
+            || !self.detectors.is_empty()
+            || self.feedback_latency_cycles != 0
+            || !self.supports_answer_timeouts
+    }
+
     /// Which lines share the configured waveform memory limit.
     pub const fn waveform_memory_scope(&self) -> WaveformMemoryScope {
         if self.shared_waveform_memory {
@@ -109,8 +159,11 @@ impl ControllerLimits<'_> {
 /// Diagnostics from checking a scheduled program against a controller.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ControllerLimitReport {
-    /// Limits that the schedule is known to exceed.
+    /// Limits that the schedule is known to exceed, with bounded samples for
+    /// large numbers of pulse-length violations.
     pub violations: Vec<String>,
+    /// Total including pulse-length violations outside a bounded sample.
+    pub violation_count: u64,
     /// Limits whose outcome depends on unresolved schedule values.
     pub unresolved: Vec<String>,
     /// Whether a loop with different line periods requires a summarizing walk.
@@ -130,6 +183,7 @@ struct TargetControllerChecks {
     waveform_and_tones: Option<ControllerLimits<'static>>,
     pulse_memory: Option<PulseMemory>,
     min_pulse_cycles: Option<u64>,
+    max_pulse_cycles: Option<u64>,
     clock_ratio: [i64; 2],
     slew: Option<ControllerSlew>,
     frequency_offset: Option<ControllerFrequencyOffset>,
@@ -143,6 +197,8 @@ pub(crate) struct TargetControllerLimits {
     owners: BTreeMap<(bool, i64), usize>,
     drive_frequencies_hz: Vec<f64>,
     coupling_voltage: Option<CouplingVoltage>,
+    shared_outputs: Option<SharedOutputs>,
+    sliding_lanes: Option<SlidingLaneLimits>,
     acquisition_timing: AcquisitionTiming,
     clock_ghz: f64,
 }
@@ -161,6 +217,8 @@ impl TargetControllerLimits {
         let mut frequency_line_places = BTreeMap::new();
         let controllers = control["controllers"].as_array()?;
         let coupling_voltage = CouplingVoltage::for_target(target, controllers);
+        let shared_outputs = SharedOutputs::for_target(controllers);
+        let sliding_lanes = SlidingLaneLimits::for_target(target);
         let has_slew = controllers.iter().any(ControllerSlew::is_configured);
         let has_frequency_offset = controllers
             .iter()
@@ -238,6 +296,7 @@ impl TargetControllerLimits {
                     waveform_and_tones,
                     pulse_memory,
                     min_pulse_cycles,
+                    max_pulse_cycles: limits["max_pulse_cycles"].as_u64(),
                     clock_ratio,
                     slew: has_slew
                         .then(|| {
@@ -260,10 +319,13 @@ impl TargetControllerLimits {
             })
             .collect::<Vec<_>>();
         if coupling_voltage.is_none()
+            && shared_outputs.is_none()
+            && sliding_lanes.is_none()
             && controllers.iter().all(|row| {
                 row.waveform_and_tones.is_none()
                     && row.pulse_memory.is_none()
                     && row.min_pulse_cycles.is_none()
+                    && row.max_pulse_cycles.is_none()
                     && row.slew.is_none()
                     && row.frequency_offset.is_none()
                     && row.detectors.is_empty()
@@ -291,6 +353,8 @@ impl TargetControllerLimits {
             controllers,
             owners,
             coupling_voltage,
+            shared_outputs,
+            sliding_lanes,
             acquisition_timing: target.acquisition_timing.clone(),
             clock_ghz: target.clock_ghz(),
             drive_frequencies_hz: if has_frequency_offset {
@@ -302,7 +366,24 @@ impl TargetControllerLimits {
     }
 
     pub(crate) fn check(&self, module: &Module) -> Result<(), Error> {
-        let mut violations = Vec::new();
+        self.check_with_pulse_diagnostics(module, |_| PULSE_LENGTH_SAMPLE_LIMIT, None)
+    }
+
+    pub(crate) fn check_with_pulse_diagnostics(
+        &self,
+        module: &Module,
+        diagnostic_limit: fn(u64) -> usize,
+        mut index: Option<&mut Option<IndexedPulseLengths>>,
+    ) -> Result<(), Error> {
+        let mut violations = self.shared_outputs.as_ref().map_or_else(
+            || Ok(Vec::new()),
+            |outputs| outputs.configured_violations(module),
+        )?;
+        let lane_violations = self
+            .sliding_lanes
+            .as_ref()
+            .map_or_else(|| Ok(Vec::new()), |limits| limits.violations(module))?;
+        let system_overflow = !violations.is_empty() || !lane_violations.is_empty();
         let single = self.controllers.len() == 1;
         for (index, controller) in self.controllers.iter().enumerate() {
             if !controller.detectors.is_empty() {
@@ -379,39 +460,58 @@ impl TargetControllerLimits {
         if let Some(coupling) = &self.coupling_voltage {
             violations.extend(coupling.check(module)?.violations);
         }
-        if self
-            .controllers
-            .iter()
-            .any(|controller| controller.min_pulse_cycles.is_some())
-        {
-            const DIAGNOSTIC_LIMIT: usize = 64;
-            let events = minimum_pulse_events(module)?;
-            let minimum_pulses =
-                check_pulse_lengths(&events, DIAGNOSTIC_LIMIT, |readout, qudit| {
-                    let index = if single {
+        if self.controllers.iter().any(|controller| {
+            controller.min_pulse_cycles.is_some() || controller.max_pulse_cycles.is_some()
+        }) {
+            let events = pulse_length_events(module)?;
+            let pulses = check_pulse_lengths(
+                &events,
+                diagnostic_limit,
+                |readout, qudit| {
+                    let owner = if single {
                         0
                     } else {
                         *self.owners.get(&(readout, qudit))?
                     };
-                    let controller = self.controllers.get(index)?;
-                    Some(MinimumPulseLimit {
-                        cycles: controller.min_pulse_cycles?,
+                    let controller = self.controllers.get(owner)?;
+                    let minimum = controller.min_pulse_cycles.unwrap_or(0);
+                    let maximum = controller.max_pulse_cycles;
+                    (minimum != 0 || maximum.is_some()).then_some(PulseLengthLimits {
+                        minimum,
+                        maximum,
                         clock_ratio: controller.clock_ratio,
                         controller: (!single).then_some(controller.name.as_str()),
                     })
-                })?;
-            if minimum_pulses.violation_count > DIAGNOSTIC_LIMIT as u64 {
+                },
+                index.as_deref_mut(),
+            )?;
+            if pulses.violation_count > pulses.diagnostics.len() as u64 {
+                violations.extend(lane_violations);
+                if let Some(index) = index.and_then(Option::as_mut) {
+                    index.prepend(violations.len());
+                }
+                if pulses
+                    .exceeded
+                    .iter()
+                    .any(|row| matches!(row.bound, PulseLengthBound::Maximum(_)))
+                {
+                    return Err(Error::SummarizedPulseLengthLimits { violations, pulses });
+                }
                 return Err(Error::SummarizedControllerLimit {
                     violations,
-                    minimum_pulses,
+                    minimum_pulses: pulses.into_minimum_report(),
                 });
             }
-            violations.extend(minimum_pulses.diagnostics);
+            violations.extend(pulses.diagnostics);
         }
+        violations.extend(lane_violations);
         if violations.is_empty() {
             Ok(())
         } else {
-            Err(Error::ControllerLimit { violations })
+            Err(crate::controller::limit_error(
+                violations,
+                !single || system_overflow,
+            ))
         }
     }
 }
@@ -429,7 +529,97 @@ impl Module {
         &self,
         limits: &ControllerLimits<'_>,
     ) -> Result<ControllerLimitReport, Error> {
-        self.controller_check(limits, None)
+        self.check_controller_with_pulse_diagnostics(limits, |_| PULSE_LENGTH_SAMPLE_LIMIT, None)
+    }
+
+    pub(crate) fn check_controller_with_pulse_diagnostics(
+        &self,
+        limits: &ControllerLimits<'_>,
+        diagnostic_limit: fn(u64) -> usize,
+        mut index: Option<&mut Option<IndexedPulseLengths>>,
+    ) -> Result<ControllerLimitReport, Error> {
+        if limits.analog_lines.is_some() {
+            return Err(Error::UnsupportedControllerReport(
+                "analog controller overrides need a placed schedule and its target",
+            ));
+        }
+        if limits.shared_output_lines.is_some() {
+            return Err(Error::UnsupportedControllerReport(
+                "shared output overrides need a placed schedule and its target",
+            ));
+        }
+        let mut report = self.controller_check(limits, None)?;
+        if let Some(most) = limits.max_instructions
+            && let Some(message) =
+                crate::compiler::check_total_instructions(self, most, limits.supports_loops)?
+        {
+            report.violations.push(message);
+        }
+        if let Some(configuration) = limits.instruction_lines {
+            let violations = crate::compiler::check_line_instructions(
+                self,
+                configuration,
+                limits.supports_loops,
+            )?;
+            report.violations.extend(violations);
+        }
+        report.violations.extend(self.condition_readout_violations(
+            limits.max_condition_readouts,
+            limits.instruction_lines,
+        )?);
+        report.violation_count = report.violations.len() as u64;
+        if limits.min_pulse_cycles != 0 || limits.max_pulse_cycles.is_some() {
+            if limits
+                .max_pulse_cycles
+                .is_some_and(|most| most == 0 || most < limits.min_pulse_cycles)
+            {
+                return Err(Error::UnsupportedControllerReport(
+                    "Controller.max_pulse_cycles must be positive and at least min_pulse_cycles",
+                ));
+            }
+            let mut pulses = check_pulse_lengths(
+                &pulse_length_events(self)?,
+                diagnostic_limit,
+                |_, _| {
+                    Some(PulseLengthLimits {
+                        minimum: limits.min_pulse_cycles,
+                        maximum: limits.max_pulse_cycles,
+                        clock_ratio: [1, 1],
+                        controller: None,
+                    })
+                },
+                index.as_deref_mut(),
+            )?;
+            report.violation_count = report
+                .violation_count
+                .saturating_add(pulses.violation_count);
+            pulses.diagnostics.append(&mut report.violations);
+            report.violations = pulses.diagnostics;
+        }
+        if let Some(most) = limits.max_pulses {
+            let most = i64::try_from(most).ok().filter(|&value| value > 0).ok_or(
+                Error::UnsupportedControllerReport(
+                    "Controller.max_pulses must be a supported positive integer",
+                ),
+            )?;
+            let mut memory = self.check_pulse_memory(
+                &PulseMemory {
+                    max_pulses: most,
+                    clock_ratio: [1, 1],
+                    runs_loops: limits.supports_loops,
+                },
+                &[],
+            )?;
+            if let Some(index) = index.and_then(Option::as_mut) {
+                index.prepend(memory.violations.len());
+            }
+            report.violation_count = report
+                .violation_count
+                .saturating_add(memory.violation_count);
+            memory.violations.append(&mut report.violations);
+            report.violations = memory.violations;
+        }
+        Ok(report)
     }
 
     fn controller_check(
@@ -556,6 +746,7 @@ fn read_limit_result(
     }
     let unresolved = messages.split_off(out.violation_count);
     Ok(ControllerLimitReport {
+        violation_count: out.violation_count as u64,
         violations: messages,
         unresolved,
         needs_summary: out.needs_summary != 0,

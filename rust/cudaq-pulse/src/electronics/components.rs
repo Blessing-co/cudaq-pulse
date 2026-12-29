@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::{
+    any::type_name,
     collections::{BTreeMap, BTreeSet},
+    fmt,
     rc::Rc,
 };
 
@@ -246,6 +248,23 @@ impl Parts {
 pub trait Component {
     /// Return the named parts declared by this component.
     fn parts(&self) -> Parts;
+
+    /// Format this component as its unqualified type name followed by `()`.
+    fn display(&self) -> ComponentDisplay {
+        let name = type_name::<Self>();
+        let name = name.split_once('<').map_or(name, |(name, _)| name);
+        ComponentDisplay(name.rsplit("::").next().unwrap_or(name))
+    }
+}
+
+/// Python-style display of a component's type name.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ComponentDisplay(&'static str);
+
+impl fmt::Display for ComponentDisplay {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}()", self.0)
+    }
 }
 
 /// Field expansion used by the component derive macro.
@@ -455,7 +474,22 @@ impl CopyParts {
             .ok_or("the selected part is outside this component")?
             .clone();
         if std::mem::discriminant(selected) != std::mem::discriminant(&replacement) {
-            return Err("a replacement must have the same kind as its selected part".into());
+            let kind = selected.kind();
+            let address = if selected_name.is_empty() {
+                kind
+            } else {
+                selected_name.as_str()
+            };
+            let replacement = replacement.kind();
+            let article = if replacement.starts_with(['A', 'E', 'I', 'O', 'U']) {
+                "an"
+            } else {
+                "a"
+            };
+            return Err(format!(
+                "{address} is a {kind}; a swap must be one too, got {article} {replacement}"
+            )
+            .into());
         }
         let mut before = Parts::default();
         before.insert(selected_name.clone(), selected.clone());

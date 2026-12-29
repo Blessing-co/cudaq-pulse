@@ -23,6 +23,7 @@ impl<'a> Kernel<'a> {
         let mut trace = self.clone();
         trace.target = target;
         trace.reused_trace_for_line_delays = true;
+        trace.trace_duration = std::time::Duration::ZERO;
         compile(&trace, options).map(Some)
     }
 }
@@ -32,6 +33,6 @@ impl Scheduled {
     /// line delays. Values supplied at lowering may independently move timings.
     #[doc = include_str!("../python_links/compiler/Scheduled/rescheduled_for_line_delays.md")]
     pub fn rescheduled_for_line_delays(&self) -> bool {
-        self.target.reused_trace_for_line_delays
+        self.target.properties.reused_trace_for_line_delays
     }
 }

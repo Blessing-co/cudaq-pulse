@@ -1,0 +1,107 @@
+{
+  "physical": {
+    "source": "readout_crosstalk_fixture.replace()",
+    "layout": [
+      2,
+      0
+    ],
+    "bare_hz": [
+      5400000000.0,
+      4950000000.0
+    ],
+    "dressed_hz": [
+      4947716851.076036,
+      5202283148.923964,
+      5400000000.0
+    ],
+    "residual_zz": [
+      {
+        "qudits": [
+          0,
+          2
+        ],
+        "rate_hz": 413000.0
+      }
+    ],
+    "readout_crosstalk": [
+      {
+        "resonator_of": 1,
+        "qudit": 0,
+        "chi_hz": -21000.0
+      }
+    ]
+  },
+  "configured": {
+    "clock_ghz": 4.0,
+    "control_system": {
+      "controllers": [
+        {
+          "clock_ghz": 4,
+          "cycles_per_timestep": 1,
+          "instruction_cycles": 1,
+          "min_idle_cycles": 0,
+          "sample_rate_ghz": null,
+          "waveform_memory_samples": null,
+          "max_frequencies_per_line": null,
+          "detectors": {},
+          "detector_recovery_cycles": 0,
+          "feedback_latency_cycles": 0,
+          "max_pulses": null,
+          "max_fine_delay_ns": 0.0,
+          "alignment_tolerance_cycles": 0,
+          "supports_timeouts": true,
+          "drive_lines": [
+            0,
+            1,
+            2
+          ],
+          "readout_lines": [
+            1,
+            2
+          ],
+          "clock_skew_cycles": 0,
+          "supports": null,
+          "backend": null,
+          "model": null,
+          "version": null
+        }
+      ],
+      "links": {},
+      "max_concurrent_drives": 2,
+      "max_concurrent_readouts": 1,
+      "line_switch_penalty_cycles": 0
+    }
+  },
+  "modeled": {
+    "kind": "oscillator",
+    "levels": {
+      "0": 4
+    }
+  },
+  "clock_definition_paths": [
+    "calibrations.definitions.gate"
+  ],
+  "incomplete_qudit_paths": [
+    "couplings[0].qudits[1]",
+    "residual_zz[0].qudits[1]"
+  ],
+  "qudit_index_problems": [
+    {
+      "path": "qudits[0].index",
+      "message": "3 does not match the qudit's key, 0",
+      "value": 3,
+      "fix": "key each qudit by its own index"
+    },
+    {
+      "path": "qudits[1].index",
+      "message": "-1 is not a qudit index, an int 0 or more",
+      "value": -1,
+      "fix": "give each qudit its index as an int, 0 or more"
+    }
+  ],
+  "registered": {
+    "original_bare_hz": 3885000000.0,
+    "changed_bare_hz": 3895000000.0,
+    "changed_dressed_hz": 3894975442.382328
+  }
+}

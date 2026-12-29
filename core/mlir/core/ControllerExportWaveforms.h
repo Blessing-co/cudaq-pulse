@@ -32,8 +32,8 @@ struct SampleRatio {
 std::optional<SampleRatio> controllerSampleRatio(double sample, double clock);
 
 /// The real and imaginary envelope arrays in format /2.
-Value sampleWaveform(const Value &waveform, int64_t duration,
-                     SampleRatio ratio);
+Value sampleWaveform(const Value &waveform, int64_t duration, SampleRatio ratio,
+                     double at = 0.0);
 
 /// Envelope peak at eight midpoint samples per program cycle.
 /// A waveform requiring run-time values or a host callback has no peak yet.

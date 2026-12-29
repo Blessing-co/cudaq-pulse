@@ -82,7 +82,7 @@ for line in str(lower(part)).splitlines():
 #   wait 80
 #   branch !m0 end0
 #   set_freq ch0 5600000000
-#   play ch0 w0 0.5
+#   drive ch0 w0 0.5
 #   end0:
 
 
@@ -278,11 +278,11 @@ for line in listing.code:
 #   poll L0 a3
 #   branch !a3 end0
 #   set_freq ch1 5000000000
-#   play ch1 w1 0.5
+#   drive ch1 w1 0.5
 #   end0:
 #   branch a3.ok end1
 #   set_freq ch2 5300000000
-#   play ch2 w1 0.5
+#   drive ch2 w1 0.5
 #   end1:
 
 
@@ -339,14 +339,14 @@ for number in range(2):
 #   poll L0 a3
 #   branch a3.ok end1
 #   set_freq ch1 5300000000
-#   play ch1 w1 0.5
+#   drive ch1 w1 0.5
 #   end1:
 #   ; controller 1
 #   wait 88
 #   poll L0 a3
 #   branch !a3 end0
 #   set_freq ch0 5600000000
-#   play ch0 w0 0.5
+#   drive ch0 w0 0.5
 #   end0:
 
 
@@ -367,8 +367,8 @@ for amplitude in (0.2, 0.4):
     print(lower(program).code[-1])
 
 # Prints:
-#   play ch0 w0 0.2
-#   play ch0 w0 0.4
+#   drive ch0 w0 0.2
+#   drive ch0 w0 0.4
 
 
 # %% New shapes and new frequencies

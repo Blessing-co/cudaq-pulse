@@ -86,5 +86,10 @@
       "response": "5351554300000000080000000700000007000000000100000000000000001840",
       "timed": true
     }
+  ],
+  "wall_times": [
+    {"call_counts": [1, 2], "wall_s": 0.125, "calls_per_second": 24.0},
+    {"call_counts": [1, 2], "wall_s": 0.0, "calls_per_second": null},
+    {"call_counts": [0], "wall_s": 0.125, "calls_per_second": 0.0}
   ]
 }

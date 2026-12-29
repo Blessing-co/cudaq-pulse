@@ -269,7 +269,14 @@ impl ReadoutLine {
 
     /// Read a carrier index or physical readout record from a system file.
     pub fn from_dict(data: &Value) -> Result<Self, LineError> {
-        parse_line(data, &["return_delay_ns"], |qudits, record| {
+        parse_line(data, READOUT_FIELDS, |qudits, record| {
+            let fields = record.as_object().expect("a line record is an object");
+            let shared = fields.contains_key("qudits");
+            for (field, value) in fields {
+                if readout_drive_field_default(field, value, shared) == Some(false) {
+                    return Err(LineError(format!("unknown line field {field:?}")));
+                }
+            }
             Self::with_delays(
                 qudits,
                 LineOptions::deserialize(record)?,
@@ -296,6 +303,48 @@ impl ReadoutLine {
     /// The validated settings, including defaults.
     pub fn options(&self) -> &LineOptions {
         &self.options
+    }
+
+    /// Shared readout lines play separate probe tones for their carriers.
+    #[doc = include_str!("../python_links/controller/ReadoutLine/broadcast.md")]
+    pub const fn broadcast(&self) -> bool {
+        false
+    }
+
+    /// A readout line has no line-wide broadcast frequency override.
+    #[doc = include_str!("../python_links/controller/ReadoutLine/frequency_hz.md")]
+    pub const fn frequency_hz(&self) -> Option<f64> {
+        None
+    }
+
+    /// Rabi rate overrides are available on drive lines.
+    #[doc = include_str!("../python_links/controller/ReadoutLine/amplitude_scale_rad_per_ns.md")]
+    pub const fn amplitude_scale_rad_per_ns(&self) -> Option<f64> {
+        None
+    }
+
+    /// Readout lines do not state individual analog envelope slew limits.
+    #[doc = include_str!("../python_links/controller/ReadoutLine/max_slew_per_ns.md")]
+    pub const fn max_slew_per_ns(&self) -> Option<f64> {
+        None
+    }
+
+    /// Readout lines do not state individual analog frequency offset limits.
+    #[doc = include_str!("../python_links/controller/ReadoutLine/max_frequency_offset_hz.md")]
+    pub const fn max_frequency_offset_hz(&self) -> Option<f64> {
+        None
+    }
+
+    /// Feedback source restrictions apply to drive lines.
+    #[doc = include_str!("../python_links/controller/ReadoutLine/feedback_from.md")]
+    pub const fn feedback_from(&self) -> Option<&[ReadoutSource]> {
+        None
+    }
+
+    /// Only drive lines can opt into reaching carriers in transit.
+    #[doc = include_str!("../python_links/controller/ReadoutLine/reaches_moving.md")]
+    pub const fn reaches_moving(&self) -> bool {
+        false
     }
 
     /// The round-trip delay in nanoseconds for every carrier the line reaches.
@@ -333,6 +382,31 @@ const DRIVE_FIELDS: &[&str] = &[
     "feedback_from",
     "calibrations",
 ];
+const READOUT_FIELDS: &[&str] = &[
+    "return_delay_ns",
+    "broadcast",
+    "frequency_hz",
+    "amplitude_scale_rad_per_ns",
+    "max_slew_per_ns",
+    "max_frequency_offset_hz",
+    "reaches_moving",
+    "feedback_from",
+];
+
+pub(crate) fn readout_drive_field_default(
+    field: &str,
+    value: &Value,
+    shared: bool,
+) -> Option<bool> {
+    Some(match field {
+        "broadcast" => shared && value.as_bool() == Some(false),
+        "frequency_hz" => shared && value.is_null(),
+        "max_slew_per_ns" | "max_frequency_offset_hz" | "feedback_from" => value.is_null(),
+        "reaches_moving" => value.as_bool() == Some(false),
+        "amplitude_scale_rad_per_ns" => false,
+        _ => return None,
+    })
+}
 
 fn invalid(message: &str) -> LineError {
     LineError(message.into())

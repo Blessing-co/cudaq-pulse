@@ -115,6 +115,54 @@ def test_a_backend_reads_probe_and_window_through_detail():
     assert ("acquire", None, probe.line, probe.line, 4, 8, [], False) in nodes
 
 
+def test_controller_detail_converts_probe_windows_and_their_weights():
+    from tests._handles import ladder_target
+
+    control = ControlSystem(
+        controllers=[
+            Controller(clock_ghz=1.0, drive_lines=[0], readout_lines=[0]),
+            Controller(clock_ghz=0.5, drive_lines=[1], readout_lines=[1]),
+        ],
+        reference_clock_ghz=0.5,
+    )
+    target = ladder_target(2, clock_ghz=1.0, control_system=control)
+
+    @pulse.kernel
+    def probed_part(a, b):
+        d = get_drive_line(a)
+        r = get_readout_line(b)
+        drive(d, square(16, 0.1))
+        sync(d, r)
+        signal = probe(r, square(32, 0.05))
+        acquire(signal, 4, square(8, 1.0), ((0.0, 0.0, 0.002), (1.0, 0.0, 0.0)))
+
+    program = probed_part.lower(target.qudits[0], target.qudits[1])
+    fast = program.detail(controller=0)
+    slow = program.detail(controller=1)
+    assert fast.clock_ghz == 1.0 and not fast.acquisitions
+    assert slow.clock_ghz == 0.5
+    (window,) = slow.acquisitions
+    assert window.probe in slow.events
+    assert (window.probe.line, window.probe.start_cycles, window.probe.duration_cycles) == (
+        1,
+        8,
+        16,
+    )
+    assert (
+        window.index,
+        window.offset_cycles,
+        window.window_start_cycles,
+        window.window_cycles,
+    ) == (
+        0,
+        2,
+        10,
+        4,
+    )
+    assert window.weights["params"]["duration"] == 4.0
+    assert window.levels == ((0.0, 0.0, 0.002), (1.0, 0.0, 0.0))
+
+
 def test_a_rebound_threshold_follows():
     program = load(acquired(4))
     again = program.rebind({"thr": -0.5})

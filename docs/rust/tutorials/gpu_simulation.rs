@@ -100,12 +100,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(runtime) = runtime {
         // [docs:gpu]
         docs_snippets::region("gpu"); // docs:hide
-        use cudaq_pulse::simulation::SimulationBackend;
+        use cudaq_pulse::simulation::{SimulationBackend, SimulationIntegrator};
 
         let gpu = simulate(
             &scheduled,
             &SimOptions {
                 backend: SimulationBackend::Gpu(&runtime),
+                integrator: Some(SimulationIntegrator::Rk4),
                 ..options
             },
         )?;

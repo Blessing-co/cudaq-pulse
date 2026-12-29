@@ -4,7 +4,9 @@
 use cudaq_pulse::{
     Argument, BuildResult, CompileError, CompileOptions, ControllerLimits, Error, ErrorCode,
     ErrorKind, LoopMode, Param, Schedule, Scheduled, Target, compile,
-    controller::WaveformMemoryScope, kernel, system::QuantumSystem,
+    controller::{WaveformMemoryScope, check},
+    kernel,
+    system::QuantumSystem,
 };
 use serde_json::{Value, json};
 
@@ -13,6 +15,51 @@ fn limit_fixture() -> Value {
         "../../../tests/parity/waveform_memory_scope.json"
     ))
     .unwrap()
+}
+
+#[kernel]
+fn two_shapes() -> BuildResult<()> {
+    let a = qudit(0)?;
+    let b = qudit(1)?;
+    let mut left = drive_line(&a)?;
+    let mut right = drive_line(&b)?;
+    drive(&mut left, square(16, 0.25)?)?;
+    drive(&mut right, gaussian(16, 0.25, 4)?)
+}
+
+#[test]
+fn explicit_waveform_memory_checks_match_python() {
+    let fixture = limit_fixture();
+    let system = QuantumSystem::from_dict(&fixture["source"]).unwrap();
+    let target = system.target().unwrap();
+    let program = compile(&two_shapes(&target).unwrap(), &CompileOptions::default())
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+    assert_eq!(program.flat_usage().unwrap().violation_count(), 0);
+    let default = check(&program, None).unwrap();
+    assert!(default.violations.is_empty());
+    assert_eq!(default.violation_count, 0);
+
+    for (name, case) in fixture["cases"].as_object().unwrap() {
+        let scope = serde_json::from_value(case["scope"].clone()).unwrap();
+        let limits = ControllerLimits {
+            waveform_samples: case["samples"].as_i64(),
+            ..ControllerLimits::default()
+        }
+        .with_waveform_memory_scope(scope);
+        let report = program.check_limits(&limits).unwrap();
+        assert_eq!(json!(report.violations), case["violations"], "{name}");
+        assert!(report.unresolved.is_empty(), "{name}");
+        assert!(!report.needs_summary, "{name}");
+        let explicit = check(&program, Some(&limits)).unwrap();
+        assert_eq!(explicit.violations, report.violations, "{name}");
+        assert_eq!(
+            explicit.violation_count,
+            report.violations.len() as u64,
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -36,16 +83,6 @@ fn waveform_memory_scope_and_bounds_match_python() {
                 .waveform_memory_scope(),
             variant
         );
-    }
-
-    #[kernel]
-    fn two_shapes() -> BuildResult<()> {
-        let a = qudit(0)?;
-        let b = qudit(1)?;
-        let mut left = drive_line(&a)?;
-        let mut right = drive_line(&b)?;
-        drive(&mut left, square(16, 0.25)?)?;
-        drive(&mut right, gaussian(16, 0.25, 4)?)
     }
 
     let mut source = fixture["source"].clone();
@@ -72,6 +109,25 @@ fn waveform_memory_scope_and_bounds_match_python() {
         let result =
             compile(&kernel, &CompileOptions::default()).and_then(|compiled| compiled.lower(&[]));
         assert_resource_diagnostics(result, &case["violations"], name);
+
+        let placed = compile(
+            &kernel,
+            &CompileOptions {
+                check_program_limits: false,
+                ..CompileOptions::default()
+            },
+        )
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+        let check = placed.check_configured_limits().unwrap();
+        let messages: Vec<_> = check
+            .violations
+            .iter()
+            .map(|message| message.strip_prefix("controllers[0]: ").unwrap_or(message))
+            .collect();
+        assert_eq!(json!(messages), case["violations"], "{name}");
+        assert_eq!(check.violation_count, messages.len() as u64, "{name}");
     }
 
     for (field, values) in fixture["rejected"].as_object().unwrap() {
@@ -247,7 +303,7 @@ fn pulse_target(fixture: &str, limits: &[(i64, bool)]) -> Target {
 
 fn limit_message(error: CompileError) -> String {
     let CompileError::Native {
-        error: Error::ControllerLimit { violations },
+        error: Error::ControllerLimit { violations } | Error::ControlSystemLimit { violations },
         ..
     } = error
     else {
@@ -417,7 +473,7 @@ fn mixed_period_loops_check_waveforms_and_oscillators_per_controller() {
         )
     );
     let CompileError::Native {
-        error: Error::ControllerLimit { violations },
+        error: Error::ControlSystemLimit { violations },
         ..
     } = make("per_line", 16, 47, 1).unwrap_err()
     else {

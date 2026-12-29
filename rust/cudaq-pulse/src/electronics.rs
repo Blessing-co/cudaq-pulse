@@ -22,7 +22,9 @@ mod measurements;
 mod ports;
 
 pub use analog::{Amplifier, Attenuator, Cable, Stage};
-pub use components::{Component, ComponentField, Part, Parts, replace, replace_many};
+pub use components::{
+    Component, ComponentDisplay, ComponentField, Part, Parts, replace, replace_many,
+};
 #[cfg(feature = "macros")]
 pub use cudaq_pulse_macros::Component;
 pub use digital::{DigitalLink, Wire, WireSource, WireTarget};
@@ -774,20 +776,41 @@ fn split_delay(
 
 struct WireTiming<'a> {
     wire: &'a Wire,
-    reader: &'a Rc<Input>,
+    active_readers: Vec<&'a Rc<Input>>,
     used: f64,
     description: String,
-    active: bool,
 }
 
 fn wire_timing<'a>(
     wire: &'a Wire,
-    reader: &'a Rc<Input>,
+    all_inputs: &'a [Rc<Input>],
+    connected_inputs: &[Rc<Input>],
     readouts: &Readouts<'_>,
     measured: Option<f64>,
-    active: bool,
 ) -> Result<WireTiming<'a>> {
-    let (time, text) = readouts.local(reader, measured.is_some());
+    let readers: Vec<_> = all_inputs
+        .iter()
+        .filter(|input| wire.reads(input))
+        .collect();
+    let active_readers: Vec<_> = readers
+        .iter()
+        .copied()
+        .filter(|reader| {
+            connected_inputs
+                .iter()
+                .any(|input| Rc::ptr_eq(reader, input))
+        })
+        .collect();
+    let timed_readers = if active_readers.is_empty() {
+        &readers
+    } else {
+        &active_readers
+    };
+    let (time, text) = timed_readers
+        .iter()
+        .map(|input| readouts.local(input, measured.is_some()))
+        .reduce(|first, next| if next.0 > first.0 { next } else { first })
+        .ok_or_else(|| format!("invalid or unwired digital link {}", wire.description()))?;
     let derived = time + wire.latency_ns();
     let why = format!("{text} + link {}", numeric(wire.latency_ns()));
     let (used, description) = if let Some(measured) = measured {
@@ -814,10 +837,9 @@ fn wire_timing<'a>(
     };
     Ok(WireTiming {
         wire,
-        reader,
+        active_readers,
         used,
         description,
-        active,
     })
 }
 
@@ -843,10 +865,11 @@ fn feedback(
     };
     let mut peers = BTreeMap::<usize, u64>::new();
     let mut descriptions = Vec::new();
-    for timing in wires
-        .iter()
-        .filter(|wire| wire.active && Rc::ptr_eq(&wire.reader.sequencer, seq))
-    {
+    for timing in wires.iter().filter(|wire| {
+        wire.active_readers
+            .iter()
+            .any(|input| Rc::ptr_eq(&input.sequencer, seq))
+    }) {
         let WireTiming {
             wire,
             used,
@@ -1005,9 +1028,6 @@ impl Rack {
         }
         let mut resolved_wires = Vec::new();
         for (index, wire) in self.wires.iter().enumerate() {
-            let reader = wire
-                .reader(all_inputs.iter())
-                .ok_or_else(|| format!("invalid or unwired digital link {}", wire.description()))?;
             if !attached(wire.sequencer()) || !finite_nonnegative(wire.latency_ns()) {
                 return Err(
                     format!("invalid or unwired digital link {}", wire.description()).into(),
@@ -1015,10 +1035,10 @@ impl Rack {
             }
             resolved_wires.push(wire_timing(
                 wire,
-                reader,
+                all_inputs,
+                &inputs,
                 &readouts,
                 measured.get(&MeasurementPoint::Wire(index)).copied(),
-                inputs.iter().any(|active| Rc::ptr_eq(reader, active)),
             )?);
         }
         let wiring: Vec<_> = self
@@ -1107,7 +1127,10 @@ impl Rack {
                 &mut report,
             )?);
         }
-        for timing in resolved_wires.iter().filter(|wire| !wire.active) {
+        for timing in resolved_wires
+            .iter()
+            .filter(|wire| wire.active_readers.is_empty())
+        {
             report.push(format!(
                 "wire {}: {}; its source reads no line, not lowered",
                 timing.wire.description(),

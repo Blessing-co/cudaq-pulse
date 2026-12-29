@@ -14,6 +14,8 @@ from pathlib import Path
 _ROOT = Path(__file__).resolve().parents[1]
 _CAPI = _ROOT / "core/capi"
 _HEADER = _CAPI / "include/cudaq-pulse-c/cudaq_pulse.h"
+_TESTS = _ROOT / "test/CAPI"
+_COVERAGE_DEBT = _TESTS / "uncalled.exports"
 
 
 def find_version(text: str, pattern: str, field: str) -> int:
@@ -28,6 +30,10 @@ def find_version(text: str, pattern: str, field: str) -> int:
 
 def read_lock(text: str) -> tuple[int, set[str]]:
     minor = find_version(text, r"^# {field} = ([0-9]+)$", "CQP_ABI_MINOR")
+    return minor, read_names(text)
+
+
+def read_names(text: str) -> set[str]:
     symbols = [
         entry for line in text.splitlines() if (entry := line.strip()) and not entry.startswith("#")
     ]
@@ -35,7 +41,7 @@ def read_lock(text: str) -> tuple[int, set[str]]:
         raise ValueError("the symbol lock must contain only cqp_* names")
     if symbols != sorted(set(symbols)):
         raise ValueError("the symbol lock must contain sorted, unique names")
-    return minor, set(symbols)
+    return set(symbols)
 
 
 def exported_symbols(library: Path) -> set[str]:
@@ -50,13 +56,13 @@ def exported_symbols(library: Path) -> set[str]:
     return set(names)
 
 
-def previous_lock(base: str, lock: Path) -> tuple[int, set[str]] | None:
+def previous_file(base: str, path: Path) -> str | None:
     commit = subprocess.check_output(
         ["git", "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}"],
         cwd=_ROOT,
         text=True,
     ).strip()
-    relative = lock.relative_to(_ROOT).as_posix()
+    relative = path.relative_to(_ROOT).as_posix()
     found = subprocess.check_output(
         ["git", "ls-tree", "--name-only", commit, "--", relative],
         cwd=_ROOT,
@@ -64,11 +70,37 @@ def previous_lock(base: str, lock: Path) -> tuple[int, set[str]] | None:
     )
     if not found:
         return None
-    content = subprocess.check_output(["git", "show", f"{commit}:{relative}"], cwd=_ROOT, text=True)
-    return read_lock(content)
+    return subprocess.check_output(["git", "show", f"{commit}:{relative}"], cwd=_ROOT, text=True)
 
 
-def check(library: Path, base: str | None) -> None:
+def c_test_calls() -> set[str]:
+    # Exclude comments and literals, which commonly contain fixture names or
+    # serialized program text. Only lit test sources supply C call coverage.
+    non_code = re.compile(r"""//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""", re.S)
+    calls: set[str] = set()
+    for path in _TESTS.rglob("*.c"):
+        source = path.read_text(encoding="utf-8")
+        if re.search(r"^\s*//\s*RUN:", source, re.M):
+            calls.update(re.findall(r"\b(cqp_[a-z0-9_]+)\s*\(", non_code.sub(" ", source)))
+    return calls
+
+
+def check_c_tests(exports: set[str], base: str | None, require_complete: bool) -> None:
+    uncalled = exports - c_test_calls()
+    if require_complete and uncalled:
+        raise ValueError("C test calls are missing for " + ", ".join(sorted(uncalled)))
+    debt = read_names(_COVERAGE_DEBT.read_text(encoding="utf-8"))
+    if base and (previous := previous_file(base, _COVERAGE_DEBT)) is not None:
+        if added := debt - read_names(previous):
+            raise ValueError("C test coverage debt grew for " + ", ".join(sorted(added)))
+    if missing := uncalled - debt:
+        raise ValueError("C test calls are missing for " + ", ".join(sorted(missing)))
+    if covered := debt - uncalled:
+        raise ValueError("remove obsolete C test debt for " + ", ".join(sorted(covered)))
+    print(f"Direct C test calls cover {len(exports) - len(uncalled)}/{len(exports)} exports")
+
+
+def check(library: Path, base: str | None, require_c_tests: bool = False) -> None:
     header = _HEADER.read_text()
     major = find_version(header, r"^#define {field} ([0-9]+)$", "CQP_ABI_MAJOR")
     minor = find_version(header, r"^#define {field} ([0-9]+)$", "CQP_ABI_MINOR")
@@ -86,8 +118,8 @@ def check(library: Path, base: str | None) -> None:
             problems.append("untracked exports " + ", ".join(sorted(added)))
         raise ValueError("; ".join(problems))
 
-    if base and (previous := previous_lock(base, lock)) is not None:
-        prior_minor, prior_symbols = previous
+    if base and (previous := previous_file(base, lock)) is not None:
+        prior_minor, prior_symbols = read_lock(previous)
         if removed := prior_symbols - locked:
             raise ValueError(f"ABI {major} removes symbols " + ", ".join(sorted(removed)))
         if minor < prior_minor:
@@ -96,15 +128,19 @@ def check(library: Path, base: str | None) -> None:
             raise ValueError(f"new ABI {major} exports need a minor version bump")
 
     print(f"ABI {major}.{minor} matches {len(actual)} exports")
+    check_c_tests(actual, base, require_c_tests)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("library", type=Path)
     parser.add_argument("--base", help="Git revision to compare the symbol lock against")
+    parser.add_argument(
+        "--require-c-tests", action="store_true", help="require a C test call for every export"
+    )
     args = parser.parse_args()
     try:
-        check(args.library.resolve(), args.base)
+        check(args.library.resolve(), args.base, args.require_c_tests)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"C API ABI check failed: {error}", file=sys.stderr)
         return 1

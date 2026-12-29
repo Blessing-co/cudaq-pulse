@@ -324,7 +324,8 @@ def test_system_json_report(tmp_path):
     import json
 
     path = tmp_path / "lab.json"
-    path.write_text('{"name": "transmon_surface17", "layout": [4, 99]}')
+    source = '{"name": "transmon_surface17", "layout": [4, 99]}'
+    path.write_text(source)
     code, output = _run("--system", str(path), "--json")
     assert code == 1
     report = json.loads(output)
@@ -338,6 +339,7 @@ def test_system_json_report(tmp_path):
             "file": str(path),
             "line": 1,
             "column": 46,
+            "source": source,
         }
     ]
     path.write_text('{"name": "transmon_surface17", "layout": [4, 5]}')

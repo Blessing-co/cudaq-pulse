@@ -2,11 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cudaq_pulse::{
-    BuildResult, CompileOptions, ErrorKind, Scheduled, Target, compile, kernel,
+    Argument, BuildResult, ClassicalArgument, ClassicalFunction, ClassicalType, CompileOptions,
+    Error, ErrorKind, Param, PulseWarning, Schedule, Scheduled, Target, compile, kernel,
     simulation::{
-        BranchCoverage, Complex64, CpuProgramOptions, ReadoutAssignment, SimOptions,
-        SimulationResult, qubit_gate_metrics, simulate,
+        BranchCoverage, ClassicalHandler, Complex64, CpuProgramOptions, ReadoutAssignment,
+        SimOptions, SimulationIntegrator, SimulationResult, qubit_gate_metrics, simulate,
+        simulate_sweep,
     },
+    system::QuantumSystem,
+    wire::Value,
 };
 use serde::Deserialize;
 
@@ -325,11 +329,12 @@ fn expectation_stops_and_readout_match_the_python_ensemble() {
         Complex64::new(-1.0, 0.0),
     ];
     #[kernel]
-    fn turn_and_read(angle: f64) -> BuildResult<()> {
+    fn turn_and_read() -> BuildResult<()> {
+        let angle = Param::<f64>::new(0, "angle");
         let q = qudit(0)?;
         let mut d = drive_line(&q)?;
         let mut r = readout_line(&q)?;
-        let wave = square(40, angle / 20.0)?;
+        let wave = square(40, angle.expr() / 20.0)?;
         drive(&mut d, wave)?;
         expectation(&[q], "pauli_z")?;
         sync(&mut d, &mut r)?;
@@ -338,27 +343,28 @@ fn expectation_stops_and_readout_match_the_python_ensemble() {
         expectation(&[q], "pauli_z")?;
         Ok(())
     }
-    for case in fixture.cases {
-        let kernel = turn_and_read(&target, case.angle).unwrap();
-        let scheduled = compile(&kernel, &CompileOptions::default())
-            .unwrap()
-            .lower(&[])
-            .unwrap();
-        let result = simulate(
-            &scheduled,
-            &SimOptions {
-                program: CpuProgramOptions {
-                    modes: &[0],
-                    level_counts: &[2],
-                    ..CpuProgramOptions::default()
-                },
-                shots_count: Some(12),
-                seed: Some(43),
-                expectations: &[(0, &z), (1, &z)],
-                ..SimOptions::default()
-            },
-        )
-        .unwrap();
+    let operators = [(0, z.as_slice()), (1, z.as_slice())];
+    let options = SimOptions {
+        program: CpuProgramOptions {
+            modes: &[0],
+            level_counts: &[2],
+            ..CpuProgramOptions::default()
+        },
+        shots_count: Some(12),
+        seed: Some(43),
+        expectations: &operators,
+        ..SimOptions::default()
+    };
+    let kernel = turn_and_read(&target).unwrap();
+    let compiled = compile(&kernel, &CompileOptions::default()).unwrap();
+    let arguments = fixture
+        .cases
+        .iter()
+        .map(|case| [Argument::Float(case.angle)]);
+    let sweep = simulate_sweep(&compiled, &[fixture.cases.len()], arguments, &options).unwrap();
+    assert_eq!(sweep.shape(), [fixture.cases.len()]);
+    assert_eq!(sweep.members().len(), fixture.cases.len());
+    for (result, case) in sweep.members().iter().zip(fixture.cases) {
         assert_eq!(result.measurements.len(), case.measurements.len());
         for (actual, (readout, iteration, qudit, start, end)) in
             result.measurements.iter().zip(case.measurements)
@@ -381,7 +387,36 @@ fn expectation_stops_and_readout_match_the_python_ensemble() {
             close(actual.real, real);
             close(actual.imaginary, imag);
         }
-        assert_eq!(result.records.unwrap().len(), 12);
+        assert_eq!(result.records.as_ref().unwrap().len(), 12);
+    }
+
+    let scheduled = compiled.lower(&[Argument::Float(1.0)]).unwrap();
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/fixtures/frontend_diagnostics.json"
+    ))
+    .unwrap();
+    let cases = &fixture["simulate_expectation_options"];
+    for (name, options) in [
+        (
+            "iq",
+            SimOptions {
+                iq: true,
+                ..options
+            },
+        ),
+        (
+            "sampled",
+            SimOptions {
+                branches: BranchCoverage::Sampled,
+                ..options
+            },
+        ),
+    ] {
+        let error = simulate(&scheduled, &options).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Unsupported, "{name}");
+        assert_eq!(error.to_string(), cases[name].as_str().unwrap(), "{name}");
+        assert!(error.location().is_none());
+        assert_eq!(error.problems().count(), 0);
     }
 }
 
@@ -448,6 +483,7 @@ fn typed_returned_expectations_match_python() {
     let weight = |value: ExpectationStatistics| match value.weight {
         ExpectationWeight::Probability(probability) => json!(probability),
         ExpectationWeight::Shots(shots) => json!(shots),
+        ExpectationWeight::Trajectories(count) => json!(count),
     };
     assert_eq!(
         json!([first.value.real, [second.value.real], constant]),
@@ -502,20 +538,55 @@ fn typed_returned_expectations_match_python() {
         },
         ..simulation
     };
-    let error = returned_expectations(&target)
+    let late_expectation = returned_expectations(&target)
         .unwrap()
         .evaluate_returned(&options, &[], &[], &cutoff)
         .err()
         .unwrap();
-    assert!(
-        error
-            .to_string()
-            .starts_with(expected["cutoff"].as_str().unwrap())
-    );
     assert!(matches!(
-        error,
+        late_expectation,
         KernelRunError::Simulation(Error::MissingReturnExpectation(1))
     ));
+
+    let sampled_cutoff = SimOptions {
+        program: CpuProgramOptions {
+            window_ns: Some([0.0, 1.0]),
+            ..program
+        },
+        ..sampled
+    };
+    let late_measurement = kernel
+        .simulate_returned(&options, &[], &[], &sampled_cutoff)
+        .err()
+        .unwrap();
+    assert!(matches!(
+        late_measurement,
+        KernelRunError::Simulation(Error::MissingReturnMeasurement(0))
+    ));
+    for (error, name) in [
+        (late_expectation, "expectation_cutoff"),
+        (late_measurement, "measurement_cutoff"),
+    ] {
+        let KernelRunError::Simulation(error) = error else {
+            panic!("expected a simulation error reading a returned value");
+        };
+        let diagnostic = &expected[name];
+        assert_eq!(diagnostic["kind"], "ExecutionError");
+        assert_eq!(error.kind(), ErrorKind::Execution);
+        assert_eq!(
+            error.to_string(),
+            diagnostic["exact_message"]
+                .as_str()
+                .unwrap()
+                .replace("t_end", "window_ns")
+        );
+        assert!(error.error_code().is_none() && diagnostic["code"].is_null());
+        assert!(error.location().is_none() && diagnostic["location"].is_null());
+        assert_eq!(
+            error.problems().count(),
+            diagnostic["problems"].as_array().unwrap().len()
+        );
+    }
 }
 
 #[derive(Deserialize)]
@@ -550,6 +621,222 @@ fn check_simulation_options(result: &SimulationResult, case: &OptionCase) {
         close(entry.real, *real);
         close(entry.imaginary, *imaginary);
     }
+}
+
+#[test]
+fn simulation_call_records_match_python() -> Result<(), Box<dyn std::error::Error>> {
+    #[derive(Deserialize)]
+    struct RecordCase {
+        qudits: Vec<i64>,
+        acceptance: f64,
+        records: Vec<Vec<i64>>,
+        true_records: Vec<Vec<i64>>,
+        calls: Vec<ExpectedCall>,
+        answers: Vec<i64>,
+        missing: String,
+    }
+
+    #[derive(Deserialize)]
+    struct ExpectedCall {
+        function: String,
+        compiled_name: String,
+        inputs: Vec<Vec<u8>>,
+        answer: i64,
+        start_ns: f64,
+        in_time: bool,
+    }
+
+    #[kernel]
+    fn read_and_call(one: &ClassicalFunction, two: &ClassicalFunction) -> BuildResult<()> {
+        let mut line = readout_line(&qudit(0)?)?;
+        let probe = square(32, 0.05)?;
+        let first = readout(&mut line, probe)?;
+        let mut pending = submit_classical(one, &[ClassicalArgument::Measurements(&[first])])?;
+        wait_classical(&mut pending, None)?;
+        let second = readout(&mut line, probe)?;
+        let mut pending =
+            submit_classical(two, &[ClassicalArgument::Measurements(&[first, second])])?;
+        wait_classical(&mut pending, None)?;
+        Ok(())
+    }
+
+    let fixture: Fixture = serde_json::from_str(include_str!(
+        "../../../tests/parity/simulation_ensemble.json"
+    ))?;
+    let reference = include_str!("../../../tests/parity/simulation_records.json");
+    let case: RecordCase = serde_json::from_str(reference)?;
+    let expected_options: OptionCase = serde_json::from_str(reference)?;
+    let target = Target::from_json(fixture.target.to_string())?;
+    let [one, two] = [1, 2].map(|width| {
+        let mut function = ClassicalFunction::new(format!("inspect_bits__{width}"), 20.0);
+        function.args = vec![ClassicalType::Bits(width)];
+        function.results = vec![ClassicalType::I64];
+        function
+    });
+    let kernel = read_and_call(&target, &one, &two)?;
+    let program = compile(
+        &kernel,
+        &CompileOptions {
+            schedule: Schedule::Asap,
+            ..Default::default()
+        },
+    )?
+    .lower(&[])?;
+    let inspect_bits = |request: &[Value]| {
+        let [Value::U8(bits)] = request else {
+            panic!("expected one vector of bits")
+        };
+        Ok(vec![Value::I64(vec![
+            bits.iter().copied().map(i64::from).sum(),
+        ])])
+    };
+    let result = simulate(
+        &program,
+        &SimOptions {
+            program: CpuProgramOptions {
+                modes: &[0],
+                level_counts: &[2],
+                ..Default::default()
+            },
+            initial_state_vector: Some(&[Complex64::new(1.0, 0.0), Complex64::default()]),
+            handlers: &[&one, &two].map(|function| ClassicalHandler {
+                function: &function.name,
+                handle: &inspect_bits,
+            }),
+            readout_assignments: &[ReadoutAssignment {
+                qudit: 0,
+                probabilities: &[&[0.0, 1.0], &[1.0, 0.0]],
+            }],
+            shots_count: Some(2),
+            seed: Some(7),
+            ..Default::default()
+        },
+    )?;
+    check_simulation_options(&result, &expected_options);
+    assert_eq!(result.qudits, case.qudits);
+    close(result.acceptance, case.acceptance);
+    assert_eq!(result.records.as_deref(), Some(case.records.as_slice()));
+    assert_eq!(result.true_records(), Some(case.true_records.as_slice()));
+    let [branch] = result.branches.as_slice() else {
+        panic!("expected one deterministic branch")
+    };
+    assert_eq!(branch.calls.len(), case.calls.len());
+    for (actual, expected) in branch.calls.iter().zip(case.calls) {
+        assert_eq!(actual.declared_name(), expected.function);
+        assert_eq!(actual.function, expected.compiled_name);
+        assert_eq!(
+            actual.arguments,
+            expected
+                .inputs
+                .into_iter()
+                .map(Value::U8)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(actual.answer, [Value::I64(vec![expected.answer])]);
+        close(actual.start_ns, expected.start_ns);
+        assert_eq!(actual.in_time, expected.in_time);
+    }
+    let answers: Vec<_> = case
+        .answers
+        .into_iter()
+        .map(|answer| [Value::I64(vec![answer])])
+        .collect();
+    let expected_answers: Vec<_> = answers.iter().map(|answer| answer.as_slice()).collect();
+    assert_eq!(branch.answers_for("inspect_bits")?, expected_answers);
+    assert_eq!(
+        branch.answers("inspect_bits__1").next(),
+        Some(answers[0].as_slice())
+    );
+    let error = branch.answers_for("missing").unwrap_err();
+    assert!(matches!(error, Error::NotFound(_)));
+    assert_eq!(error.to_string(), case.missing);
+    Ok(())
+}
+
+#[test]
+fn code_state_qudits_and_cat_basis_match_python() -> Result<(), Box<dyn std::error::Error>> {
+    #[derive(Deserialize)]
+    struct CodeStatesFixture {
+        system: serde_json::Value,
+        initial_state: Vec<[f64; 2]>,
+        projections: Vec<Projection>,
+        cat_vectors: Vec<CatVectors>,
+        cat_buffer_error: String,
+    }
+    #[derive(Deserialize)]
+    struct Projection {
+        qudit: i64,
+        density: [[f64; 2]; 4],
+        leakage: f64,
+    }
+    #[derive(Deserialize)]
+    struct CatVectors {
+        qudit: i64,
+        levels: usize,
+        vectors: [Vec<f64>; 2],
+    }
+
+    #[kernel]
+    fn wait_on_two_carriers() -> BuildResult<()> {
+        let mut first = drive_line(&qudit(0)?)?;
+        let mut second = drive_line(&qudit(2)?)?;
+        wait(&mut first, 32)?;
+        wait(&mut second, 32)
+    }
+
+    let fixture: CodeStatesFixture = serde_json::from_str(include_str!(
+        "../../../tests/parity/simulation_code_states.json"
+    ))?;
+    let system = QuantumSystem::from_dict(&fixture.system)?;
+    let target = system.target()?;
+    let program =
+        compile(&wait_on_two_carriers(&target)?, &CompileOptions::default())?.lower(&[])?;
+    let initial_state: Vec<_> = fixture
+        .initial_state
+        .into_iter()
+        .map(|[re, im]| Complex64::new(re, im))
+        .collect();
+    let result = simulate(
+        &program,
+        &SimOptions {
+            initial_state_vector: Some(&initial_state),
+            ..Default::default()
+        },
+    )?;
+    for expected in fixture.projections {
+        let actual = result.code_state(expected.qudit)?;
+        close(actual.leakage, expected.leakage);
+        for (actual, [re, im]) in actual
+            .density_matrix
+            .into_iter()
+            .flatten()
+            .zip(expected.density)
+        {
+            close(actual.real, re);
+            close(actual.imaginary, im);
+        }
+    }
+
+    let cat_system = QuantumSystem::from_dict(&serde_json::from_str(include_str!(
+        "../../../tests/parity/systems/cat-model.json"
+    ))?)?;
+    let cat = cat_system.model().cat().unwrap();
+    for expected in fixture.cat_vectors {
+        let basis = cat.code_states(expected.qudit, expected.levels)?;
+        for (actual, expected) in basis.into_iter().zip(expected.vectors) {
+            assert_eq!(actual.len(), expected.len());
+            for (actual, expected) in actual.into_iter().zip(expected) {
+                assert!((actual.real - expected).abs() <= 1e-12);
+                assert_eq!(actual.imaginary, 0.0);
+            }
+        }
+    }
+    let error = cat.code_states(3, 4).unwrap_err();
+    let Error::InvalidSimulationInput(reason) = error else {
+        panic!("expected a buffer code-state error, got {error}")
+    };
+    assert_eq!(reason, fixture.cat_buffer_error);
+    Ok(())
 }
 
 #[test]
@@ -597,6 +884,7 @@ fn simulation_options_match_python() {
         branches: BranchCoverage::All,
         shots_count: Some(1),
         seed: Some(17),
+        integrator: Some(SimulationIntegrator::Rk4),
         ..common
     };
     let exact = simulate(&program, &exact_options).unwrap();
@@ -610,6 +898,47 @@ fn simulation_options_match_python() {
             .any(|branch| branch.levels == exact_records[0]),
         "{exact_records:?}"
     );
+    for (integrator, name) in [
+        (SimulationIntegrator::Rk1, "rk1"),
+        (SimulationIntegrator::Rk2, "rk2"),
+        (SimulationIntegrator::Magnus, "magnus"),
+        (SimulationIntegrator::CrankNicolson, "crank_nicolson"),
+    ] {
+        let error = simulate(
+            &program,
+            &SimOptions {
+                integrator: Some(integrator),
+                ..exact_options
+            },
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("integrator='{name}' is for backend='gpu'"))
+        );
+    }
+    for branches in [BranchCoverage::All, BranchCoverage::Sampled] {
+        let replay = |seed| {
+            simulate(
+                &program,
+                &SimOptions {
+                    branches,
+                    shots_count: Some(32),
+                    seed: Some(seed),
+                    ..exact_options
+                },
+            )
+            .unwrap()
+            .records
+            .unwrap()
+        };
+        let first = replay(0);
+        let last = replay(u64::MAX);
+        assert_eq!(first, replay(0));
+        assert_eq!(last, replay(u64::MAX));
+        assert_ne!(first, last);
+    }
 
     let sampled = simulate(
         &program,
@@ -712,6 +1041,42 @@ fn simulation_options_match_python() {
         Complex64::default(),
     ];
     let invalid = [
+        (
+            SimOptions {
+                accuracy: Some(0.0),
+                dt_ns: None,
+                ..common
+            },
+            "accuracy must be a positive finite number",
+        ),
+        (
+            SimOptions {
+                accuracy: Some(1e-10),
+                ..common
+            },
+            "got both dt_ns and accuracy",
+        ),
+        (
+            SimOptions {
+                dt_ns: Some(0.0),
+                ..common
+            },
+            "dt_ns must be finite and positive",
+        ),
+        (
+            SimOptions {
+                dt_ns: Some(f64::NAN),
+                ..common
+            },
+            "dt_ns must be finite and positive",
+        ),
+        (
+            SimOptions {
+                dt_ns: Some(f64::INFINITY),
+                ..common
+            },
+            "dt_ns must be finite and positive",
+        ),
         (
             SimOptions {
                 shots_count: Some(0),
@@ -847,6 +1212,1066 @@ fn simulation_infers_carriers_levels_and_thermal_state_like_python() {
     assert_eq!(explicit.qudits, [5, 2]);
     assert_eq!(explicit.dims, [3, 2]);
     close(explicit.density.probability(0).unwrap(), 1.0);
+}
+
+#[derive(Deserialize)]
+struct TargetDynamicsFixture {
+    systems: std::collections::BTreeMap<String, serde_json::Value>,
+    cases: std::collections::BTreeMap<String, DefaultsCase>,
+    missing_echo: std::collections::BTreeMap<String, String>,
+    missing_carrier: String,
+    coarse_step_warnings: std::collections::BTreeMap<String, String>,
+}
+
+#[test]
+fn bare_simulation_target_dynamics_matches_python() {
+    use cudaq_pulse::system::{Coupling, QuantumSystem, ResidualZZ};
+
+    let fixture: TargetDynamicsFixture = serde_json::from_str(include_str!(
+        "../../../tests/parity/simulation_target_dynamics.json"
+    ))
+    .unwrap();
+    let bare = QuantumSystem::from_dict(&fixture.systems["bare"])
+        .unwrap()
+        .target()
+        .unwrap();
+    let dressed = QuantumSystem::from_dict(&fixture.systems["dressed"])
+        .unwrap()
+        .target()
+        .unwrap();
+    let dressed_complete = QuantumSystem::from_dict(&fixture.systems["dressed_complete"])
+        .unwrap()
+        .target()
+        .unwrap();
+    let moved = QuantumSystem::from_dict(&fixture.systems["moved"]).unwrap();
+    #[kernel]
+    fn wait_pair() -> BuildResult<()> {
+        let high = qudit(1)?;
+        let low = qudit(0)?;
+        let mut high_drive = drive_line(&high)?;
+        let mut low_drive = drive_line(&low)?;
+        wait(&mut high_drive, 32)?;
+        wait(&mut low_drive, 32)
+    }
+    #[kernel]
+    fn wait_single() -> BuildResult<()> {
+        let carrier = qudit(0)?;
+        let mut line = drive_line(&carrier)?;
+        wait(&mut line, 32)
+    }
+    #[kernel]
+    fn drive_single() -> BuildResult<()> {
+        let carrier = qudit(1)?;
+        let mut line = drive_line(&carrier)?;
+        let wave = square(32, 0.06)?;
+        drive(&mut line, wave)
+    }
+    let compile_options = CompileOptions::default();
+    let pair = compile(&wait_pair(&bare).unwrap(), &compile_options)
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+    let single = compile(&wait_single(&bare).unwrap(), &compile_options)
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+    let dressed_single = compile(&drive_single(&dressed).unwrap(), &compile_options)
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+    let moved_drive = compile(&drive_single(&bare).unwrap(), &compile_options)
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+
+    let dressed_pair = compile(&wait_pair(&dressed_complete).unwrap(), &compile_options)
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+
+    let single_state = [
+        Complex64::new(0.4_f64.sqrt(), 0.0),
+        Complex64::new(0.0, 0.6_f64.sqrt()),
+    ];
+    let pair_state = [
+        Complex64::new(0.5, 0.0),
+        Complex64::new(0.0, 0.5),
+        Complex64::new(-0.5, 0.0),
+        Complex64::new(0.0, 0.5),
+    ];
+    let defaults = SimOptions {
+        dt_ns: Some(0.02),
+        ..SimOptions::default()
+    };
+    let overridden_exchange = [Coupling {
+        qudits: [0, 1],
+        strength_hz: Some(0.0),
+        calibrations: Vec::new(),
+    }];
+    let overridden_zz = [ResidualZZ {
+        qudits: [0, 1],
+        rate_hz: 0.0,
+        levels: None,
+    }];
+    for (name, scheduled, options) in [
+        (
+            "decay",
+            &single,
+            SimOptions {
+                initial_state_vector: Some(&single_state),
+                ..defaults
+            },
+        ),
+        (
+            "coupled",
+            &pair,
+            SimOptions {
+                initial_state_vector: Some(&pair_state),
+                ..defaults
+            },
+        ),
+        (
+            "overrides",
+            &pair,
+            SimOptions {
+                program: CpuProgramOptions {
+                    t1_ns: &[0.0, 120.0, 60.0],
+                    t2_ns: &[90.0, 25.0, 110.0],
+                    couplings: &overridden_exchange,
+                    residual_zz: &overridden_zz,
+                    ..CpuProgramOptions::default()
+                },
+                initial_state_vector: Some(&pair_state),
+                ..defaults
+            },
+        ),
+        (
+            "dressed_complete",
+            &dressed_pair,
+            SimOptions {
+                initial_state_vector: Some(&pair_state),
+                ..defaults
+            },
+        ),
+        (
+            "alternate_removed_interactions",
+            &pair,
+            SimOptions {
+                program: CpuProgramOptions {
+                    level_counts: &[2, 2],
+                    ..CpuProgramOptions::default()
+                },
+                initial_state_vector: Some(&pair_state),
+                quantum_system: Some(&moved),
+                dt_ns: Some(0.005),
+                ..SimOptions::default()
+            },
+        ),
+        (
+            "alternate_detuned_drive",
+            &moved_drive,
+            SimOptions {
+                quantum_system: Some(&moved),
+                dt_ns: Some(0.005),
+                ..SimOptions::default()
+            },
+        ),
+        (
+            "dressed_spectators",
+            &dressed_single,
+            SimOptions {
+                initial_state_vector: Some(&single_state),
+                ..defaults
+            },
+        ),
+    ] {
+        let result =
+            simulate(scheduled, &options).unwrap_or_else(|error| panic!("{name}: {error}"));
+        let case = &fixture.cases[name];
+        assert_eq!(result.qudits, case.qudits, "{name}");
+        check_simulation_options(&result, &case.options);
+    }
+    let incomplete = QuantumSystem::from_dict(&fixture.systems["chain"]).unwrap();
+    let error = simulate(
+        &pair,
+        &SimOptions {
+            quantum_system: Some(&incomplete),
+            ..SimOptions::default()
+        },
+    )
+    .unwrap_err();
+    let cudaq_pulse::Error::InvalidSimulationInput(message) = error else {
+        panic!("{error}");
+    };
+    assert_eq!(message, fixture.missing_carrier);
+}
+
+#[test]
+fn target_readout_assignments_match_python() {
+    use cudaq_pulse::{ReadoutMode, system::QuantumSystem};
+
+    let fixture: TargetDynamicsFixture = serde_json::from_str(include_str!(
+        "../../../tests/parity/simulation_target_dynamics.json"
+    ))
+    .unwrap();
+    let target = |name: &str| {
+        QuantumSystem::from_dict(&fixture.systems[name])
+            .unwrap()
+            .target()
+            .unwrap()
+    };
+    #[kernel]
+    fn readout_pair() -> BuildResult<()> {
+        let a = qudit(0)?;
+        let b = qudit(1)?;
+        let mut first = readout_line(&a)?;
+        let mut second = readout_line(&b)?;
+        readout(&mut first, square(32, 0.05)?)?;
+        readout(&mut second, square(32, 0.05)?)?;
+        Ok(())
+    }
+    #[kernel]
+    fn readout_atom() -> BuildResult<()> {
+        let atom = qudit(0)?;
+        let mut line = readout_line(&atom)?;
+        wait(&mut line, 32)?;
+        readout(&mut line, square(32, 0.05)?)?;
+        Ok(())
+    }
+    let compile_options = CompileOptions::default();
+    let pair = compile(
+        &readout_pair(&target("dispersive")).unwrap(),
+        &compile_options,
+    )
+    .unwrap()
+    .lower(&[])
+    .unwrap();
+    let atom = compile(
+        &readout_atom(&target("fluorescence")).unwrap(),
+        &compile_options,
+    )
+    .unwrap()
+    .lower(&[])
+    .unwrap();
+    let ground = Complex64::default();
+    let excited = Complex64::new(1.0, 0.0);
+    let pair_state = [ground, ground, ground, excited];
+    let atom_state = [ground, excited];
+    let assignments = [ReadoutAssignment {
+        qudit: 0,
+        probabilities: &[&[1.0, 0.0], &[0.0, 1.0]],
+    }];
+    for (name, program, state, overrides) in [
+        ("modeled_dispersive", &pair, pair_state.as_slice(), &[][..]),
+        (
+            "modeled_custom_assignment",
+            &pair,
+            pair_state.as_slice(),
+            assignments.as_slice(),
+        ),
+        (
+            "modeled_fluorescence",
+            &atom,
+            atom_state.as_slice(),
+            &[][..],
+        ),
+    ] {
+        let result = simulate(
+            program,
+            &SimOptions {
+                initial_state_vector: Some(state),
+                dt_ns: Some(0.05),
+                readout: ReadoutMode::Model,
+                readout_assignments: overrides,
+                ..SimOptions::default()
+            },
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let expected = &fixture.cases[name];
+        assert_eq!(result.qudits, expected.qudits, "{name}");
+        check_simulation_options(&result, &expected.options);
+    }
+    let sampled = simulate(
+        &pair,
+        &SimOptions {
+            initial_state_vector: Some(&pair_state),
+            shots_count: Some(3),
+            seed: Some(17),
+            dt_ns: Some(0.05),
+            readout: ReadoutMode::Model,
+            ..SimOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        sampled.records.as_deref(),
+        Some(&[vec![0, 0], vec![0, 0], vec![0, 0]][..])
+    );
+    assert_eq!(
+        sampled.true_records(),
+        Some(&[vec![1, 1], vec![1, 1], vec![1, 1]][..])
+    );
+}
+
+#[test]
+fn alternate_system_interactions_match_python() {
+    use cudaq_pulse::system::QuantumSystem;
+
+    let fixture: TargetDynamicsFixture = serde_json::from_str(include_str!(
+        "../../../tests/parity/simulation_target_dynamics.json"
+    ))
+    .unwrap();
+    #[kernel]
+    fn wait_pair() -> BuildResult<()> {
+        let high = qudit(1)?;
+        let low = qudit(0)?;
+        let mut high_line = drive_line(&high)?;
+        let mut low_line = drive_line(&low)?;
+        wait(&mut high_line, 32)?;
+        wait(&mut low_line, 32)
+    }
+    let zero = Complex64::default();
+    let cat_state = [zero, zero, Complex64::new(1.0, 0.0), zero, zero, zero];
+    let atom_state = [
+        Complex64::new(0.5, 0.0),
+        Complex64::new(0.0, 0.5),
+        Complex64::new(-0.5, 0.0),
+        Complex64::new(0.0, 0.5),
+    ];
+    for (case, original, alternate, state) in [
+        (
+            "alternate_cat",
+            "cat_baseline",
+            "cat_alternative",
+            cat_state.as_slice(),
+        ),
+        (
+            "alternate_neutral_atoms",
+            "neutral_atoms_baseline",
+            "neutral_atoms_alternative",
+            atom_state.as_slice(),
+        ),
+    ] {
+        let target = QuantumSystem::from_dict(&fixture.systems[original])
+            .unwrap()
+            .target()
+            .unwrap();
+        let alternate = QuantumSystem::from_dict(&fixture.systems[alternate]).unwrap();
+        let program = compile(&wait_pair(&target).unwrap(), &CompileOptions::default())
+            .unwrap()
+            .lower(&[])
+            .unwrap();
+        let result = simulate(
+            &program,
+            &SimOptions {
+                quantum_system: Some(&alternate),
+                initial_state_vector: Some(state),
+                dt_ns: Some(0.005),
+                ..SimOptions::default()
+            },
+        )
+        .unwrap_or_else(|error| panic!("{case}: {error}"));
+        let expected = &fixture.cases[case];
+        assert_eq!(result.qudits, expected.qudits, "{case}");
+        check_simulation_options(&result, &expected.options);
+    }
+}
+
+#[test]
+fn time_dependent_cat_elimination_matches_python() {
+    use cudaq_pulse::{CouplingPump, system::QuantumSystem};
+
+    let fixture: TargetDynamicsFixture = serde_json::from_str(include_str!(
+        "../../../tests/parity/simulation_target_dynamics.json"
+    ))
+    .unwrap();
+    let system = |name: &str| QuantumSystem::from_dict(&fixture.systems[name]).unwrap();
+    let target = system("shaped_cat").target().unwrap();
+    let eliminated = system("eliminated_cat");
+    let eliminated_target = eliminated.target().unwrap();
+
+    #[kernel]
+    fn shape_cat_pump(offset: f64) -> BuildResult<()> {
+        let storage = qudit(0)?;
+        let buffer = qudit(1)?;
+        let mut storage_line = drive_line(&storage)?;
+        let mut buffer_line = drive_line(&buffer)?;
+        let mut pump = coupling_line(&[storage, buffer])?;
+        let tone = coupling_tone(
+            &pump,
+            CouplingPump {
+                frequency_hz: 1.0e9,
+                followers: [(0, 2), (1, -1)],
+            },
+        )?;
+        sync(&mut storage_line, &mut buffer_line, &mut pump)?;
+        shift_frequency(buffer_line.tone(), offset)?;
+        drive_coupling_with_tone(&mut pump, gaussian(80, 0.8, 20)?, tone)?;
+        drive(&mut buffer_line, gaussian(80, -0.16, 20)?)
+    }
+
+    let schedule = |target: &Target, offset: f64| {
+        compile(
+            &shape_cat_pump(target, offset).unwrap(),
+            &CompileOptions::default(),
+        )
+        .unwrap()
+        .lower(&[])
+        .unwrap()
+    };
+    let options = SimOptions {
+        quantum_system: Some(&eliminated),
+        dt_ns: Some(0.025),
+        ..SimOptions::default()
+    };
+    for (name, offset) in [("eliminated_cat", 0.0), ("detuned_eliminated_cat", 1e6)] {
+        let program = schedule(&target, offset);
+        let result = simulate(&program, &options).unwrap();
+        let case = &fixture.cases[name];
+        assert_eq!(result.qudits, case.qudits);
+        check_simulation_options(&result, &case.options);
+    }
+    let program = schedule(&target, 0.0);
+    let compiled_eliminated = schedule(&eliminated_target, 0.0);
+    let result = simulate(
+        &compiled_eliminated,
+        &SimOptions {
+            quantum_system: None,
+            ..options
+        },
+    )
+    .unwrap();
+    check_simulation_options(&result, &fixture.cases["eliminated_cat"].options);
+
+    let error = simulate(
+        &program,
+        &SimOptions {
+            shots_count: Some(1),
+            ..options
+        },
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("does not simulate shots"),
+        "{error}"
+    );
+}
+
+#[test]
+fn shaped_pulse_accuracy_matches_python() {
+    use cudaq_pulse::system::QuantumSystem;
+
+    let fixture: TargetDynamicsFixture = serde_json::from_str(include_str!(
+        "../../../tests/parity/simulation_target_dynamics.json"
+    ))
+    .unwrap();
+    let target = QuantumSystem::from_dict(&fixture.systems["accuracy"])
+        .unwrap()
+        .target()
+        .unwrap();
+    #[kernel]
+    fn weak_shaped_drive() -> BuildResult<()> {
+        let carrier = qudit(0)?;
+        let mut line = drive_line(&carrier)?;
+        drive(&mut line, gaussian(800, 0.001, 120)?)
+    }
+    let program = compile(
+        &weak_shaped_drive(&target).unwrap(),
+        &CompileOptions::default(),
+    )
+    .unwrap()
+    .lower(&[])
+    .unwrap();
+    let options = SimOptions {
+        program: CpuProgramOptions {
+            level_counts: &[2],
+            ..CpuProgramOptions::default()
+        },
+        ..SimOptions::default()
+    };
+    let default = simulate(&program, &options).unwrap();
+    let adaptive = simulate(
+        &program,
+        &SimOptions {
+            accuracy: Some(1e-10),
+            ..options
+        },
+    )
+    .unwrap();
+    let case = &fixture.cases["accuracy_shaped_drive"];
+    assert_eq!(adaptive.qudits, case.qudits);
+    check_simulation_options(&adaptive, &case.options);
+    let explicit_modes = simulate(
+        &program,
+        &SimOptions {
+            program: CpuProgramOptions {
+                modes: &[0],
+                ..options.program
+            },
+            accuracy: Some(1e-10),
+            ..options
+        },
+    )
+    .unwrap();
+    assert_eq!(explicit_modes.density, adaptive.density);
+    assert_ne!(adaptive.density, default.density);
+    for (left, right) in adaptive
+        .density
+        .density()
+        .iter()
+        .zip(default.density.density())
+    {
+        assert!((left.real - right.real).hypot(left.imaginary - right.imaginary) < 1e-10);
+    }
+
+    let large_options = SimOptions {
+        program: CpuProgramOptions {
+            level_counts: &[5],
+            ..CpuProgramOptions::default()
+        },
+        ..SimOptions::default()
+    };
+    let large = simulate(&program, &large_options).unwrap();
+    let case = &fixture.cases["adaptive_large_shaped_drive"];
+    assert_eq!(large.qudits, case.qudits);
+    check_simulation_options(&large, &case.options);
+    let fixed = simulate(
+        &program,
+        &SimOptions {
+            dt_ns: Some(0.5 / 12.0),
+            ..large_options
+        },
+    )
+    .unwrap();
+    assert_ne!(large.density, fixed.density);
+}
+
+#[test]
+fn dense_cpu_divergence_matches_python() {
+    use std::error::Error as _;
+
+    use cudaq_pulse::NativeError;
+
+    #[derive(Deserialize)]
+    struct Fixture {
+        coarse_dt_ns: f64,
+        fine_dt_ns: f64,
+        message: String,
+    }
+
+    let fixture: Fixture = serde_json::from_str(include_str!(
+        "../../../tests/parity/fixtures/simulation_divergence.json"
+    ))
+    .unwrap();
+    let dynamics: TargetDynamicsFixture = serde_json::from_str(include_str!(
+        "../../../tests/parity/simulation_target_dynamics.json"
+    ))
+    .unwrap();
+    let target = QuantumSystem::from_dict(&dynamics.systems["accuracy"])
+        .unwrap()
+        .target()
+        .unwrap();
+    #[kernel]
+    fn weak_shaped_drive() -> BuildResult<()> {
+        let carrier = qudit(0)?;
+        let mut line = drive_line(&carrier)?;
+        drive(&mut line, gaussian(400, 1e-6, 80.0)?)
+    }
+    let program = compile(
+        &weak_shaped_drive(&target).unwrap(),
+        &CompileOptions::default(),
+    )
+    .unwrap()
+    .lower(&[])
+    .unwrap();
+    let options = SimOptions {
+        dt_ns: Some(fixture.coarse_dt_ns),
+        program: CpuProgramOptions {
+            level_counts: &[5],
+            ..CpuProgramOptions::default()
+        },
+        ..SimOptions::default()
+    };
+    let error = simulate(&program, &options).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Execution);
+    assert_eq!(error.to_string(), fixture.message);
+    assert_eq!(error.error_code(), None);
+    assert_eq!(error.location(), None);
+    assert_eq!(error.problems().count(), 0);
+    let source = error
+        .source()
+        .unwrap()
+        .downcast_ref::<NativeError>()
+        .unwrap();
+    assert_eq!(source.kind(), ErrorKind::InvalidValue);
+    assert_eq!(
+        source.message.as_deref(),
+        Some("CPU simulation diverged; use smaller time steps")
+    );
+
+    let fine = simulate(
+        &program,
+        &SimOptions {
+            dt_ns: Some(fixture.fine_dt_ns),
+            ..options
+        },
+    )
+    .unwrap();
+    assert!(fine.coarse_step_warning().is_none());
+    assert!(
+        fine.density
+            .density()
+            .iter()
+            .all(|entry| { entry.real.is_finite() && entry.imaginary.is_finite() })
+    );
+}
+
+#[test]
+fn explicit_timestep_warnings_match_python() {
+    use cudaq_pulse::system::QuantumSystem;
+
+    let fixture: TargetDynamicsFixture = serde_json::from_str(include_str!(
+        "../../../tests/parity/simulation_target_dynamics.json"
+    ))
+    .unwrap();
+    let target = |name: &str| {
+        QuantumSystem::from_dict(&fixture.systems[name])
+            .unwrap()
+            .target()
+            .unwrap()
+    };
+    #[kernel]
+    fn wait_one() -> BuildResult<()> {
+        let qudit = qudit(0)?;
+        let mut line = drive_line(&qudit)?;
+        wait(&mut line, 32)
+    }
+    #[kernel]
+    fn wait_pair() -> BuildResult<()> {
+        let high = qudit(1)?;
+        let low = qudit(0)?;
+        let mut high_line = drive_line(&high)?;
+        let mut low_line = drive_line(&low)?;
+        wait(&mut high_line, 32)?;
+        wait(&mut low_line, 32)
+    }
+    let compile_options = CompileOptions::default();
+    let ladder = compile(&wait_one(&target("chain")).unwrap(), &compile_options)
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+    let exchange = compile(&wait_pair(&target("bare")).unwrap(), &compile_options)
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+    let ladder_state = [
+        Complex64::new(0.5, 0.0),
+        Complex64::new(0.0, 0.5),
+        Complex64::new(-0.5, 0.0),
+        Complex64::new(0.0, -0.5),
+    ];
+    let exchange_state = [
+        Complex64::new(0.5, 0.0),
+        Complex64::new(0.0, 0.5),
+        Complex64::new(-0.5, 0.0),
+        Complex64::new(0.0, 0.5),
+    ];
+    for (name, program, state, dt_ns) in [
+        ("coarse_ladder", &ladder, &ladder_state, 0.25),
+        ("coarse_exchange", &exchange, &exchange_state, 8.0),
+    ] {
+        let options = SimOptions {
+            initial_state_vector: Some(state),
+            dt_ns: Some(dt_ns),
+            ..SimOptions::default()
+        };
+        let result = simulate(program, &options).unwrap();
+        check_simulation_options(&result, &fixture.cases[name].options);
+        assert_eq!(
+            result.coarse_step_warning().unwrap().to_string(),
+            fixture.coarse_step_warnings[name]
+        );
+        let fine = simulate(
+            program,
+            &SimOptions {
+                dt_ns: Some(0.005),
+                ..options
+            },
+        )
+        .unwrap();
+        assert!(fine.coarse_step_warning().is_none());
+    }
+}
+
+#[test]
+fn default_timestep_resolves_fast_exchange_like_python() {
+    use cudaq_pulse::system::QuantumSystem;
+
+    let fixture: TargetDynamicsFixture = serde_json::from_str(include_str!(
+        "../../../tests/parity/simulation_target_dynamics.json"
+    ))
+    .unwrap();
+    let target = QuantumSystem::from_dict(&fixture.systems["separated"])
+        .unwrap()
+        .target()
+        .unwrap();
+    #[kernel]
+    fn separated_pair() -> BuildResult<()> {
+        let high = qudit(1)?;
+        let low = qudit(0)?;
+        let mut high_line = drive_line(&high)?;
+        let mut low_line = drive_line(&low)?;
+        drive(&mut high_line, square(32, 0.02)?)?;
+        wait(&mut low_line, 32)
+    }
+    let program = compile(
+        &separated_pair(&target).unwrap(),
+        &CompileOptions::default(),
+    )
+    .unwrap()
+    .lower(&[])
+    .unwrap();
+    let state = [
+        Complex64::new(0.5, 0.0),
+        Complex64::new(0.0, 0.5),
+        Complex64::new(-0.5, 0.0),
+        Complex64::new(0.0, 0.5),
+    ];
+    let options = SimOptions {
+        initial_state_vector: Some(&state),
+        ..SimOptions::default()
+    };
+    let implicit = simulate(&program, &options).unwrap();
+    check_simulation_options(&implicit, &fixture.cases["default_timestep"].options);
+    assert!(implicit.coarse_step_warning().is_none());
+    let explicit = simulate(
+        &program,
+        &SimOptions {
+            dt_ns: Some(0.5 / 21.0),
+            ..options
+        },
+    )
+    .unwrap();
+    assert_eq!(explicit.density, implicit.density);
+}
+
+#[test]
+fn transition_resolved_decay_matches_python() {
+    use cudaq_pulse::system::QuantumSystem;
+
+    let fixture: TargetDynamicsFixture = serde_json::from_str(include_str!(
+        "../../../tests/parity/simulation_target_dynamics.json"
+    ))
+    .unwrap();
+    #[kernel]
+    fn wait_for_decay() -> BuildResult<()> {
+        let carrier = qudit(0)?;
+        let mut line = drive_line(&carrier)?;
+        wait(&mut line, 32)
+    }
+    let state = [
+        Complex64::new(0.5, 0.0),
+        Complex64::new(0.0, 0.5),
+        Complex64::new(-0.5, 0.0),
+        Complex64::new(0.0, -0.5),
+    ];
+    let uniform = 1.0 / 3.0_f64.sqrt();
+    let truncated = [
+        Complex64::new(uniform, 0.0),
+        Complex64::new(0.0, uniform),
+        Complex64::new(-uniform, 0.0),
+    ];
+    for (name, system, state, levels) in [
+        ("chain", "chain", state.as_slice(), &[][..]),
+        ("clique", "clique", state.as_slice(), &[][..]),
+        ("disconnected", "disconnected", state.as_slice(), &[][..]),
+        ("truncated_chain", "chain", truncated.as_slice(), &[3][..]),
+    ] {
+        let target = QuantumSystem::from_dict(&fixture.systems[system])
+            .unwrap()
+            .target()
+            .unwrap();
+        let program = compile(
+            &wait_for_decay(&target).unwrap(),
+            &CompileOptions::default(),
+        )
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+        let result = simulate(
+            &program,
+            &SimOptions {
+                program: CpuProgramOptions {
+                    level_counts: levels,
+                    ..CpuProgramOptions::default()
+                },
+                initial_state_vector: Some(state),
+                dt_ns: Some(0.005),
+                ..SimOptions::default()
+            },
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let case = &fixture.cases[name];
+        assert_eq!(result.qudits, case.qudits, "{name}");
+        check_simulation_options(&result, &case.options);
+    }
+}
+
+#[test]
+fn dephasing_calibration_matches_python() {
+    use cudaq_pulse::{
+        Dephasing, Error, S,
+        system::{
+            QuantumSystem,
+            drift::{Drift, DriftLaw, DriftParameter, QuditParameter},
+        },
+    };
+
+    let fixture: TargetDynamicsFixture = serde_json::from_str(include_str!(
+        "../../../tests/parity/simulation_target_dynamics.json"
+    ))
+    .unwrap();
+    #[kernel]
+    fn wait_for_echo() -> BuildResult<()> {
+        let carrier = qudit(0)?;
+        let mut line = drive_line(&carrier)?;
+        wait(&mut line, 32)
+    }
+    let schedule = |system: &str| {
+        let target = QuantumSystem::from_dict(&fixture.systems[system])
+            .unwrap()
+            .target()
+            .unwrap();
+        compile(&wait_for_echo(&target).unwrap(), &CompileOptions::default())
+            .unwrap()
+            .lower(&[])
+            .unwrap()
+    };
+    let scalar = [
+        Complex64::new(0.4_f64.sqrt(), 0.0),
+        Complex64::new(0.0, 0.6_f64.sqrt()),
+    ];
+    let transition = [
+        Complex64::new(0.5, 0.0),
+        Complex64::new(0.0, 0.5),
+        Complex64::new(-0.5, 0.0),
+        Complex64::new(0.0, -0.5),
+    ];
+    for (case, system, state, dt_ns, t2_ns) in [
+        ("echo_scalar", "bare", scalar.as_slice(), 0.02, &[][..]),
+        (
+            "echo_transition",
+            "chain",
+            transition.as_slice(),
+            0.005,
+            &[][..],
+        ),
+        ("decay", "bare", scalar.as_slice(), 0.02, &[43.0][..]),
+    ] {
+        let result = simulate(
+            &schedule(system),
+            &SimOptions {
+                program: CpuProgramOptions {
+                    t2_ns,
+                    ..CpuProgramOptions::default()
+                },
+                initial_state_vector: Some(state),
+                dt_ns: Some(dt_ns),
+                dephasing: Dephasing::HahnEcho,
+                ..SimOptions::default()
+            },
+        )
+        .unwrap_or_else(|error| panic!("{case}: {error}"));
+        let expected = &fixture.cases[case];
+        assert_eq!(result.qudits, expected.qudits, "{case}");
+        check_simulation_options(&result, &expected.options);
+    }
+    let calibrated = QuantumSystem::from_dict(&fixture.systems["bare"]).unwrap();
+    let drift = Drift::new(
+        [(
+            DriftParameter::Qudit(0, QuditParameter::T2EchoUs),
+            DriftLaw::ConstantRate {
+                sigma: 0.015,
+                per: S,
+            },
+        )],
+        5,
+    )
+    .unwrap();
+    let snapshot = drift
+        .at(&calibrated, &S.checked_scale(0.8).unwrap())
+        .unwrap();
+    let result = snapshot
+        .simulate(
+            &schedule("bare"),
+            &SimOptions {
+                initial_state_vector: Some(&scalar),
+                dt_ns: Some(0.02),
+                dephasing: Dephasing::HahnEcho,
+                ..SimOptions::default()
+            },
+        )
+        .unwrap();
+    check_simulation_options(&result, &fixture.cases["echo_drift"].options);
+    for (system, expected) in &fixture.missing_echo {
+        let error = simulate(
+            &schedule(system),
+            &SimOptions {
+                dephasing: Dephasing::HahnEcho,
+                ..SimOptions::default()
+            },
+        )
+        .unwrap_err();
+        let Error::InvalidSimulationInput(message) = error else {
+            panic!("{system}: {error}");
+        };
+        assert_eq!(&message, expected, "{system}");
+    }
+}
+
+#[test]
+fn a_dressed_layout_warning_matches_python_when_neighbors_are_omitted() {
+    #[kernel]
+    fn wait_pair() {
+        let first = qudit(0)?;
+        let second = qudit(1)?;
+        let mut first = drive_line(&first)?;
+        let mut second = drive_line(&second)?;
+        wait(&mut first, 32)?;
+        wait(&mut second, 32)?;
+    }
+
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/fixtures/frontend_diagnostics.json"
+    ))
+    .unwrap();
+    let expected = &fixture["simulate_dressed_layout_warning"];
+    for frames in ["dressed", "bare"] {
+        let mut source = expected["system"].clone();
+        source["frames"] = frames.into();
+        let target = QuantumSystem::from_dict(&source).unwrap().target().unwrap();
+        let program = compile(&wait_pair(&target).unwrap(), &CompileOptions::default())
+            .unwrap()
+            .lower(&[])
+            .unwrap();
+        let result = simulate(&program, &SimOptions::default()).unwrap();
+        let actual = result.dressed_layout_warning().map(|warning| {
+            let view: &dyn PulseWarning = warning;
+            view.to_string()
+        });
+        let expected = (frames == "dressed").then(|| expected["exact_message"].as_str().unwrap());
+        assert_eq!(actual.as_deref(), expected, "{frames}");
+    }
+}
+
+#[test]
+fn partial_dressed_layout_dynamics_match_python() {
+    use cudaq_pulse::system::QuantumSystem;
+
+    let fixture: TargetDynamicsFixture = serde_json::from_str(include_str!(
+        "../../../tests/parity/simulation_target_dynamics.json"
+    ))
+    .unwrap();
+    let target = QuantumSystem::from_dict(&fixture.systems["mixed_layout"])
+        .unwrap()
+        .target()
+        .unwrap();
+    #[kernel]
+    fn wait_pair() -> BuildResult<()> {
+        let high = qudit(1)?;
+        let low = qudit(0)?;
+        let mut high_line = drive_line(&high)?;
+        let mut low_line = drive_line(&low)?;
+        wait(&mut high_line, 32)?;
+        wait(&mut low_line, 32)
+    }
+    #[kernel]
+    fn wait_triple() -> BuildResult<()> {
+        let high = qudit(2)?;
+        let middle = qudit(1)?;
+        let low = qudit(0)?;
+        let mut high_line = drive_line(&high)?;
+        let mut middle_line = drive_line(&middle)?;
+        let mut low_line = drive_line(&low)?;
+        wait(&mut high_line, 32)?;
+        wait(&mut middle_line, 32)?;
+        wait(&mut low_line, 32)
+    }
+    let compile_options = CompileOptions::default();
+    let pair = compile(&wait_pair(&target).unwrap(), &compile_options)
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+    let triple = compile(&wait_triple(&target).unwrap(), &compile_options)
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+    let zero = Complex64::default();
+    let pair_state = [
+        Complex64::new(0.5, 0.0),
+        Complex64::new(0.0, 0.5),
+        Complex64::new(-0.5, 0.0),
+        Complex64::new(0.0, 0.5),
+    ];
+    let uniform = 1.0 / 3.0_f64.sqrt();
+    let qutrit_state = [
+        Complex64::new(uniform, 0.0),
+        zero,
+        Complex64::new(0.0, uniform),
+        zero,
+        zero,
+        zero,
+        Complex64::new(-uniform, 0.0),
+        zero,
+        zero,
+    ];
+    let triple_state = [
+        zero,
+        Complex64::new(0.5, 0.0),
+        Complex64::new(0.0, 0.5),
+        Complex64::new(-0.5, 0.0),
+        Complex64::new(0.5, 0.0),
+        zero,
+        zero,
+        zero,
+    ];
+    for (name, program, state, levels) in [
+        (
+            "partial_dressed_pair",
+            &pair,
+            pair_state.as_slice(),
+            &[][..],
+        ),
+        (
+            "partial_dressed_qutrits",
+            &pair,
+            qutrit_state.as_slice(),
+            &[3, 3][..],
+        ),
+        (
+            "partial_dressed_triple",
+            &triple,
+            triple_state.as_slice(),
+            &[][..],
+        ),
+    ] {
+        let result = simulate(
+            program,
+            &SimOptions {
+                program: CpuProgramOptions {
+                    level_counts: levels,
+                    ..CpuProgramOptions::default()
+                },
+                initial_state_vector: Some(state),
+                dt_ns: Some(0.005),
+                ..SimOptions::default()
+            },
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let case = &fixture.cases[name];
+        assert_eq!(result.qudits, case.qudits, "{name}");
+        check_simulation_options(&result, &case.options);
+    }
 }
 
 #[derive(Deserialize)]

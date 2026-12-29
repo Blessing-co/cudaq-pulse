@@ -49,9 +49,10 @@ _RUST_OPERATION = re.compile(r"[a-z][a-z0-9_]*")
 _RUST_TYPE_PATH = r"(?:[a-zA-Z_]\w*::)*[a-zA-Z_]\w*"
 _RUST_TYPE_TUPLE = rf"\({_RUST_TYPE_PATH}(?:, {_RUST_TYPE_PATH})+\)"
 _RUST_GENERIC_ARG = rf"(?:{_RUST_TYPE_PATH}|{_RUST_TYPE_TUPLE})"
+_RUST_CALLBACK_TYPE = rf"(?:{_RUST_TYPE_PATH}|\[{_RUST_TYPE_PATH}; [0-9]+\])"
 _RUST_ARG_TYPE = re.compile(
     rf"(?:{_RUST_TYPE_PATH}(?:<(?:'static|{_RUST_GENERIC_ARG}(?:, {_RUST_GENERIC_ARG})*)>)?"
-    rf"|fn\((?:&?{_RUST_TYPE_PATH}(?:, &?{_RUST_TYPE_PATH})*)?\) -> {_RUST_TYPE_PATH})"
+    rf"|fn\((?:&?{_RUST_CALLBACK_TYPE}(?:, &?{_RUST_CALLBACK_TYPE})*)?\) -> {_RUST_CALLBACK_TYPE})"
 )
 _FUNCTION = (ast.FunctionDef, ast.AsyncFunctionDef)
 
@@ -437,6 +438,55 @@ def check_pending_entries(symbols: dict[str, Any]) -> list[str]:
     ]
 
 
+def completed_keyword_options(symbols: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
+    for name, entry in symbols.items():
+        for option, row in entry.get("options", {}).items():
+            if row.get("status") == "done":
+                yield f"{name}.{option}", row
+
+
+def check_keyword_evidence(root: Path, symbols: dict[str, Any]) -> list[str]:
+    errors = []
+    missing = 0
+    functions: dict[Path, set[str]] = {}
+    test_function = re.compile(
+        r"^\s*((?:#\[[^\n]*\]\s*)+)\s*(?:pub(?:\([^\n]*\))?\s+)?"
+        r"(?:async\s+)?fn\s+([a-zA-Z_]\w*)\b",
+        re.MULTILINE,
+    )
+    for name, row in completed_keyword_options(symbols):
+        evidence = row.get("test")
+        if evidence is None:
+            missing += 1
+            continue
+        if not isinstance(evidence, str) or not evidence.strip():
+            errors.append(f"{PARITY}: {name} needs a nonempty Rust test reference")
+            continue
+        for reference in evidence.split(";"):
+            source, _, function = reference.strip().rpartition("::")
+            path = Path(source)
+            if path.suffix != ".rs" or path.is_absolute() or ".." in path.parts:
+                errors.append(f"{PARITY}: {name} has an invalid Rust test reference: {reference}")
+                continue
+            if path not in functions:
+                file = root / path
+                text = file.read_text(encoding="utf-8") if file.is_file() else ""
+                functions[path] = {
+                    name
+                    for attributes, name in test_function.findall(text)
+                    if "#[test]" in attributes
+                }
+                if path.parts[:2] in {("docs", "rust"), ("examples", "rust")} and re.search(
+                    r"^\s*fn\s+main\s*\(", text, re.MULTILINE
+                ):
+                    functions[path].add("main")
+            if function not in functions[path]:
+                errors.append(f"{PARITY}: {name} cites a missing Rust test: {reference}")
+    if missing:
+        errors.append(f"{PARITY}: {missing} done keyword options lack a direct Rust test reference")
+    return errors
+
+
 def assignment(tree: ast.Module, name: str) -> ast.expr:
     values = assigned_values(tree, name)
     if len(values) != 1:
@@ -661,10 +711,17 @@ def render_rust_symbols(data: dict[str, Any]) -> str:
         )
     if values:
         lines.extend(["", "#[test]", "fn parity_value_symbols() {"])
+        callbacks: dict[str, str] = {}
         for path, arguments in sorted(values):
             # A function pointer type selects the instantiation, including
             # anonymous impl Trait parameters that cannot take a turbofish.
-            annotation = f": fn({', '.join(arguments)}) -> _" if arguments else ""
+            for argument in arguments:
+                if argument.startswith("fn(") and "[" in argument and argument not in callbacks:
+                    alias = f"Callback{len(callbacks)}"
+                    callbacks[argument] = alias
+                    lines.append(f"    type {alias} = {argument};")
+            types = ", ".join(callbacks.get(argument, argument) for argument in arguments)
+            annotation = f": fn({types}) -> _" if arguments else ""
             binding = f"    let _{annotation} = {path};"
             if len(binding) > 100:
                 lines.extend((f"    let _{annotation} =", f"        {path};"))
@@ -908,9 +965,60 @@ def print_summary(symbols: dict[str, Any], pending_opcodes: list[str]) -> None:
     print("| --- | ---: | ---: | ---: |")
     for name, counts in sorted(totals.items()):
         print(f"| {name} | {counts['done']} | {counts['pending']} | {counts['waived']} |")
+    done_options = [option for _, option in completed_keyword_options(symbols)]
+    direct_tests = sum(bool(option.get("test")) for option in done_options)
+    print(f"\n- {direct_tests}/{len(done_options)} done options cite a test directly.")
     if pending_opcodes:
         print(f"\n### Packed opcodes awaiting Rust writers ({len(pending_opcodes)})\n")
         print(", ".join(f"`{opcode}`" for opcode in pending_opcodes))
+
+
+def check_oracle_registrations(root: Path) -> list[str]:
+    """Require each Python parity generator to be registered in a test or nightly job."""
+    parity = root / "tests/parity"
+    generators = {path.stem for path in parity.glob("make_*.py")}
+    registered: set[str] = set()
+    for path in parity.glob("test_*.py"):
+        tree = parse(path)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                if module == "tests.parity" or (node.level == 1 and not module):
+                    registered.update(name.name for name in node.names)
+                elif module.startswith("tests.parity.") or node.level == 1:
+                    registered.add(module.rsplit(".", 1)[-1])
+            elif isinstance(node, ast.Import):
+                registered.update(
+                    name.name.rsplit(".", 1)[-1]
+                    for name in node.names
+                    if name.name.startswith("tests.parity.")
+                )
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                # Some checks run a module or a short Python script in a subprocess.
+                registered.update(
+                    re.findall(
+                        r"^(?:from )?tests\.parity\.(make_\w+)(?=\s+import\b|$)",
+                        node.value,
+                        re.MULTILINE,
+                    )
+                )
+        if path.name == "test_runtime_fixtures.py":
+            for group in ("FIXTURES", "GUIDE_FIXTURES"):
+                for names in assigned_values(tree, group):
+                    registered.update(f"make_{name}_golden" for name in string_sequence(names))
+
+    nightly = root / ".github/workflows/property-nightly.yml"
+    if nightly.is_file():
+        registered.update(
+            re.findall(
+                r"\bpython\s+-m\s+tests\.parity\.(make_\w+)\b",
+                nightly.read_text(encoding="utf-8"),
+            )
+        )
+    return [
+        f"tests/parity/{name}.py: register this fixture generator in a Python test or parity CI job"
+        for name in sorted(generators - registered)
+    ]
 
 
 def read_toml(path: Path) -> dict[str, Any]:
@@ -948,13 +1056,16 @@ def main(argv: list[str] | None = None) -> int:
             public, symbols, additional_names=inventory["members"] | inventory["errors"]
         )
         errors.extend(check_systems(root, read_toml(root / SYSTEMS)))
+        errors.extend(check_oracle_registrations(root))
         if args.strict or args.require_complete:
             approvals = read_toml(root / WAIVERS).get("approved", {})
             if not isinstance(approvals, dict):
                 raise ValueError(f"{WAIVERS}: [approved] must be a table")
             errors.extend(check_strict_inventory(inventory, symbols, approvals))
-        if args.require_complete and not errors:
-            errors.extend(check_pending_entries(symbols))
+            if not errors:
+                if args.require_complete:
+                    errors.extend(check_pending_entries(symbols))
+                errors.extend(check_keyword_evidence(root, symbols))
         if not errors:
             error_classes = error_class_table(inventory["errors"], definitions, aliases, symbols)
             generated = {

@@ -139,6 +139,7 @@ impl Time {
     }
 
     /// Return the exact number of nanoseconds.
+    #[doc = include_str!("python_links/units/Time/exact_ns.md")]
     pub fn exact_ns(&self) -> BigRational {
         self.ratio().into_owned()
     }

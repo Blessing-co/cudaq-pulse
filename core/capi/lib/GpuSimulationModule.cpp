@@ -147,6 +147,9 @@ cqp_status cqp_module_simulate_gpu(cqp_gpu_runtime runtime, cqp_module module,
       throw capi::AbiError("unsupported GPU program simulation input layout");
     if (capi::hasFluxTunings(*options))
       throw Unsupported("GPU simulation does not support sampled flux tuning");
+    if (capi::hasPairControlCallbacks(*options))
+      throw Unsupported(
+          "GPU simulation does not support coupling control callbacks");
     runtime->checkProcess();
     auto copy = [&] {
       std::lock_guard guard(module->mutex);

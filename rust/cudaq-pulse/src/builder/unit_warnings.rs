@@ -95,14 +95,6 @@ impl KernelBuilder<'_> {
             });
     }
 
-    /// Read the warnings captured so far in recording order.
-    pub fn unit_warnings(&self) -> &[UnitWarning] {
-        self.diagnostics
-            .as_ref()
-            .and_then(|state| state.unit.as_ref())
-            .map_or(&[], |checks| checks.warnings.as_slice())
-    }
-
     #[track_caller]
     pub(super) fn warn_duration(&mut self, op: &str, name: &str, duration: &Duration) {
         let Some(checks) = self

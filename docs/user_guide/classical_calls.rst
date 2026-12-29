@@ -138,6 +138,14 @@ whose lengths come from their calls need none of this.
    declared wire type, and supplied count. A callback list with the wrong
    length identifies the compiled function and result field.
 
+   ``HostFunction::fixed`` fills in the wire signature from the callback's
+   Rust types. This callback takes 24 packed bits and four signed 32-bit
+   integers in a tuple and returns four packed bits. ``Length<T, N>`` is
+   an array with ``N`` elements. A runtime integer can determine the
+   contents of this array, while the return type fixes its length. Use
+   ``frozen.declaration()`` in a kernel and ``frozen.wire_handler()`` when
+   registering it for simulation or emulation.
+
 **Dispatch keys.** Each request carries the key its service is registered
 under: the 32-bit FNV-1a hash of the compiled name
 (``classical.dispatch_key("flip__3")``), the hash CUDA-Q Realtime registers
@@ -546,6 +554,36 @@ with the same signature.
 
 .. rust-code:: user_guide/classical_calls.rs
    :region: wire_request
+
+The native handler uses a resolved signature. This fixture's ``parity``
+symbol takes four packed bits and returns one bit.
+
+.. code-block:: python
+   :class: fragment
+
+   import cudaq_pulse as pulse
+   from cudaq_pulse.classical import wire
+
+   @pulse.classical(max_latency_ns=0)
+   def parity(bits: pulse.Bits) -> pulse.Bits:
+       return [sum(bits) % 2]
+
+   handler = wire.native(library, "parity", parity.specialize(bits=4))
+   assert handler([1, 1, 0, 1]) == [1]
+
+.. rust-code:: user_guide/classical_calls.rs
+   :region: native_handler
+   :example-source: src/native_wire_handler.rs
+
+Load only a trusted library. The handler reads the request, writes the
+response within ``slot_bytes`` and keeps neither pointer after it returns.
+Wire fields are packed, so use byte reads or copies for unaligned fields.
+
+.. lang-only:: rust
+
+   The documentation example type-checks the native call. The CPU
+   ``wire_native`` test builds the C fixture and runs this same Rust
+   function against it.
 
 .. _cudaq-qec-decoders:
 

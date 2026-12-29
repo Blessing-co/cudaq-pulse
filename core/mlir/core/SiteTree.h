@@ -44,7 +44,7 @@ struct SiteNode {
   std::vector<std::optional<int64_t>> shifts;
   bool variable = false;
   int64_t trips = 0;
-  // A sync's line indices or a move's carriers.
+  // A sync's line indices or a move or coupling pulse's carriers.
   std::vector<int64_t> operands;
   std::vector<int64_t> fromSites;
   std::vector<int64_t> toSites;

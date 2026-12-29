@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import sys
 from pathlib import Path
@@ -32,6 +33,45 @@ from .make_system_goldens import (
 )
 
 TARGETS = Path(__file__).with_name("targets")
+
+
+@pytest.mark.parametrize("is_line", [False, True], ids=["controller", "drive-line"])
+def test_target_drive_bounds_match_python_constructors(is_line):
+    fixture = json.loads((Path(__file__).parent / "fixtures/target_drive_bounds.json").read_bytes())
+
+    def construct(**limits):
+        return DriveLine(0, **limits) if is_line else pulse.Controller(**limits)
+
+    for field, cases in fixture.items():
+        for value in cases["valid"]:
+            bound = math.inf if value == "inf" else value
+            owner = construct(**{field: bound})
+            assert getattr(owner, field) == bound
+            if value == "inf":
+                written = (
+                    pulse.Controller(drive_lines=[owner]).as_dict()["drive_lines"][0]
+                    if is_line
+                    else owner.as_dict()
+                )
+                assert written[field] == "inf"
+        for value in cases["invalid"]:
+            with pytest.raises((pulse.InvalidTypeError, pulse.InvalidValueError), match=field):
+                construct(**{field: value})
+
+
+def test_target_controller_timing_rejects_invalid_physical_values():
+    path = Path(__file__).with_name("fixtures") / "target_controller_timing.json"
+    fixture = json.loads(path.read_bytes())
+    system = pulse.quantum_system("transmon_surface17")
+    for field, cases in fixture["physical"].items():
+        for value in cases["valid"]:
+            pulse.Controller(**{field: value})
+        for value in cases["invalid"]:
+            with pytest.raises((pulse.InvalidTypeError, pulse.InvalidValueError)):
+                pulse.Controller(**{field: value})
+    controller = pulse.Controller(**fixture["settings"])
+    row = export(system, controller)["control_system"]["controllers"][0]
+    assert {key: row[key] for key in fixture["exported"]} == fixture["exported"]
 
 
 def _compare_derived_rows(actual, expected):

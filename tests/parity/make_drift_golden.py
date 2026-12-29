@@ -3,6 +3,7 @@
 
 """Record named Python drift histories for Rust."""
 
+import argparse
 import json
 import math
 from fractions import Fraction
@@ -81,6 +82,30 @@ def law_display():
     ]
 
 
+def drift_display():
+    seed = 2**128 - 1
+    interval = 2 * pulse.s
+    laws = {
+        6: {
+            "frequency_hz": OrnsteinUhlenbeck(20e3, interval),
+            "drive": {"amplitude_scale_rad_per_ns": LogWalk(0.15, interval)},
+            "readout": {
+                "linewidth_hz": RandomWalk(12.5, interval),
+                "amplifiers": {
+                    2: {
+                        "gain_db": ConstantRate(0.3, interval),
+                        "noise_temperature_k": LogWalk(0.25, interval),
+                    },
+                    0: {"noise_temperature_k": LogWalk(0.5, interval)},
+                },
+            },
+        },
+        (7, 2): {"strength_hz": ConstantRate(50.0, interval)},
+        0: {"t1_us": Telegraph(0.25, interval)},
+    }
+    return [repr(Drift({}, seed=0)), repr(Drift(laws, seed=seed))]
+
+
 def fixture():
     # Include reversals, window boundaries, and a short dwell read an hour later.
     telegraph_inputs = [
@@ -107,6 +132,7 @@ def fixture():
         ),
     ]
     return {
+        "drift_display": drift_display(),
         "law_display": law_display(),
         "parameter_defaults": parameter_defaults(),
         "telegraphs": [
@@ -222,8 +248,49 @@ def nested_fixture():
     }
 
 
+def _check_points(observed, recorded, label):
+    for actual, expected in zip(observed, recorded, strict=True):
+        if actual[0] != expected[0] or not all(
+            math.isclose(value, reference, rel_tol=1e-12, abs_tol=1e-10)
+            for value, reference in zip(actual[1:], expected[1:], strict=True)
+        ):
+            raise ValueError(f"{label}: {actual} differs from {expected}")
+
+
+def check_reference(path, actual):
+    """Compare seeded states exactly and allow roundoff in continuous histories."""
+    expected = json.loads(path.read_text(encoding="utf-8"))
+    if path == GOLDEN:
+        for got, want in zip(actual["ou"], expected["ou"], strict=True):
+            _check_points(got.pop("points"), want.pop("points"), "Ornstein–Uhlenbeck history")
+        _check_points(
+            actual["parameter_defaults"].pop("points"),
+            expected["parameter_defaults"].pop("points"),
+            "default parameter history",
+        )
+    else:
+        observed = actual["guide"].pop("points")
+        recorded = expected["guide"].pop("points")
+        _check_points(observed, recorded, "Ramsey guide")
+        for name in ("walk", "log_walk", "constant_rate"):
+            _check_points(actual.pop(name), expected.pop(name), name)
+    if actual != expected:
+        raise ValueError(f"{path.name} differs from Python's drift settings or seeded states")
+
+
+FIXTURES = ((GOLDEN, fixture), (NESTED_GOLDEN, nested_fixture))
+
+
 if __name__ == "__main__":
-    GOLDEN.write_text(json.dumps(fixture(), sort_keys=True, indent=2, allow_nan=False) + "\n")
-    NESTED_GOLDEN.write_text(
-        json.dumps(nested_fixture(), sort_keys=True, indent=2, allow_nan=False) + "\n"
-    )
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="verify both fixtures without writing")
+    args = parser.parse_args()
+    for path, generate in FIXTURES:
+        output = json.dumps(generate(), sort_keys=True, indent=2, allow_nan=False) + "\n"
+        if args.check:
+            try:
+                check_reference(path, json.loads(output))
+            except ValueError as error:
+                raise SystemExit(str(error)) from error
+        else:
+            path.write_text(output, encoding="utf-8")

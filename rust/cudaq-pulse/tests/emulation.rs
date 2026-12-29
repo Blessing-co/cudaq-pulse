@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::{
+    cell::RefCell,
     f64::consts::PI,
     slice::Iter,
     thread,
@@ -12,9 +13,9 @@ use cudaq_pulse::{
     BuildError, BuildResult, ClassicalAnswer, ClassicalArgument, ClassicalFunction, ClassicalType,
     CompileOptions, Error, ErrorKind, IrLevel, LatencyMode, NS, Scheduled, Target,
     classical::emulation::{
-        CallTrace, Channel, ChannelReply, EmulationOptions, EmulationRandom, EmulationResult,
-        InProcess, LinkSelector, NumpyEmulationRandom, ServiceTime, Transport, emulate,
-        emulate_with,
+        CallTrace, Channel, ChannelReply, ClassicalHandlerWithHistory, EmulationOptions,
+        EmulationRandom, EmulationResult, InProcess, LinkSelector, NumpyEmulationRandom,
+        RealtimeChannel, ServiceTime, Transport, device_call_text, emulate, emulate_with,
     },
     classical::qec::DecoderEndpoint,
     compile,
@@ -30,6 +31,7 @@ use serde::Deserialize;
 struct Reference {
     blocking: Vec<BlockingOracle>,
     decoder: Oracle,
+    history: HistoryOracle,
     service: ServiceOracle,
     wait: Oracle,
 }
@@ -41,6 +43,13 @@ struct BlockingOracle {
     calls: Vec<Trace>,
     end_ns: f64,
     late_fraction: f64,
+}
+
+#[derive(Deserialize)]
+struct HistoryOracle {
+    levels: Vec<i64>,
+    seen: Vec<Vec<String>>,
+    answers: Vec<Vec<u8>>,
 }
 
 #[derive(Deserialize)]
@@ -197,6 +206,31 @@ fn bounded_wait(reference: &Oracle) -> Scheduled {
         .unwrap()
         .lower(&[])
         .unwrap()
+}
+
+#[test]
+fn unsupported_realtime_and_device_call_interoperation_matches_python() {
+    let scheduled = decoded_feed_forward(&oracle().decoder);
+    let expected: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/fixtures/frontend_diagnostics.json"
+    ))
+    .unwrap();
+    let expected = &expected["emulation_interoperation"];
+    for (name, error) in [
+        (
+            "realtime_channel",
+            RealtimeChannel::new("libcudaq-realtime.so").unwrap_err(),
+        ),
+        (
+            "device_call_text",
+            device_call_text(&scheduled).unwrap_err(),
+        ),
+    ] {
+        assert_eq!(expected[name]["kind"], "UnsupportedError");
+        assert_eq!(error.kind(), ErrorKind::Unsupported);
+        assert_eq!(error.error_code(), None);
+        assert_eq!(error.to_string(), expected[name]["exact_message"]);
+    }
 }
 
 fn check(
@@ -483,10 +517,8 @@ fn bounded_reply_moves_the_rest_of_the_shot_as_in_python() {
     });
 }
 
-#[test]
-fn blocking_replies_and_discarded_answers_match_python() {
-    let reference = oracle();
-    let target = Target::from_json(reference.decoder.target.to_string()).unwrap();
+fn blocking_program(reference: &Oracle) -> Scheduled {
+    let target = Target::from_json(reference.target.to_string()).unwrap();
     let mut decide = ClassicalFunction::new("decide__1", 200.0);
     decide.mode = LatencyMode::Blocking;
     decide.args = vec![ClassicalType::Bits(1)];
@@ -502,7 +534,8 @@ fn blocking_replies_and_discarded_answers_match_python() {
         let mut input = readout_line(&qudit)?;
         let probe = square(300, 0.05)?;
         let measured = readout(&mut input, probe)?;
-        let args = [ClassicalArgument::Measurements(&[measured])];
+        let measurements = [measured];
+        let args = [ClassicalArgument::Measurements(&measurements)];
         submit_classical(log, &args)?;
         let mut pending = submit_classical(decide, &args)?;
         let reply = wait_classical(&mut pending, None)?;
@@ -521,18 +554,29 @@ fn blocking_replies_and_discarded_answers_match_python() {
         Ok(())
     }
     let kernel = blocking_reply(&target, &decide, &log).unwrap();
-    let program = compile(&kernel, &CompileOptions::default())
+    compile(&kernel, &CompileOptions::default())
         .unwrap()
         .lower(&[])
-        .unwrap();
+        .unwrap()
+}
+
+#[test]
+fn blocking_replies_and_discarded_answers_match_python() {
+    let reference = oracle();
+    let program = blocking_program(&reference.decoder);
     let echo = |inputs: &[Value]| Ok(inputs.to_vec());
+    let always_false = |_: &[Value]| Ok(vec![Value::U8(vec![0])]);
     let mut channel = InProcess::new(&[
+        ClassicalHandler {
+            function: "decide",
+            handle: &always_false,
+        },
         ClassicalHandler {
             function: "decide__1",
             handle: &echo,
         },
         ClassicalHandler {
-            function: "log__1",
+            function: "log",
             handle: &echo,
         },
     ])
@@ -573,6 +617,186 @@ fn blocking_replies_and_discarded_answers_match_python() {
             assert_eq!(actual.answer, [Value::U8(vec![1])]);
         }
     }
+}
+
+#[test]
+fn in_process_history_is_per_shot_and_matches_python_dispatch() {
+    let reference = oracle();
+    let program = blocking_program(&reference.decoder);
+    let expected = reference.history;
+    let seen = RefCell::new(Vec::new());
+    let record = |history: &[CallTrace]| {
+        seen.borrow_mut().push(
+            history
+                .iter()
+                .map(|call| call.function.clone())
+                .collect::<Vec<_>>(),
+        );
+    };
+    let bit = |values: &[Value]| {
+        let [Value::U8(bits)] = values else {
+            panic!("expected one bit field");
+        };
+        let [value] = bits.as_slice() else {
+            panic!("expected a scalar bit");
+        };
+        *value
+    };
+    let remember = |inputs: &[Value], history: &[CallTrace]| {
+        record(history);
+        let previous = history.last().map_or(0, |call| bit(&call.answer));
+        Ok(vec![Value::U8(vec![bit(inputs) ^ previous])])
+    };
+    let decide = |_: &[Value], history: &[CallTrace]| {
+        record(history);
+        Ok(vec![Value::U8(vec![1 ^ bit(&history[0].answer)])])
+    };
+    let unexpected =
+        |_: &[Value]| Err(Error::InvalidWireInput("selected a lower-priority handler"));
+    let base_decide = |inputs: &[Value], _: &[CallTrace]| unexpected(inputs);
+    let mut channel = InProcess::new_with_history(
+        &[ClassicalHandler {
+            function: "log__1",
+            handle: &unexpected,
+        }],
+        &[
+            ClassicalHandlerWithHistory {
+                function: "log",
+                handle: &remember,
+            },
+            ClassicalHandlerWithHistory {
+                function: "decide",
+                handle: &base_decide,
+            },
+            ClassicalHandlerWithHistory {
+                function: "decide__1",
+                handle: &decide,
+            },
+        ],
+    )
+    .unwrap();
+    let options = EmulationOptions {
+        shots_count: expected.answers.len(),
+        service_time: ServiceTime::None,
+        ..EmulationOptions::default()
+    };
+    let mut replay = Replay {
+        levels: expected.levels.iter(),
+        jitters: [].iter(),
+    };
+    let result = emulate_with(&program, &options, &mut channel, &mut replay).unwrap();
+    assert_eq!(result.outcomes.concat(), expected.levels);
+    assert_eq!(*seen.borrow(), expected.seen);
+    let answers: Vec<Vec<_>> = result
+        .calls
+        .iter()
+        .map(|calls| calls.iter().map(|call| bit(&call.answer)).collect())
+        .collect();
+    assert_eq!(answers, expected.answers);
+}
+
+struct StubReply {
+    status: i32,
+    response_id: Option<u32>,
+}
+
+impl Channel for StubReply {
+    fn call(
+        &mut self,
+        function: &ManifestFunction,
+        schema: &Schema,
+        request: &[u8],
+        _history: &[CallTrace],
+    ) -> Result<ChannelReply, Error> {
+        let packet = Request::decode(request, Some(function.dispatch_key))?;
+        let payload = if self.status == 0 {
+            schema.pack(Part::Results, &[Field::U8(&[1])])?
+        } else {
+            Vec::new()
+        };
+        Ok(ChannelReply {
+            bytes: Response {
+                status: self.status,
+                request_id: self.response_id.unwrap_or(packet.request_id),
+                timestamp: packet.timestamp,
+                payload: &payload,
+            }
+            .encode()?,
+            service_ns: 0.0,
+        })
+    }
+}
+
+fn diagnostic_fixture() -> serde_json::Value {
+    serde_json::from_str(include_str!(
+        "../../../tests/parity/fixtures/frontend_diagnostics.json"
+    ))
+    .unwrap()
+}
+
+fn assert_execution_metadata(error: &Error, expected: &serde_json::Value) {
+    assert_eq!(error.kind(), ErrorKind::Execution);
+    assert!(error.error_code().is_none() && expected["code"].is_null());
+    assert!(error.location().is_none() && expected["location"].is_null());
+    let problems: Vec<_> = error
+        .problems()
+        .map(|problem| serde_json::json!({"message": problem.message, "fix": problem.fix}))
+        .collect();
+    assert_eq!(serde_json::json!(problems), expected["problems"]);
+}
+
+#[test]
+fn failed_host_response_diagnostic_matches_python() {
+    let fixture = diagnostic_fixture();
+    let program = decoded_feed_forward(&oracle().decoder);
+    for case in fixture["emulation_host_failures"].as_array().unwrap() {
+        assert_eq!(case["kind"], "ExecutionError");
+        let status = i32::try_from(case["status"].as_i64().unwrap()).unwrap();
+        let error = emulate_with(
+            &program,
+            &EmulationOptions::default(),
+            &mut StubReply {
+                status,
+                response_id: None,
+            },
+            &mut NumpyEmulationRandom::from_seed(1),
+        )
+        .unwrap_err();
+        assert!(matches!(error, Error::ClassicalHostFailure { .. }));
+        assert_execution_metadata(&error, case);
+        assert_eq!(error.to_string(), case["exact_message"]);
+    }
+}
+
+#[test]
+fn repeated_host_response_diagnostic_matches_python() {
+    let fixture = diagnostic_fixture();
+    let case = &fixture["emulation_response_mismatch"];
+    assert_eq!(case["kind"], "ExecutionError");
+    let program = decoded_feed_forward(&oracle().decoder);
+    let error = emulate_with(
+        &program,
+        &EmulationOptions {
+            shots_count: 2,
+            ..EmulationOptions::default()
+        },
+        &mut StubReply {
+            status: 0,
+            response_id: Some(0),
+        },
+        &mut NumpyEmulationRandom::from_seed(1),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::ClassicalResponseMismatch {
+            request_id: 1,
+            response_id: 0,
+            ..
+        }
+    ));
+    assert_execution_metadata(&error, case);
+    assert_eq!(error.to_string(), case["exact_message"]);
 }
 
 #[test]
@@ -620,8 +844,21 @@ fn decoder_not_ready_uses_timeout_and_requires_one_for_an_answer() {
             assert!(!call.in_time);
         } else {
             let error = result.unwrap_err();
-            assert_eq!(error.kind(), ErrorKind::Execution);
-            assert!(error.to_string().contains("NOT_READY and has no timeout"));
+            assert!(matches!(
+                error,
+                Error::DecoderNotReadyWithoutTimeout { request_id: 0, .. }
+            ));
+            let fixture = diagnostic_fixture();
+            let case = &fixture["emulation_decoder_without_timeout"];
+            assert_eq!(case["kind"], "ExecutionError");
+            assert_execution_metadata(&error, case);
+            assert_eq!(
+                error.to_string(),
+                case["message_template"]
+                    .as_str()
+                    .unwrap()
+                    .replace("{request_id}", "0"),
+            );
         }
     }
 }

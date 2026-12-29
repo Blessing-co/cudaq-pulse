@@ -129,14 +129,14 @@ fn invalid(reason: &str) -> Error {
     Error::InvalidSimulationInput(reason.into())
 }
 
-pub(super) fn multiply(a: Complex64, b: Complex64) -> Complex64 {
+pub(crate) fn multiply(a: Complex64, b: Complex64) -> Complex64 {
     Complex64::new(
         a.real * b.real - a.imaginary * b.imaginary,
         a.real * b.imaginary + a.imaginary * b.real,
     )
 }
 
-pub(super) fn conjugate(value: Complex64) -> Complex64 {
+pub(crate) fn conjugate(value: Complex64) -> Complex64 {
     Complex64::new(value.real, -value.imaginary)
 }
 

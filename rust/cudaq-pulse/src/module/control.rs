@@ -5,9 +5,10 @@ use std::mem;
 
 use cudaq_pulse_sys as sys;
 use serde::Deserialize;
+use serde_json::Value;
 
 use super::{Module, check_status};
-use crate::{Error, LineRole, Target};
+use crate::{Error, LineRole, Target, formatting::PythonFloat};
 
 type LineAttributes = (bool, i64, i64, i64, f64);
 type ControllerAttributes = (
@@ -84,7 +85,70 @@ fn control_text(name: &str) -> sys::cqp_control_text {
     }
 }
 
+fn labeled_controller<'a>(
+    label: &'a str,
+    controllers: &'a [Value],
+) -> Option<(&'a str, &'a Value)> {
+    let index: usize = label
+        .strip_prefix("controllers[")?
+        .strip_suffix(']')?
+        .parse()
+        .ok()?;
+    let controller = controllers.get(index)?;
+    Some((controller["name"].as_str().unwrap_or(label), controller))
+}
+
+fn label_alignment_violation(violation: &str, controllers: &[Value]) -> Option<String> {
+    let (owner, sync) = violation.split_once(": the sync at ")?;
+    let (owner, controller) = labeled_controller(owner, controllers)?;
+    let (sync, peers) = sync.split_once(" with the pulses of ")?;
+    let (peers, spread) = peers.split_once(", but they land within ")?;
+    let peers = peers
+        .split(", ")
+        .map(|peer| labeled_controller(peer, controllers).map(|(label, _)| label))
+        .collect::<Option<Vec<_>>>()?
+        .join(", ");
+    let (spread, tolerance) = spread.split_once("alignment_tolerance_cycles of ")?;
+    let (tolerance, advice) = tolerance.split_once(';')?;
+    let tolerance = match controller["limits"]["alignment_tolerance_cycles"].as_number() {
+        Some(value) if value.is_f64() => PythonFloat(value.as_f64()?).to_string(),
+        Some(value) => value.to_string(),
+        None => tolerance.to_owned(),
+    };
+    Some(format!(
+        "{owner}: the sync at {sync} with the pulses of {peers}, but they land within \
+         {spread}alignment_tolerance_cycles of {tolerance};{advice}"
+    ))
+}
+
 impl Module {
+    pub(crate) fn check_target_program_limits(
+        &self,
+        readout_latency_cycles: i64,
+        target: &Target,
+    ) -> Result<(), Error> {
+        self.check_program_limits(readout_latency_cycles)
+            .map_err(|error| match error {
+                Error::UnclockedAlignment {
+                    error,
+                    mut violations,
+                } => {
+                    if let Some(controllers) =
+                        target.export_control_system()["controllers"].as_array()
+                    {
+                        for violation in &mut violations {
+                            if let Some(labeled) = label_alignment_violation(violation, controllers)
+                            {
+                                *violation = labeled;
+                            }
+                        }
+                    }
+                    Error::UnclockedAlignment { error, violations }
+                }
+                error => error,
+            })
+    }
+
     /// Attach the target's controller placement, program limits, and costs for the used links.
     pub fn apply_target(
         &self,
@@ -215,9 +279,14 @@ impl Module {
             .map(|rows| {
                 rows.iter()
                     .map(|row| {
-                        row["limits"]["alignment_tolerance_cycles"]
-                            .as_i64()
-                            .unwrap_or(0)
+                        let tolerance = &row["limits"]["alignment_tolerance_cycles"];
+                        // Native start uncertainty is integral. Use Python's
+                        // tolerance margin before rounding down to that grid.
+                        tolerance.as_i64().unwrap_or_else(|| {
+                            tolerance
+                                .as_f64()
+                                .map_or(0, |cycles| (cycles + 1e-9).floor() as i64)
+                        })
                     })
                     .collect::<Vec<_>>()
             })

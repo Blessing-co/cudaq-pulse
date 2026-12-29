@@ -200,6 +200,8 @@ void checkUnclockedAlignment(const ControllerDetail &detail,
 
   // A sync needs a shared start only when pulses follow it on at least
   // two controllers. Use the first scheduled pulse on each joined line.
+  std::string violations;
+  llvm::raw_string_ostream out(violations);
   for (const Event &sync : detail.events) {
     if (sync.kind != "sync" || !sync.start)
       continue;
@@ -223,8 +225,8 @@ void checkUnclockedAlignment(const ControllerDetail &detail,
       int64_t uncertainty = controllers[index].getStartUncertaintyCycles();
       if (uncertainty <= limits[index])
         continue;
-      std::string message;
-      llvm::raw_string_ostream out(message);
+      if (!violations.empty())
+        out << '\n';
       out << "controllers[" << index << "]: the sync at " << *sync.start
           << " lines up ";
       llvm::interleaveComma(pulses, out, [&](const Event *pulse) {
@@ -248,9 +250,10 @@ void checkUnclockedAlignment(const ControllerDetail &detail,
           << "alignment_tolerance_cycles of " << limits[index]
           << "; share a reference_clock_ghz between them, or raise its "
           << "alignment_tolerance_cycles to " << uncertainty;
-      throw ControllerLimitError(message);
     }
   }
+  if (!violations.empty())
+    throw ControlSystemAlignmentError(violations);
 }
 
 void checkControllerRestrictions(mlir::ModuleOp module) {

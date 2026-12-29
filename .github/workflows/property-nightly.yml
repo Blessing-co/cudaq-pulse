@@ -60,8 +60,11 @@ jobs:
       - uses: ./.github/actions/mlir-toolchain
 
       - name: Build
+        id: build
+        env:
+          BUILD_RUST_CAPI: ${{ matrix.python == '3.12' && 'ON' || 'OFF' }}
         run: |
-          uv run --no-sync cmake --preset dev
+          uv run --no-sync cmake --preset dev -DCUDAQ_PULSE_BUILD_CAPI="$BUILD_RUST_CAPI"
           uv run --no-sync cmake --build --preset dev
 
       - name: Restore the example database
@@ -114,17 +117,41 @@ jobs:
         run: uv run --no-sync python benchmarks/compiler/specialize_bench.py
 
       - name: Compare seeded Rust and Python system definitions
-        if: ${{ matrix.python == '3.12' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.python == '3.12' }}
         env:
           PYTHONPATH: build/dev/python
           CUDAQ_PULSE_BUILD_DIR: ${{ github.workspace }}/build/dev
           CUDAQ_PULSE_NIGHTLY_SYSTEM_CASES: ${{ runner.temp }}/pulse-system-oracle.json
           SEED: ${{ github.run_id }}
         run: |
-          uv run --no-sync cmake --preset dev -DCUDAQ_PULSE_BUILD_CAPI=ON
-          uv run --no-sync cmake --build --preset dev --target cudaq_pulse_c --parallel 2
           uv run --no-sync python -m tests.parity.make_system_nightly --seed "$SEED" "$CUDAQ_PULSE_NIGHTLY_SYSTEM_CASES"
           cargo test --manifest-path rust/Cargo.toml --locked --test system_corpus nightly_inline_systems_match_python -- --ignored
+
+      - name: Compare seeded Python and Rust kernels and controller format /1
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.python == '3.12' }}
+        env:
+          PYTHONPATH: build/dev/python
+          CUDAQ_PULSE_BUILD_DIR: ${{ github.workspace }}/build/dev
+          CUDAQ_PULSE_NIGHTLY_KERNEL_SOURCE: ${{ runner.temp }}/pulse-kernel-nightly/kernels.rs
+          CUDAQ_PULSE_NIGHTLY_KERNEL_CASES: ${{ runner.temp }}/pulse-kernel-nightly/cases.json
+          SEED: ${{ github.run_id }}
+        run: |
+          uv run --no-sync python -m tests.parity.make_kernel_nightly --seed "$SEED" \
+            "$RUNNER_TEMP/pulse-kernel-nightly"
+          generated_test=rust/cudaq-pulse/tests/nightly_generated_kernel_spec.rs
+          test ! -e "$generated_test"
+          trap 'rm -f "$generated_test"' EXIT
+          cp rust/cudaq-pulse/tests/fixtures/nightly_kernel_spec.rs "$generated_test"
+          cargo test --manifest-path rust/Cargo.toml --locked -p cudaq-pulse \
+            --test nightly_generated_kernel_spec
+
+      - name: Upload generated Rust and Python kernel cases
+        if: ${{ failure() && matrix.python == '3.12' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-kernel-oracle
+          path: ${{ runner.temp }}/pulse-kernel-nightly/
+          if-no-files-found: ignore
 
       - name: Upload Rust system differences
         if: ${{ failure() && matrix.python == '3.12' }}

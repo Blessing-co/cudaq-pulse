@@ -102,7 +102,7 @@ fn propagates_a_concrete_rabi_schedule() {
     assert!((result.probability(1).unwrap() - 0.5).abs() <= 1e-9);
 
     let expected_ground = (-std::f64::consts::FRAC_PI_4.powi(2)).exp();
-    for dimension in [80, 81] {
+    for dimension in [80, 81, 82] {
         let mut initial = vec![Complex64::default(); dimension * dimension];
         initial[0].real = 1.0;
         let result = scheduled
@@ -118,9 +118,10 @@ fn propagates_a_concrete_rabi_schedule() {
         assert!((result.probability(0).unwrap() - expected_ground).abs() <= 1e-7);
     }
 
+    let oversized_levels = [i64::from(cudaq_pulse_sys::CQP_CPU_PROGRAM_MAX_DIMENSION) + 1];
     let oversized = CpuProgramOptions {
         modes: &[0],
-        level_counts: &[82],
+        level_counts: &oversized_levels,
         ..CpuProgramOptions::default()
     };
     assert_eq!(

@@ -18,6 +18,8 @@ public:
   RuntimeLibraries &operator=(const RuntimeLibraries &) = delete;
 
   void *lookup(const std::string &name) const;
+  /// Resolve a symbol in the final library's loader scope.
+  void *lookupLast(const char *name) const noexcept;
 
 private:
   void close();

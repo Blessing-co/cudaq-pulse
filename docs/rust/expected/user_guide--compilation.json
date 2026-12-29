@@ -72,6 +72,10 @@
       "gpu": false,
       "print_comments": []
     },
+    "runtime_arguments": {
+      "gpu": false,
+      "print_comments": []
+    },
     "shot_records": {
       "abridged": false,
       "gpu": false,

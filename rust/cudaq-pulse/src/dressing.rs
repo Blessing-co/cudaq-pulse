@@ -9,7 +9,14 @@ use std::{
     ops::{Index, IndexMut},
 };
 
-use crate::formatting::PythonFloat;
+use crate::{formatting::PythonFloat, simulation::Complex64};
+
+#[path = "dressing_layout.rs"]
+mod layout;
+
+pub(crate) use layout::{
+    dressed_second_level, project_layout_anharmonicities, project_layout_frequencies,
+};
 
 const PLAIN_JACOBI_LIMIT: usize = 32;
 const HOPS: usize = 3;
@@ -245,6 +252,99 @@ impl Eigensystem {
         order.sort_by(|&a, &b| self.values[a].total_cmp(&self.values[b]));
         order
     }
+}
+
+pub(super) fn complex_spectral_norm(
+    values: &[Complex64],
+    rows: usize,
+    columns: usize,
+) -> Result<f64, SpectrumError> {
+    if rows.min(columns) == 1 {
+        return Ok(float_sum(
+            values
+                .iter()
+                .map(|z| z.real * z.real + z.imaginary * z.imaginary),
+        )
+        .sqrt());
+    }
+    // The smaller Gram matrix has the same nonzero singular values
+    // squared. Its real representation repeats the Hermitian eigenvalues.
+    let n = rows.min(columns);
+    let width = rows.max(columns);
+    let at = |r, c| {
+        if rows <= columns {
+            values[r * columns + c]
+        } else {
+            values[c * columns + r]
+        }
+    };
+    let mut gram = Matrix::zeros(2 * n)?;
+    for r in 0..n {
+        for c in r..n {
+            let mut real = FloatSum::default();
+            let mut imaginary = FloatSum::default();
+            for i in 0..width {
+                let (a, b) = (at(r, i), at(c, i));
+                real.add(a.real * b.real + a.imaginary * b.imaginary);
+                imaginary.add(a.imaginary * b.real - a.real * b.imaginary);
+            }
+            let (re, im) = (real.result(), imaginary.result());
+            for base in [0, n] {
+                gram[(base + r, base + c)] = re;
+                gram[(base + c, base + r)] = re;
+            }
+            gram[(r, n + c)] = -im;
+            gram[(n + c, r)] = -im;
+            gram[(c, n + r)] = im;
+            gram[(n + r, c)] = im;
+        }
+    }
+    Ok(jacobi(gram)?
+        .values
+        .into_iter()
+        .fold(0.0_f64, f64::max)
+        .sqrt())
+}
+
+/// Coordinates for the squared Euclidean distances between levels in one
+/// correlated noise block. Each vector is one noise direction by level.
+/// The first level is the origin.
+pub(crate) fn noise_coordinates(
+    squared_distance: &[Vec<f64>],
+) -> Result<Option<Vec<Vec<f64>>>, SpectrumError> {
+    let n = squared_distance.len();
+    let means: Vec<_> = squared_distance
+        .iter()
+        .map(|row| float_sum(row.iter().copied()) / n as f64)
+        .collect();
+    let mean = float_sum(means.iter().copied()) / n as f64;
+    let scale = squared_distance
+        .iter()
+        .flatten()
+        .copied()
+        .fold(1e-300, f64::max);
+    let mut gram = Matrix::zeros(n)?;
+    for (i, row) in squared_distance.iter().enumerate() {
+        for (j, &distance) in row.iter().enumerate() {
+            gram[(i, j)] = (means[i] + means[j] - mean - distance) * 0.5;
+        }
+    }
+    let eigen = jacobi(gram)?;
+    if eigen.values.iter().any(|&value| value < -1e-9 * scale) {
+        return Ok(None);
+    }
+    let mut coordinates = Vec::new();
+    for (column, &value) in eigen.values.iter().enumerate() {
+        if value > 1e-12 * scale {
+            let length = value.sqrt();
+            coordinates.push(
+                (0..n)
+                    .map(|row| (eigen.vectors[(row, column)] - eigen.vectors[(0, column)]) * length)
+                    .collect(),
+            );
+        }
+    }
+    Ok(Some(coordinates))
 }
 
 /// Cyclic Jacobi rotations in the same order as the Python system solver.

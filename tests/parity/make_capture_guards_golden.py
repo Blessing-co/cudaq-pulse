@@ -39,6 +39,22 @@ class _Gate:
         drive(line, square(40, self.amplitude))
 
 
+def cache_capacity(carrier):
+    @pulse.kernel(cache_size=2)
+    def bounded(q, cycles):
+        drive(get_drive_line(q), square(cycles, 0.125))
+
+    def lower(cycles):
+        program = bounded.lower(carrier, cycles)
+        (drive_event,) = program.schedule
+        return {"cycles": drive_event.duration_cycles, "info": bounded.cache_info()._asdict()}
+
+    before_clear = [lower(cycles) for cycles in (40, 48, 40, 56)]
+    bounded.cache_clear()
+    cleared = bounded.cache_info()._asdict()
+    return {"before_clear": before_clear, "cleared": cleared, "after_clear": lower(48)}
+
+
 def fixture():
     carrier = pulse.quantum_system("transmon_surface17").qudits[0]
     table = _CALIBRATIONS
@@ -150,6 +166,7 @@ def fixture():
         raise AssertionError("a captured carrier from a foreign target unexpectedly compiled")
 
     return {
+        "cache_capacity": cache_capacity(carrier),
         "projected": projected_runs,
         "missing_item": missing_item,
         "whole": whole_runs,

@@ -7,9 +7,9 @@ use std::{collections::BTreeMap, fmt};
 
 use serde_json::{Value, json};
 
-use super::Coupling;
+use super::{CompileData, Coupling, Frequency, Problem, ProblemKind, QuantumSystem, SystemError};
 use crate::{
-    formatting::{PythonFloat, PythonString, write_python_tuple},
+    formatting::{PythonFloat, PythonString, PythonTuple, write_python_tuple},
     simulation::Complex64,
 };
 
@@ -115,6 +115,7 @@ pub struct Table {
 
 impl Table {
     /// Validate samples in increasing amplitude order, including the idle point.
+    #[doc = include_str!("../python_links/system/tuning/Table/new.md")]
     pub fn new(
         amplitudes: Vec<f64>,
         values: Vec<f64>,
@@ -234,6 +235,7 @@ pub struct ExchangeControl {
 
 impl ExchangeControl {
     /// Validate the exchange curve for amplitudes in `unit`.
+    #[doc = include_str!("../python_links/system/tuning/ExchangeControl/new.md")]
     pub fn new(
         unit: impl Into<String>,
         amplitudes: Vec<f64>,
@@ -441,7 +443,7 @@ impl CouplingControl {
         self.table().at_complex(amplitude)
     }
 
-    fn table(&self) -> &Table {
+    pub(crate) fn table(&self) -> &Table {
         match self {
             Self::Exchange(control) => &control.table,
             Self::Table(table) => table,
@@ -453,6 +455,7 @@ impl CouplingControl {
 pub(super) struct SystemCurves {
     pub(super) qudits: BTreeMap<i64, QuditTuning>,
     pub(super) controls: BTreeMap<[i64; 2], CouplingControl>,
+    pub(super) charges: BTreeMap<[i64; 2], f64>,
 }
 
 #[derive(Clone)]
@@ -497,6 +500,147 @@ impl SystemCurves {
                     }),
                 })
             }).collect());
+        }
+        if !self.charges.is_empty() {
+            fields["interactions"] = Value::Array(
+                couplings
+                    .iter()
+                    .filter_map(|row| {
+                        let mut key = row.qudits;
+                        key.sort_unstable();
+                        Some(json!({
+                            "qudits": row.qudits, "kind": "charge",
+                            "charge_coupling_hz": self.charges.get(&key)?,
+                        }))
+                    })
+                    .collect(),
+            );
+        }
+    }
+}
+
+impl QuantumSystem {
+    /// Charge coupling in hertz for a pair, in either carrier order.
+    ///
+    /// An explicit charge takes precedence over one supplied by measurement.
+    pub fn charge_coupling_hz(&self, a: i64, b: i64) -> Option<f64> {
+        self.tuning_curves
+            .charges
+            .get(&[a.min(b), a.max(b)])
+            .copied()
+            .or_else(|| self.measured_charge_coupling_hz(a, b))
+    }
+
+    /// Copy an inline system with a charge coupling on an existing pair.
+    ///
+    /// Each carrier must give its frequency in hertz and provide a tuning curve.
+    /// The pair's idle exchange is still given by [Coupling::strength_hz].
+    pub fn with_charge_coupling_hz(
+        &self,
+        qudits: [i64; 2],
+        charge_hz: f64,
+    ) -> Result<Self, SystemError> {
+        let mut key = qudits;
+        key.sort_unstable();
+        let path = "charge_coupling_hz";
+        if matches!(self.compile_data, CompileData::Registered { .. }) {
+            return Err(SystemError::Definition(vec![Problem {
+                path: path.into(),
+                kind: ProblemKind::Unsupported,
+                message: "charge couplings can be set on inline systems".into(),
+                value: None,
+                fix: None,
+            }]));
+        }
+        let charge = self
+            .validate_charge_coupling(key, Some(charge_hz), PythonFloat(charge_hz), path, path)
+            .map_err(SystemError::Definition)?;
+        let mut system = self.clone();
+        system.factory_reference = false;
+        system.tuning_curves.charges.insert(key, charge);
+        Ok(system)
+    }
+
+    pub(super) fn validate_charge_coupling(
+        &self,
+        key: [i64; 2],
+        charge: Option<f64>,
+        shown: impl fmt::Display,
+        path: &str,
+        control_path: &str,
+    ) -> Result<f64, Vec<Problem>> {
+        let invalid = |path: &str, message: String, fix: Option<String>| Problem {
+            path: path.into(),
+            kind: ProblemKind::Invalid,
+            message,
+            value: None,
+            fix,
+        };
+        let [a, b] = key;
+        let Some(coupling) = self.coupling(a, b) else {
+            return Err(vec![invalid(
+                path,
+                format!(
+                    "names {}, which is not a pair of coupled qudits of the quantum system",
+                    PythonTuple(&key),
+                ),
+                None,
+            )]);
+        };
+        if self.has_pair_control(a, b) {
+            return Err(vec![invalid(
+                control_path,
+                format!(
+                    "the coupling of qudits {} is given a control and a charge coupling; a coupling is turned on by its own control or through its qudits' tunings, not both",
+                    PythonTuple(&coupling.qudits),
+                ),
+                None,
+            )]);
+        }
+        if self.has_coupling_operator(a, b) {
+            return Err(vec![invalid(
+                path,
+                "a coupling that states its own operator cannot give a charge coupling".into(),
+                None,
+            )]);
+        }
+        let Some(charge) = charge.filter(|hz| hz.is_finite() && *hz > 0.0) else {
+            return Err(vec![invalid(
+                path,
+                format!(
+                    "the charge_coupling_hz of the coupling of qudits {}, {shown}, is not a finite coupling above 0 Hz",
+                    PythonTuple(&coupling.qudits),
+                ),
+                None,
+            )]);
+        };
+        let mut problems = Vec::new();
+        for id in coupling.qudits {
+            let qudit = self.qudit(id).expect("validated coupling");
+            if !matches!(qudit.frequency, Frequency::Absolute(_)) {
+                problems.push(invalid(
+                    path,
+                    format!(
+                        "is made through its qudits' frequencies in Hz, and qudit {id} gives none (a system whose qudits give offsets or no frequency does not state them)"
+                    ),
+                    Some("give each qudit its 0-1 frequency in Hz, or the pair a control of its own with control=".into()),
+                ));
+                break;
+            }
+            if !self.has_qudit_tuning(id) {
+                problems.push(invalid(
+                    path,
+                    format!("is made through its qudits' tunings, and qudit {id} has none"),
+                    Some(format!(
+                        "give qudit {id} a tuning: PhysicalQudit(..., tuning=...)"
+                    )),
+                ));
+            }
+        }
+        if problems.is_empty() {
+            Ok(charge)
+        } else {
+            Err(problems)
         }
     }
 }

@@ -74,7 +74,10 @@ fn calibration_prior_diagnostics_match_python() {
     ] {
         assert_eq!(oracle[name]["kind"], "InvalidValueError");
         assert_eq!(error.kind(), ErrorKind::InvalidValue);
-        assert_eq!(error.to_string(), oracle[name]["message"].as_str().unwrap());
+        assert_eq!(
+            error.to_string(),
+            oracle[name]["exact_message"].as_str().unwrap()
+        );
     }
 }
 

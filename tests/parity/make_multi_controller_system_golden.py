@@ -75,8 +75,11 @@ def case(reference):
     }
 
 
+def configuration_fixture():
+    return {"shared_clock": case(1.0), "independent_clocks": case(None)}
+
+
 if __name__ == "__main__":
-    expected = {"shared_clock": case(1.0), "independent_clocks": case(None)}
     Path(__file__).with_name("multi_controller_system.json").write_text(
-        json.dumps(expected, indent=2) + "\n", encoding="utf-8"
+        json.dumps(configuration_fixture(), indent=2) + "\n", encoding="utf-8"
     )

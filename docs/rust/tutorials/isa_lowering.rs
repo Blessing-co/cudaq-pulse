@@ -107,7 +107,7 @@ fn main() -> ExampleResult {
     docs_snippets::region("refuse"); // docs:hide
     docs_snippets::region("frame"); // docs:hide
     docs_snippets::region("waveforms"); // docs:hide
-    docs_snippets::region("play"); // docs:hide
+    docs_snippets::region("drive_or_acquire"); // docs:hide
     docs_snippets::region("submit"); // docs:hide
     docs_snippets::region("answer"); // docs:hide
     docs_snippets::region("emit"); // docs:hide
@@ -157,7 +157,7 @@ fn main() -> ExampleResult {
 
     // [docs:own_program]
     docs_snippets::region("own_program"); // docs:hide
-    let mut played = toy
+    let mut issued = toy
         .events()?
         .into_iter()
         .map(|event| (event.kind.to_owned(), event.line, Some(event.start_cycles)))
@@ -173,13 +173,13 @@ fn main() -> ExampleResult {
             _ => None,
         })
         .collect::<Vec<_>>();
-    played.sort();
+    issued.sort();
     expected.sort();
     println!(
-        "plays as scheduled: {}",
-        if played == expected { "True" } else { "False" }
+        "matches schedule: {}",
+        if issued == expected { "True" } else { "False" }
     );
     // [/docs:own_program]
-    assert_eq!(played, expected);
+    assert_eq!(issued, expected);
     Ok(())
 }

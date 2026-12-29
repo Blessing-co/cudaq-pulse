@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 
-use super::{UnrollError, array};
-use crate::export::{ControllerEvent, ControllerProgram, LineRole};
+use super::{Event, Program, UnrollError, array};
+use crate::export::LineRole;
 
 pub(super) struct FlatLines {
     pub(super) rows: Vec<Value>,
@@ -17,7 +17,7 @@ pub(super) struct FlatLines {
 }
 
 impl FlatLines {
-    pub(super) fn new(decoded: &ControllerProgram, program: &Value) -> Result<Self, UnrollError> {
+    pub(super) fn new(decoded: &Program, program: &Value) -> Result<Self, UnrollError> {
         let wire = array(&program["lines"])?;
         if decoded.lines.len() != wire.len() {
             return Err(UnrollError::Invalid(
@@ -92,14 +92,13 @@ impl FlatLines {
                     row["qudits"] = json!(line.qudits);
                     row["max_concurrent_tones"] = json!(tones);
                 }
-                if wire.get("native_frequencies_hz").is_some() {
-                    let frequency =
-                        line.native_frequencies_hz
-                            .get(position)
-                            .ok_or(UnrollError::Invalid(
-                                "physical line is missing a native frequency",
-                            ))?;
-                    row["native_frequency_hz"] = json!(frequency);
+                if let Some(frequencies) = wire.get("native_frequencies_hz") {
+                    row["native_frequency_hz"] = frequencies
+                        .get(position)
+                        .ok_or(UnrollError::Invalid(
+                            "physical line is missing a native frequency",
+                        ))?
+                        .clone();
                 }
                 if lines.handles.insert((line.line, qudit), index).is_some() {
                     return Err(UnrollError::Invalid("physical line repeats a carrier"));
@@ -217,7 +216,7 @@ impl FlatLines {
     }
 }
 
-fn collect_played(events: &[ControllerEvent], played: &mut BTreeSet<(usize, i64)>) {
+fn collect_played(events: &[Event], played: &mut BTreeSet<(usize, i64)>) {
     for event in events {
         if let Some(line) = event.line
             && let Some(&qudit) = event.qudits.first()

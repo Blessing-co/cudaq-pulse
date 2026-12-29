@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use cudaq_pulse::system::QuantumSystem;
+use cudaq_pulse::system::{QuantumSystem, SystemError};
 use cudaq_pulse::{
     BuildResult, CompileOptions, Schedule, compile,
     controller::{
@@ -11,6 +11,100 @@ use cudaq_pulse::{
     kernel,
 };
 use serde_json::{Value, json};
+
+#[test]
+fn control_system_and_controller_display_match_python() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/control_configuration.json"
+    ))
+    .unwrap();
+    let source: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/systems/oscillator.system.json"
+    ))
+    .unwrap();
+    for (name, case) in fixture["display"].as_object().unwrap() {
+        let mut document = source.clone();
+        if let Some(tunings) = case.get("tunings") {
+            document["tunings"] = tunings.clone();
+        }
+        document["control_system"] = case.get("record").unwrap_or(&fixture["control"]).clone();
+        let system = QuantumSystem::from_dict(&document).unwrap();
+        let control = system.control_configuration().unwrap();
+        assert_eq!(control.to_string(), case["control"], "{name}");
+        let controllers: Vec<_> = control
+            .controllers()
+            .map(|value| value.to_string())
+            .collect();
+        assert_eq!(json!(controllers), case["controllers"], "{name}");
+        let links: std::collections::BTreeMap<_, _> = control
+            .links()
+            .map(|result| {
+                let (name, link) = result.unwrap();
+                (name, link.to_string())
+            })
+            .collect();
+        assert_eq!(json!(links), case["links"], "{name}");
+        for (link_name, expected) in case["links"].as_object().unwrap() {
+            let link = control.link(link_name).unwrap().unwrap();
+            assert_eq!(link.to_string(), *expected, "{name}/{link_name}");
+            assert_eq!(
+                link,
+                cudaq_pulse::classical::Link::from_dict(
+                    &document["control_system"]["links"][link_name]
+                )
+                .unwrap(),
+                "{name}/{link_name}",
+            );
+        }
+    }
+}
+
+#[test]
+fn malformed_controller_fields_cannot_reach_typed_accessors() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/control_configuration.json"
+    ))
+    .unwrap();
+    let mut original: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/systems/oscillator.system.json"
+    ))
+    .unwrap();
+    original["control_system"] = fixture["control"].clone();
+    for (pointer, value, location) in [
+        (
+            "/control_system/controllers/0/supports",
+            json!(["no_such_capability"]),
+            "control_system.controllers[0].supports",
+        ),
+        (
+            "/control_system/controllers/0/detectors",
+            json!({"0": "not a detector number"}),
+            "control_system.controllers[0].detectors.0",
+        ),
+        (
+            "/control_system/controllers/0/max_line_instructions",
+            json!({"readout": -1}),
+            "control_system.controllers[0].max_line_instructions.readout",
+        ),
+        (
+            "/qudits/0/frequency_hz",
+            json!(-1e300),
+            "qudits[0].frequency_hz",
+        ),
+        (
+            "/qudits/0/readout/frequency_hz",
+            json!(-1e300),
+            "qudits[0].readout.frequency_hz",
+        ),
+    ] {
+        let mut document = original.clone();
+        *document.pointer_mut(pointer).unwrap() = value;
+        let Err(SystemError::Definition(problems)) = QuantumSystem::from_dict(&document) else {
+            panic!("{pointer} must be rejected by the system reader");
+        };
+        assert!(problems.iter().any(|problem| problem.path == location));
+    }
+}
 
 #[test]
 fn typed_control_configuration_matches_python() {
@@ -132,6 +226,10 @@ fn typed_control_configuration_matches_python() {
         json!({"links": [false]}),
         json!({"cycles_per_op": {"div": 3}, "unsupported": ["div"]}),
         json!({"dispatch_keys": {"a": 1, "b": 1}}),
+        json!({"dispatch_keys": {"measure": u64::MAX}}),
+        json!({"unsupported": ["no_such_operation"]}),
+        json!({"fixed_cost_only": "true"}),
+        json!({"max_concurrent_calls": null}),
     ] {
         assert!(Processor::from_dict(&invalid).is_err(), "{invalid}");
     }
@@ -263,6 +361,136 @@ fn coupling_line_configuration_matches_python_through_compilation() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn explicit_delayed_coupling_on_a_runtime_qudit_matches_static_python_placement() {
+    use cudaq_pulse::{CouplingPlacement, IrLevel, export::LineRole};
+
+    #[kernel]
+    fn delayed(placement: CouplingPlacement) -> BuildResult<()> {
+        let carrier = runtime_qudit(0)?;
+        let mut coupled = coupling_line_with_placement(&[carrier], placement)?;
+        let mut anchor = drive_line(&qudit(1)?)?;
+        drive_coupling(&mut coupled, square(20, 0.1)?)?;
+        drive(&mut anchor, square(24, 0.15)?)
+    }
+
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/coupling_line_configuration.json"
+    ))
+    .unwrap();
+    let case = &fixture["delayed_coupling_placement"];
+    let target = QuantumSystem::from_dict(&case["system"])
+        .unwrap()
+        .target()
+        .unwrap();
+    let placement = &case["placement"];
+    let program = compile(
+        &delayed(
+            &target,
+            CouplingPlacement {
+                controller: placement["controller"].as_i64(),
+                delay_cycles: placement["delay_cycles"].as_i64().unwrap(),
+                grid_cycles: placement["grid_cycles"].as_u64().unwrap(),
+            },
+        )
+        .unwrap(),
+        &CompileOptions {
+            schedule: Schedule::Asap,
+            ..CompileOptions::default()
+        },
+    )
+    .unwrap()
+    .lower_placed(&[], &[0])
+    .unwrap();
+    let lines = program.lines().unwrap();
+    let coupled = lines
+        .iter()
+        .find(|line| line.role == LineRole::Coupling)
+        .unwrap();
+    assert_eq!(coupled.qudits, [0]);
+    assert_eq!(json!(coupled.controller), placement["controller"]);
+    let delay = placement["delay_cycles"].as_i64().unwrap();
+    assert!(
+        program
+            .mlir(IrLevel::Pulse)
+            .unwrap()
+            .contains(&format!("delay_cycles = {delay} : i64"))
+    );
+    let events = program.events(100).unwrap();
+    let measured: Vec<_> = events
+        .root_events()
+        .iter()
+        .map(|event| {
+            json!([
+                event.operation(),
+                event.line(),
+                event.qudit(),
+                event.start(),
+                event.duration_cycles()
+            ])
+        })
+        .collect();
+    assert_eq!(json!(measured), case["schedule"]);
+}
+
+#[test]
+fn controller_coupling_line_replacement_matches_python() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/coupling_line_configuration.json"
+    ))
+    .unwrap();
+    let declared = &fixture["cases"]["declared"];
+    let system = QuantumSystem::from_dict(&declared["system"]).unwrap();
+    let controller = system
+        .control_configuration()
+        .unwrap()
+        .controller(0)
+        .unwrap();
+    let mut original = controller.as_dict();
+    let mut lines = controller
+        .coupling_lines()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+
+    let cleared = system.with_controller_coupling_lines(0, []).unwrap();
+    let clearing = original
+        .as_object_mut()
+        .unwrap()
+        .remove("coupling_lines")
+        .unwrap();
+    assert_eq!(
+        cleared
+            .control_configuration()
+            .unwrap()
+            .controller(0)
+            .unwrap()
+            .as_dict(),
+        original
+    );
+    assert_eq!(controller.as_dict()["coupling_lines"], clearing);
+
+    lines.reverse();
+    let restored = cleared
+        .with_controller_coupling_lines(0, lines.clone())
+        .unwrap();
+    assert_eq!(restored.control_system(), system.control_system());
+    assert_eq!(
+        restored.target().unwrap().canonical_json(),
+        system.target().unwrap().canonical_json()
+    );
+
+    let Err(duplicate) =
+        system.with_controller_coupling_lines(0, [lines[0].clone(), lines[0].clone()])
+    else {
+        panic!("duplicate coupling outputs were accepted");
+    };
+    assert_eq!(
+        duplicate.problems()[0].path,
+        "control_system.controllers[0].coupling_lines[1]"
+    );
+    assert!(system.with_controller_coupling_lines(1, []).is_err());
 }
 
 #[test]

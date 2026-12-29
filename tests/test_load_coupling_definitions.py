@@ -24,6 +24,7 @@ from pathlib import Path
 import cudaq_pulse as pulse
 import pytest
 from cudaq_pulse import Controller, ControlSystem
+from cudaq_pulse._native import _cudaq_pulse_native as native
 from cudaq_pulse.controller import CouplingLine, DriveLine
 from cudaq_pulse.ops import (
     drive,
@@ -180,6 +181,19 @@ def calling(
     return
   }}
 }}"""
+
+
+def test_a_replacement_cannot_retarget_an_existing_coupling_line():
+    builder = native.PulseModuleBuilder()
+    source = calling().encode()
+    original = builder.read_module(source, DEFINITIONS, "main", [])
+    replacement = cz_text().replace("pulse.get_coupling_line %a :", "pulse.get_coupling_line %b :")
+    changed = {"cz": replacement}
+    refusal = "the coupling line of qudits 0 of main"
+    with pytest.raises(ValueError, match=refusal):
+        builder.read_module(source, DEFINITIONS | changed, "main", [])
+    with pytest.raises(ValueError, match=refusal):
+        builder.swap_definitions(original, changed, "main", [], 1.0)
 
 
 @pulse.kernel
