@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Rust kernel authoring with explicit host and recorded control flow.
+//! Internal recorder for the Rust kernel macro.
 //!
 //! Python's `compare_symbolic`, `compare_measurement`, and `bad_attribute`
 //! corpus cases name errors caught by Rust's type checker. Kernel parameters
@@ -24,10 +24,9 @@
 //! fn missing(line: DriveLine) { let _ = line.missing; }
 //! ```
 //!
-//! The Python tracer refuses the corpus's `while_loop` case. A Rust host
-//! `while` loop may emit a fixed number of operations as its body runs.
-//! Use a builder region for recorded loops, and use `if_` to branch on a
-//! measurement or a classical answer bit.
+//! The Python tracer and the Rust kernel macro both refuse the corpus's
+//! `while_loop` case. The macro lowers supported loops and branches into
+//! recorder regions.
 
 mod area_intent;
 mod chosen;

@@ -7,8 +7,8 @@ use proc_macro::TokenStream;
 use proc_macro2::Span;
 use quote::quote;
 use syn::{
-    Error, Expr, ExprForLoop, ExprIf, ExprMatch, Ident, ItemFn, MetaNameValue, ReturnType, Stmt,
-    Token,
+    Error, Expr, ExprCall, ExprForLoop, ExprIf, ExprMatch, Ident, ItemFn, MetaNameValue,
+    ReturnType, Stmt, Token,
     ext::IdentExt,
     parse::Parser,
     parse_macro_input, parse_quote_spanned,
@@ -136,12 +136,10 @@ fn recording_options(attribute: TokenStream) -> syn::Result<RecordingOptions> {
     Ok(options)
 }
 
-fn expand(
-    function: &mut ItemFn,
-    attribute: TokenStream,
-) -> syn::Result<Option<proc_macro2::TokenStream>> {
+fn expand(function: &mut ItemFn, attribute: TokenStream) -> syn::Result<proc_macro2::TokenStream> {
     let option = attribute.to_string();
     let options = match option.as_str() {
+        // `implicit` is the original explicit spelling of the default.
         "" | "implicit" | "helper" => RecordingOptions::default(),
         _ => recording_options(attribute)?,
     };
@@ -198,7 +196,7 @@ fn expand(
             (!runtime.is_empty() || options.runtime_signature.is_some()).then_some(runtime);
         implicit::wrap(function, &builder, arguments, recording.as_ref());
     }
-    Ok(Some(quote! { #signature #runtime_signature }))
+    Ok(quote! { #signature #runtime_signature })
 }
 
 fn static_signature(function: &ItemFn, name: &Ident) -> proc_macro2::TokenStream {
@@ -245,8 +243,8 @@ struct Lower<'a> {
 }
 
 impl Lower<'_> {
-    fn refuse(&mut self, expression: &Expr, message: &str) {
-        let error = Error::new(expression.span(), message);
+    fn refuse(&mut self, span: Span, message: &str) {
+        let error = Error::new(span, message);
         if let Some(previous) = &mut self.error {
             previous.combine(error);
         } else {
@@ -260,10 +258,7 @@ impl Lower<'_> {
         }
     }
 
-    fn timing_block(&mut self, expression: &mut Expr) {
-        let Expr::Call(call) = expression else {
-            unreachable!("timing block is a call");
-        };
+    fn timing_block(&mut self, call: &mut ExprCall) -> Option<Expr> {
         let mut arguments = call.args.iter_mut();
         let (Some(policy), Some(name), Some(maximum), Some(Expr::Block(body)), None) = (
             arguments.next(),
@@ -273,10 +268,10 @@ impl Lower<'_> {
             arguments.next(),
         ) else {
             self.refuse(
-                expression,
+                call.span(),
                 "a pulse block needs a policy, a name, a maximum duration, and a block body",
             );
-            return;
+            return None;
         };
         self.visit_expr_mut(policy);
         self.visit_expr_mut(name);
@@ -287,18 +282,15 @@ impl Lower<'_> {
         let span = call.func.span();
         let builder = self.builder;
         let attrs = &call.attrs;
-        *expression = parse_quote_spanned! {span=> #(#attrs)*
+        Some(parse_quote_spanned! {span=> #(#attrs)*
             ::cudaq_pulse::__rt::timing_block(#policy, #name, #maximum, |#builder| {
                 let () = #body;
                 ::core::result::Result::Ok(())
             }, #builder)
-        };
+        })
     }
 
-    fn repeat_block(&mut self, expression: &mut Expr, keeps_measurement: bool) {
-        let Expr::Call(call) = expression else {
-            unreachable!("an explicit pulse repeat is a call");
-        };
+    fn repeat_block(&mut self, call: &mut ExprCall, keeps_measurement: bool) -> Option<Expr> {
         let mut arguments = call.args.iter_mut();
         let (Some(range), Some(option), Some(Expr::Block(body)), None) = (
             arguments.next(),
@@ -307,21 +299,21 @@ impl Lower<'_> {
             arguments.next(),
         ) else {
             self.refuse(
-                expression,
+                call.span(),
                 if keeps_measurement {
                     "a measurement repeat needs a range, a name, and a block yielding a measurement"
                 } else {
                     "a pulse repeat needs a range, a LoopMode, and a block body"
                 },
             );
-            return;
+            return None;
         };
         self.visit_expr_mut(range);
         self.visit_expr_mut(option);
         let span = call.func.span();
         let builder = self.builder;
         let attrs = &call.attrs;
-        *expression = if keeps_measurement {
+        let lowered = if keeps_measurement {
             self.visit_block_mut(&mut body.block);
             let measured = Ident::new("__pulse_measurement", Span::mixed_site());
             parse_quote_spanned! {span=> #(#attrs)*
@@ -340,12 +332,10 @@ impl Lower<'_> {
                 }, #builder)
             }
         };
+        Some(lowered)
     }
 
-    fn repeat_condition(&mut self, expression: &mut Expr) {
-        let Expr::Call(call) = expression else {
-            unreachable!("a pulse condition repeat is a call");
-        };
+    fn repeat_condition(&mut self, call: &mut ExprCall) -> Option<Expr> {
         let mut arguments = call.args.iter_mut();
         let (Some(range), Some(name), Some(entering), Some(Expr::Block(body)), None) = (
             arguments.next(),
@@ -355,10 +345,10 @@ impl Lower<'_> {
             arguments.next(),
         ) else {
             self.refuse(
-                expression,
+                call.span(),
                 "a condition repeat needs a range, a name, an initial condition, and a block yielding a condition",
             );
-            return;
+            return None;
         };
         self.visit_expr_mut(range);
         self.visit_expr_mut(name);
@@ -367,14 +357,14 @@ impl Lower<'_> {
         let span = call.func.span();
         let builder = self.builder;
         let attrs = &call.attrs;
-        *expression = parse_quote_spanned! {span=> #(#attrs)*
+        Some(parse_quote_spanned! {span=> #(#attrs)*
             ::cudaq_pulse::__rt::repeat_condition(#range, #name, #entering, |#builder| {
                 ::core::result::Result::Ok(#body)
             }, #builder)
-        };
+        })
     }
 
-    fn counted_loop(&mut self, loop_: &mut ExprForLoop) -> Option<Stmt> {
+    fn counted_loop(&self, loop_: &ExprForLoop) -> Option<Stmt> {
         let calls = counted::builder_calls(loop_, self.builder)?;
         let builder = self.builder;
         let range = &loop_.expr;
@@ -429,10 +419,7 @@ impl Lower<'_> {
         })
     }
 
-    fn visit_value_branch(&mut self, expression: &mut Expr) {
-        let Expr::If(branch) = expression else {
-            unreachable!("value branch is an if expression");
-        };
+    fn value_branch(&mut self, branch: &mut ExprIf) -> Expr {
         self.visit_expr_mut(&mut branch.cond);
         let enclosing_arm = self.recorded_arm;
         self.recorded_arm = true;
@@ -450,7 +437,7 @@ impl Lower<'_> {
         let body = &branch.then_branch;
         let condition = Ident::new("__pulse_condition", Span::mixed_site());
         let taken = Ident::new("__pulse_taken", Span::mixed_site());
-        *expression = parse_quote_spanned! {span=>
+        parse_quote_spanned! {span=>
             {
                 let #condition = #test;
                 ::cudaq_pulse::__rt::choose(#builder, #condition, |#builder, #taken| {
@@ -458,7 +445,7 @@ impl Lower<'_> {
                     ::core::result::Result::Ok(if #taken #body else #other)
                 })?
             }
-        };
+        }
     }
 
     fn match_statement(&mut self, expression: &mut ExprMatch) -> Option<Stmt> {
@@ -586,29 +573,24 @@ impl VisitMut for Lower<'_> {
 
     fn visit_expr_mut(&mut self, expression: &mut Expr) {
         match expression {
-            Expr::Call(call)
-                if matches!(call.func.as_ref(), Expr::Path(path)
-                        if path.qself.is_none() && path.path.is_ident("block")) =>
-            {
-                self.timing_block(expression);
-            }
-            Expr::Call(call)
-                if matches!(call.func.as_ref(), Expr::Path(path)
-                        if path.qself.is_none() && path.path.is_ident("repeat")) =>
-            {
-                self.repeat_block(expression, false);
-            }
-            Expr::Call(call)
-                if matches!(call.func.as_ref(), Expr::Path(path)
-                        if path.qself.is_none() && path.path.is_ident("repeat_measurement")) =>
-            {
-                self.repeat_block(expression, true);
-            }
-            Expr::Call(call)
-                if matches!(call.func.as_ref(), Expr::Path(path)
-                        if path.qself.is_none() && path.path.is_ident("repeat_condition")) =>
-            {
-                self.repeat_condition(expression);
+            Expr::Call(call) => {
+                let name = match call.func.as_ref() {
+                    Expr::Path(path) if path.qself.is_none() => path.path.get_ident(),
+                    _ => None,
+                };
+                let lowered = match name {
+                    Some(name) if name == "block" => self.timing_block(call),
+                    Some(name) if name == "repeat" => self.repeat_block(call, false),
+                    Some(name) if name == "repeat_measurement" => self.repeat_block(call, true),
+                    Some(name) if name == "repeat_condition" => self.repeat_condition(call),
+                    _ => {
+                        visit_mut::visit_expr_call_mut(self, call);
+                        return;
+                    }
+                };
+                if let Some(lowered) = lowered {
+                    *expression = lowered;
+                }
             }
             Expr::ForLoop(loop_) => {
                 self.visit_expr_mut(&mut loop_.expr);
@@ -616,22 +598,32 @@ impl VisitMut for Lower<'_> {
                 self.visit_arm(&mut loop_.body);
             }
 
-            Expr::If(branch) if lowers_value_branch(branch) => self.visit_value_branch(expression),
-            Expr::While(_) => self.refuse(expression, "pulse kernels do not support while loops"),
-            Expr::Loop(_) => {
-                self.refuse(expression, "pulse kernels do not support loop expressions")
+            Expr::If(branch) if lowers_value_branch(branch) => {
+                *expression = self.value_branch(branch);
             }
-            Expr::Async(_) => self.refuse(expression, "pulse kernels do not support async blocks"),
-            Expr::Return(_) if self.recorded_arm => {
-                self.refuse(expression, "return cannot exit a recorded pulse branch")
-            }
+            Expr::While(_) => self.refuse(
+                expression.span(),
+                "pulse kernels do not support while loops",
+            ),
+            Expr::Loop(_) => self.refuse(
+                expression.span(),
+                "pulse kernels do not support loop expressions",
+            ),
+            Expr::Async(_) => self.refuse(
+                expression.span(),
+                "pulse kernels do not support async blocks",
+            ),
+            Expr::Return(_) if self.recorded_arm => self.refuse(
+                expression.span(),
+                "return cannot exit a recorded pulse branch",
+            ),
             Expr::Assign(_) if self.recorded_arm => self.refuse(
-                expression,
+                expression.span(),
                 "a recorded pulse branch must use an if expression to choose a value",
             ),
             Expr::Binary(binary) if self.recorded_arm && counted::assignment(&binary.op) => self
                 .refuse(
-                    expression,
+                    expression.span(),
                     "a recorded pulse branch must use an if expression to choose a value",
                 ),
             // Closures can be ordinary Rust helpers or explicit builder regions.
