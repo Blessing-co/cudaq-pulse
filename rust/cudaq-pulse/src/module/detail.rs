@@ -576,22 +576,6 @@ fn optional_index(value: i64) -> Option<i64> {
     (value >= 0).then_some(value)
 }
 
-fn copy_lines(
-    lines: &[sys::cqp_detail_line],
-    strings: &TableStrings<'_>,
-) -> Result<Vec<DetailLine>, Error> {
-    lines
-        .iter()
-        .map(|line| {
-            Ok(DetailLine {
-                role: strings.get(line.role)?.to_owned(),
-                qudit: optional_index(line.qudit),
-                slot: optional_index(line.slot),
-            })
-        })
-        .collect()
-}
-
 fn section<T>(column: &[T], range: sys::cqp_walk_range) -> Result<&[T], Error> {
     let end = range
         .begin
@@ -922,7 +906,16 @@ fn copy_detail(raw: &sys::cqp_detail_table, storage: &Buffer, flags: u32) -> Res
             storage.column(raw.numbers.data, raw.numbers.count, OPERATION)?,
         )
     };
-    let lines = copy_lines(lines, &strings)?;
+    let lines = lines
+        .iter()
+        .map(|line| {
+            Ok(DetailLine {
+                role: strings.get(line.role)?.to_owned(),
+                qudit: optional_index(line.qudit),
+                slot: optional_index(line.slot),
+            })
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
     let waveforms = waveform_ranges
         .iter()
         .map(|&range| waveform_tree(section(nodes, range)?, &strings, integers, numbers))
