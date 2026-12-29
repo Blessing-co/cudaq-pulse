@@ -17,7 +17,7 @@ jobs:
       group: pulse-rust-staging-native-4
       queue: max
     env:
-      CANDIDATE: 313d8aa6a905ed5762769e80b1e47299aa267141
+      CANDIDATE: 4c4818c8c3ed80b271ee1128135f1001a8969e84
       CMAKE_BUILD_PARALLEL_LEVEL: '4'
       ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:strict_string_checks=1:allow_user_poisoning=0:detect_container_overflow=0
       UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
@@ -28,7 +28,8 @@ jobs:
           persist-credentials: false
       - name: Select the exact stable candidate
         run: |
-          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^2)" = "$CANDIDATE"
+          test "$(git diff --name-only "$CANDIDATE" HEAD)" = ".github/workflows/verify-rust-wave17-stable-abi061-prefix-v2.yml"
           git checkout --detach "$CANDIDATE"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:

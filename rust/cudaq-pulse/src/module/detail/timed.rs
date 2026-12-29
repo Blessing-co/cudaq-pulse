@@ -204,7 +204,7 @@ fn copy_timed_detail(
         (
             storage.table_strings(raw.strings, OPERATION)?,
             storage.column(raw.lines, raw.line_count, OPERATION)?,
-            storage.column(raw.integers.data, raw.integers.size, OPERATION)?,
+            storage.column(raw.integers.data, raw.integers.count, OPERATION)?,
             storage.column(raw.condition_rows, raw.condition_count, OPERATION)?,
             storage.column(raw.timed_repeats, raw.timed_repeat_count, OPERATION)?,
             storage.column(

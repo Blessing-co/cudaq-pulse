@@ -6,12 +6,12 @@
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 from xml.etree import ElementTree
 
 import cudaq_pulse as pulse
 import matplotlib
 from cudaq_pulse._target import export
+from cudaq_pulse.compiler import ScheduledEvent
 from cudaq_pulse.controller import DriveLine
 from matplotlib import colors
 
@@ -110,7 +110,7 @@ def fixture():
         ("submit", 3, 95, 4),
     ]
     link_events = [
-        SimpleNamespace(kind=kind, line=line, start_cycles=start, duration_cycles=duration)
+        ScheduledEvent(kind, line, -1 if kind in {"submit", "answer"} else 0, start, duration)
         for kind, line, start, duration in raw
     ]
     links = pulse.ControlSystem(links={"decoder": pulse.Link(fixed_ns=4, feedback_ns=8)})
