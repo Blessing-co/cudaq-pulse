@@ -1268,6 +1268,7 @@ def _stated_function(
         # its implementation returns it.
         function.args, function.results = tuple(version.args), tuple(version.results)
         function.base_name = given.name
+        function.uniform = given.uniform
     else:
         function.args = tuple(_stated_type(spelled, name) for spelled in args)
         function.results = tuple(_stated_type(spelled, name) for spelled in results)

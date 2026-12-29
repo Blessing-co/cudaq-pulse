@@ -76,6 +76,12 @@ impl ControlAttributes {
     pub(crate) fn has_line_delays(&self) -> bool {
         self.line_fine_delays().next().is_some()
     }
+
+    pub(crate) fn per_controller_links(&self) -> impl Iterator<Item = i64> + '_ {
+        self.links
+            .iter()
+            .filter_map(|&(id, _, _, _, _, _, _, per_controller, _)| per_controller.then_some(id))
+    }
 }
 
 fn control_text(name: &str) -> sys::cqp_control_text {

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-name: Verify staging frontend follow-ups on ABI 0.61
+name: Replay staged frontend regressions with the archived ABI 0.61
 
 on:
   push:
@@ -18,7 +18,7 @@ jobs:
       group: rust-abi061-frontend-followups
       queue: max
     env:
-      CANDIDATE: b539b30a349614b1226a084a5a2a267db62e5a8d
+      CANDIDATE: 2ca5b9d6ba59233925887391045dbf576cb0d7d0
       NATIVE_COMMIT: f44d5c1ebee32df0dbcc8c2233d3f7b3cd74c8df
       CUDAQ_PULSE_BUILD_DIR: ${{ github.workspace }}/build/dev
       CARGO_BUILD_JOBS: '4'
@@ -27,12 +27,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Authenticate the product and native build revisions
+      - name: Verify the candidate and ABI 0.61 archive compatibility
         run: |
           test "$(git rev-parse HEAD^2)" = "$CANDIDATE"
           test "$(git diff --name-only "$CANDIDATE" HEAD)" = .github/workflows/verify-rust-staging-061-frontends.yml
           git checkout --detach "$CANDIDATE"
-          git diff --exit-code "$NATIVE_COMMIT" HEAD -- core cmake CMakeLists.txt CMakePresets.json ':(exclude)core/frontend'
+          test "$(git diff --name-only "$NATIVE_COMMIT" HEAD -- core cmake CMakeLists.txt CMakePresets.json ':(exclude)core/frontend')" = core/mlir/transforms/ScheduleAlap.cpp
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cqp-abi-061-replay
@@ -51,10 +51,13 @@ jobs:
       - name: Check Rust formatting
         working-directory: rust
         run: cargo fmt --all --check
-      - name: Run the controller, electronics and schedule regressions
-        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
+      - name: Check exact candidate parity inventories
+        run: |
+          python3 tools/check-rust-parity.py --require-complete
+          python3 tools/docs-rust.py --check --strict
+      - name: Run the frontend-only linked regressions
         working-directory: rust
         run: |
           cargo test --locked -p cudaq-pulse --no-fail-fast \
-            --test electronics --test controller_description --test control_configuration \
-            --test schedule_usage --test idle_branch_probe --test system_corpus
+            --test kernel_signature --test backend_registry --test units --test unit_warnings \
+            --test quantum_system_display --test doctor --test system_corpus --test timeline

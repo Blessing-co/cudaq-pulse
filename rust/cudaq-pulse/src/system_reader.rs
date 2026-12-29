@@ -1701,9 +1701,24 @@ impl Reader {
                             .invalid(&path, "a system file can only give an empty move-line list"),
                     }
                 }
-                if let Some(backend) = controller
-                    .get("backend")
-                    .filter(|value| !value.is_null() && !value.is_string())
+                let backend = controller.get("backend");
+                if let Some(value @ Value::String(name)) = backend
+                    && name.chars().all(|character| {
+                        // Python also strips the ASCII information separators.
+                        character.is_whitespace() || matches!(character, '\x1c'..='\x1f')
+                    })
+                {
+                    self.invalid_value(
+                        &format!("{base}.backend"),
+                        &format!(
+                            "Controller.backend names an installed backend, or is None for none, got {}",
+                            PythonString(name),
+                        ),
+                        value,
+                        None,
+                    );
+                } else if let Some(backend) =
+                    backend.filter(|value| !value.is_null() && !value.is_string())
                 {
                     let path = format!("{base}.backend");
                     let identity = backend

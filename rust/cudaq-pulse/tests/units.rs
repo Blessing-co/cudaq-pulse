@@ -148,6 +148,20 @@ fn time_display_matches_python() {
 }
 
 #[test]
+fn time_display_aligns_the_number_and_unit_together() {
+    let ns = Time::from(20);
+    let us = Time::from(1500);
+    assert_eq!(format!("{ns:>10}"), "     20 ns");
+    assert_eq!(format!("{ns:<10}"), "20 ns     ");
+    assert_eq!(format!("{ns:10}"), "20 ns     ");
+    assert_eq!(format!("{us:^10}"), "  1.5 us  ");
+    assert_eq!(format!("{ns:*^12}"), "***20 ns****");
+    assert_eq!(format!("{ns:>4}"), "20 ns");
+    assert_eq!(format!("{ns:.1}"), "20 ns");
+    assert_eq!(format!("{:.1}", us.as_nanoseconds()), "1500.0");
+}
+
+#[test]
 fn invalid_times_and_grids_return_errors() {
     assert_eq!(Time::from_nanoseconds(f64::NAN), Err(UnitError::NonFinite));
     assert_eq!(
