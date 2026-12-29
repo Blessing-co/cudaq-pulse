@@ -144,6 +144,7 @@ impl Field<'_> {
     fn raw(self) -> (Scalar, sys::cqp_wire_value) {
         fn view<T>(values: &[T]) -> sys::cqp_wire_value {
             sys::cqp_wire_value {
+                size: mem::size_of::<sys::cqp_wire_value>(),
                 data: values.as_ptr().cast(),
                 count: values.len(),
             }
@@ -182,6 +183,7 @@ impl Value {
     fn as_output(&mut self) -> sys::cqp_wire_output {
         fn view<T>(values: &mut [T]) -> sys::cqp_wire_output {
             sys::cqp_wire_output {
+                size: mem::size_of::<sys::cqp_wire_output>(),
                 data: values.as_mut_ptr().cast(),
                 count: values.len(),
             }
@@ -205,6 +207,9 @@ fn unexpected(reason: &'static str) -> Error {
 
 fn field_type(raw: &sys::cqp_wire_type) -> Result<FieldType, Error> {
     use sys::*;
+    if raw.size != mem::size_of::<cqp_wire_type>() {
+        return Err(unexpected("wire type has the wrong record size"));
+    }
     let scalar = match u32::from(raw.type_id) {
         CQP_WIRE_UINT8 | CQP_WIRE_ARRAY_UINT8 | CQP_WIRE_BIT_PACKED => Scalar::U8,
         CQP_WIRE_INT32 | CQP_WIRE_ARRAY_INT32 => Scalar::I32,
@@ -238,8 +243,9 @@ impl Schema {
             names
                 .iter()
                 .map(|name| sys::cqp_wire_descriptor {
+                    size: mem::size_of::<sys::cqp_wire_descriptor>(),
                     data: name.as_ptr().cast(),
-                    size: name.len(),
+                    length: name.len(),
                 })
                 .collect::<Vec<_>>()
         };

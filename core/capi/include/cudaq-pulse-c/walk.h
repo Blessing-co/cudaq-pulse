@@ -148,6 +148,8 @@ typedef struct {
   cqp_walk_range to_sites;
 } cqp_site_row;
 
+/* Fixed layout for the ABI major because cqp_site_tone_table embeds
+ * this record. */
 typedef struct {
   size_t size;
   /* Free storage with cqp_buffer_free. All views point inside storage. */

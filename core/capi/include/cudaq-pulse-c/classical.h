@@ -29,11 +29,13 @@ extern "C" {
 #define CQP_WIRE_RESULTS 1
 
 typedef struct {
-  const char *data;
   size_t size;
+  const char *data;
+  size_t length;
 } cqp_wire_descriptor;
 
 typedef struct {
+  size_t size;
   uint8_t type_id;
   uint8_t reserved[3];
   uint32_t size_bytes;
@@ -50,11 +52,13 @@ typedef struct {
 } cqp_classical_schema;
 
 typedef struct {
+  size_t size;
   const void *data;
   size_t count;
 } cqp_wire_value;
 
 typedef struct {
+  size_t size;
   void *data;
   size_t count;
 } cqp_wire_output;
@@ -106,19 +110,21 @@ CQP_API cqp_status cqp_evaluate_classical_cost(
 CQP_API cqp_status cqp_dispatch_key(const char *name, size_t name_size,
                                     uint32_t *out);
 
-/* Set out->size. Descriptors use the frontend spelling, such as f64,
- * i32[6], bits:128, levels:4 and iq:2. */
+/* Set out->size and each descriptor's size to its record size. Descriptor
+ * length counts UTF-8 bytes. Use frontend spellings such as f64, i32[6],
+ * bits:128, levels:4 and iq:2. The builder initializes the record size of
+ * each used argument and result type in the schema. */
 CQP_API cqp_status
 cqp_classical_schema_build(const cqp_wire_descriptor *args, size_t arg_count,
                            const cqp_wire_descriptor *results,
                            size_t result_count, cqp_classical_schema *out);
 
-/* Fields use the native scalar type for their descriptor and have exactly
- * num_elements entries. Bits are one uint8_t per bit in fields and packed
- * least significant bit first on the wire. IQ fields use interleaved
- * float values. Unpacking requires output fields disjoint from each
- * other and the packed payload. Release packed results with
- * cqp_buffer_free. */
+/* Set each field's size to its record size. Its count is exactly the
+ * descriptor's num_elements, in the native scalar type. Bits are one
+ * uint8_t per bit in fields and packed least significant bit first on
+ * the wire. IQ fields use interleaved float values. Unpacking requires
+ * output fields disjoint from each other and the packed payload.
+ * Release packed results with cqp_buffer_free. */
 CQP_API cqp_status cqp_wire_pack_payload(const cqp_classical_schema *schema,
                                          uint8_t part,
                                          const cqp_wire_value *fields,

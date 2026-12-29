@@ -2161,14 +2161,7 @@ pub(super) fn check_definitions(
     }
     crate::check_abi().map_err(SystemError::Native)?;
     for (name, module) in definitions {
-        let slice = |text: &str| sys::cqp_load_text {
-            data: text.as_ptr().cast(),
-            size: text.len(),
-        };
-        let input = sys::cqp_load_definition {
-            name: slice(name),
-            module: slice(module),
-        };
+        let input = crate::module::load_definition(name, module);
         // SAFETY: Input and both byte slices are borrowed only for this call.
         let status = unsafe { sys::cqp_check_calibration_definition(&input, clock_ghz) };
         match crate::module::check_status(status) {
