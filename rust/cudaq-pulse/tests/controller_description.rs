@@ -47,6 +47,78 @@ fn fixture() -> Value {
 }
 
 #[test]
+fn invalid_update_bus_fields_report_the_bus_and_field_paths() {
+    let qudits = fixture()["system_qudits"].clone();
+    for (bus, field, message) in [
+        (
+            json!({"drive_lines": 0}),
+            ".drive_lines",
+            "bus lines must be a list of carrier indices",
+        ),
+        (
+            json!({"drive_lines": [0.5]}),
+            ".drive_lines[0]",
+            "a bus carrier index must be an integer",
+        ),
+        (
+            json!({"drive_lines": ["q1"]}),
+            ".drive_lines[0]",
+            "a bus carrier index must be an integer",
+        ),
+        (
+            json!({"readout_lines": [true]}),
+            ".readout_lines[0]",
+            "a bus carrier index must be an integer",
+        ),
+        (
+            json!({"readout_lines": [-1]}),
+            ".readout_lines[0]",
+            "a bus carrier index must be a nonnegative integer",
+        ),
+        (
+            json!({"drive_lines": [1], "cycles_per_update": "8"}),
+            ".cycles_per_update",
+            "cycles_per_update must be an integer",
+        ),
+        (
+            json!({"drive_lines": [1], "cycles_per_update": true}),
+            ".cycles_per_update",
+            "cycles_per_update must be an integer",
+        ),
+        (
+            json!({"drive_lines": [1], "cycles_per_update": 0}),
+            ".cycles_per_update",
+            "cycles_per_update must be a positive integer",
+        ),
+        (
+            json!({"drive_lines": [1], "unknown_field": 8}),
+            "",
+            "has an unknown field",
+        ),
+    ] {
+        let source = json!({
+            "name": "bad_update_bus",
+            "qudits": qudits,
+            "control_system": {
+                "controllers": [{
+                    "drive_lines": [0, 1],
+                    "update_buses": [{"drive_lines": [0]}, bus],
+                }],
+            },
+        });
+        let error = QuantumSystem::from_dict(&source).err().unwrap();
+        let path = format!("control_system.controllers[0].update_buses[1]{field}");
+        assert!(
+            error
+                .problems()
+                .iter()
+                .any(|problem| problem.path == path && problem.message == message),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn system_reads_report_each_installed_controller_version_mismatch_once()
 -> Result<(), Box<dyn std::error::Error>> {
     let expected = fixture();

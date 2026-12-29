@@ -939,17 +939,22 @@ impl Module {
             channels: std::ptr::null(),
             count: 0,
         };
-        crate::simulation::with_program_control_options(options, false, controls, |settings| {
-            // SAFETY: The module, settings, input and output live through the call.
-            unsafe {
-                sys::cqp_module_cpu_trajectory_first_jumps(
-                    self.raw.as_ptr(),
-                    settings,
-                    input,
-                    &mut raw,
-                )
-            }
-        })?;
+        crate::simulation::with_program_control_options(
+            options,
+            false,
+            controls,
+            &mut |settings| {
+                // SAFETY: The module, settings, input and output live through the call.
+                unsafe {
+                    sys::cqp_module_cpu_trajectory_first_jumps(
+                        self.raw.as_ptr(),
+                        settings,
+                        input,
+                        &mut raw,
+                    )
+                }
+            },
+        )?;
         let storage = Buffer(raw.storage);
         // SAFETY: The checked native result contains initialized records in storage.
         let channels =

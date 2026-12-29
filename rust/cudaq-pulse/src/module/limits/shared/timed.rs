@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::{cmp::Reverse, collections::BTreeMap};
+use std::collections::BTreeMap;
 
 use crate::module::detail::timed::{
     TimedDetail, TimedRepeat,
@@ -185,12 +185,7 @@ pub(super) fn summarize(
             None => grouped[group] = None,
         }
     }
-    let mut repeats: Vec<_> = preview
-        .repeats
-        .iter()
-        .filter(|r| !r.range.is_empty())
-        .collect();
-    repeats.sort_by_key(|repeat| (repeat.range.start, Reverse(repeat.range.end)));
+    let repeats = TimedRepeat::nonempty_in_nesting_order(&preview.repeats);
 
     let mut found = Vec::with_capacity(groups.order.len());
     let mut counted = false;

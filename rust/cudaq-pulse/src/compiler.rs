@@ -6,7 +6,7 @@ use std::{
     ffi::CStr,
     fmt,
     panic::Location,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
     time::{Duration, Instant},
 };
 
@@ -537,11 +537,42 @@ fn matches_call(key: &[ArgumentKey], arguments: &[Argument], carriers: &[i64]) -
             .all(|(key, &carrier)| *key == ArgumentKey::Carrier(carrier))
 }
 
+// Callback loops and retained idle replacement use the same pre-placement
+// module. The cached and returned schedules only need one optional pointer.
+#[derive(Debug)]
+struct PreparedScheduleSource {
+    module: Module,
+    callback_loops: bool,
+    idle_placement: Option<Weak<Module>>,
+}
+
+impl PreparedScheduleSource {
+    fn for_placement(
+        module: Module,
+        placed: &Arc<Module>,
+        callback_loops: bool,
+        keep_idle_source: bool,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            module,
+            callback_loops,
+            idle_placement: keep_idle_source.then(|| Arc::downgrade(placed)),
+        })
+    }
+
+    fn for_callbacks(module: Module) -> Arc<Self> {
+        Arc::new(Self {
+            module,
+            callback_loops: true,
+            idle_placement: None,
+        })
+    }
+}
+
 #[derive(Debug)]
 struct ConcreteSchedule {
     module: Arc<Module>,
-    callback_source: Option<Arc<Module>>,
-    idle_source: Option<Arc<Module>>,
+    prepared_source: Option<Arc<PreparedScheduleSource>>,
     carriers: Option<Arc<[i64]>>,
     shot_qudits: Option<Arc<[i64]>>,
 }
@@ -593,8 +624,7 @@ pub struct WaitRequirements {
 #[doc = include_str!("python_links/compiler/Scheduled.md")]
 pub struct Scheduled {
     module: Arc<Module>,
-    callback_source: Option<Arc<Module>>,
-    idle_source: Option<idle::PreparedIdleSource>,
+    prepared_source: Option<Arc<PreparedScheduleSource>>,
     carriers: Option<Arc<[i64]>>,
     metrics: CompileMetrics,
     schedule: ScheduleOptions<'static>,
@@ -705,8 +735,15 @@ impl Scheduled {
         Ok(carriers)
     }
 
+    fn callback_source(&self) -> Option<&Module> {
+        self.prepared_source
+            .as_deref()
+            .filter(|source| source.callback_loops)
+            .map(|source| &source.module)
+    }
+
     pub(crate) fn prepare_classical_loops(&self) -> Result<Option<Self>, Error> {
-        let Some(source) = &self.callback_source else {
+        let Some(source) = self.callback_source() else {
             return Ok(None);
         };
         let module = source.bind_values(&[])?;
@@ -714,7 +751,7 @@ impl Scheduled {
         module.schedule(&self.schedule)?;
         let mut prepared = self.clone();
         prepared.module = Arc::new(module);
-        prepared.callback_source = None;
+        prepared.prepared_source = None;
         Ok(Some(prepared))
     }
 
@@ -1174,11 +1211,13 @@ impl Scheduled {
         let mut copy = self.clone();
         copy.module = Arc::new(module);
         copy.clear_compiled_binding();
-        if let Some(source) = &self.callback_source {
+        copy.prepared_source = if let Some(source) = self.callback_source() {
             let source = source.bind_values(&[])?;
             source.set_attributes(attributes)?;
-            copy.callback_source = Some(Arc::new(source));
-        }
+            Some(PreparedScheduleSource::for_callbacks(source))
+        } else {
+            None
+        };
         copy.system_readout_crosstalk = None;
         Ok(copy)
     }
@@ -1248,6 +1287,25 @@ impl Scheduled {
             shared.violations.append(&mut report.violations);
             report.violations = shared.violations;
             report.unresolved.extend(shared.unresolved);
+            // A native sampled walk can decline before looking at its limits.
+            // After shared output checking, only keep that retry if a native
+            // check can still affect the result. The site tree stays compact
+            // and protects the automatic acquisition and spacing checks.
+            if report.needs_summary
+                && !shared.needs_summary
+                && !limits.has_native_constraints()
+                && self.module.site_tree().is_ok_and(|tree| {
+                    tree.sites.iter().all(|site| match site.operation.as_str() {
+                        "probe" => false,
+                        "drive" | "readout" => {
+                            site.duration_cycles.is_some_and(|cycles| cycles > 0)
+                        }
+                        _ => true,
+                    })
+                })
+            {
+                report.needs_summary = false;
+            }
             report.needs_summary |= shared.needs_summary;
         }
         if let Some(configuration) = limits.analog_lines {
@@ -1365,8 +1423,7 @@ impl fmt::Display for CompiledKernel {
 struct CompiledState {
     signature: KernelSignature,
     source: Arc<Module>,
-    callback_source: Option<Arc<Module>>,
-    idle_source: Option<Arc<Module>>,
+    prepared_source: Option<Arc<PreparedScheduleSource>>,
     keep_idle_source: bool,
     backend_timing_source: Option<BackendTimingSource>,
     has_rolled_classical_calls: bool,
@@ -1411,25 +1468,25 @@ fn optimize_and_schedule(
     checks: bool,
     target: &Target,
     controller_limits: Option<&TargetControllerLimits>,
-    retain_callback_source: bool,
-) -> Result<Option<Arc<Module>>, Error> {
-    let callback_source = prepare_for_schedule(module, passes, retain_callback_source)?;
+    retain_prepared_source: bool,
+) -> Result<Option<Module>, Error> {
+    let prepared_source = prepare_for_schedule(module, passes, retain_prepared_source)?;
     place_and_check(module, schedule, checks, target, controller_limits)?;
-    Ok(callback_source)
+    Ok(prepared_source)
 }
 
 fn prepare_for_schedule(
     module: &Module,
     passes: &[&CStr],
-    retain_callback_source: bool,
-) -> Result<Option<Arc<Module>>, Error> {
+    retain_prepared_source: bool,
+) -> Result<Option<Module>, Error> {
     if !passes.is_empty() {
         module.run_prepared_passes(passes)?;
     }
-    // Scheduling may inline blocks and reshape loops. Keep a concrete copy
-    // for the separate schedule in which each callback has its own submit.
-    retain_callback_source
-        .then(|| module.bind_values(&[]).map(Arc::new))
+    // Scheduling may inline blocks and reshape loops. Keep the authored
+    // structure for callback lowering and retained idle replacement.
+    retain_prepared_source
+        .then(|| module.bind_values(&[]))
         .transpose()
 }
 
@@ -1757,19 +1814,19 @@ fn compile_recorded(
         op_count: kernel.op_count,
         parameter_count: parameters.len(),
     };
+    let source = Arc::new(module);
+    let prepared_source = prepared_source.map(|prepared| {
+        PreparedScheduleSource::for_placement(
+            prepared,
+            &source,
+            kernel.has_rolled_classical_calls,
+            keep_idle_source,
+        )
+    });
     let state = Arc::new(CompiledState {
         signature: kernel.signature,
-        source: Arc::new(module),
-        callback_source: if kernel.has_rolled_classical_calls {
-            prepared_source.clone()
-        } else {
-            None
-        },
-        idle_source: if keep_idle_source {
-            prepared_source
-        } else {
-            None
-        },
+        source,
+        prepared_source,
         keep_idle_source,
         backend_timing_source,
         has_rolled_classical_calls: kernel.has_rolled_classical_calls,
@@ -1936,8 +1993,7 @@ impl CompiledKernel {
         }
         Ok(ConcreteSchedule {
             module: Arc::new(module),
-            callback_source: None,
-            idle_source: None,
+            prepared_source: None,
             carriers: Some(Arc::clone(placed_carriers)),
             shot_qudits: self.specialized_shot_qudits(carriers),
         })
@@ -1979,8 +2035,7 @@ impl CompiledKernel {
         }
         Some(ConcreteSchedule {
             module: Arc::new(module),
-            callback_source: None,
-            idle_source: None,
+            prepared_source: None,
             carriers: None,
             shot_qudits: concrete.shot_qudits.clone(),
         })
@@ -2160,11 +2215,7 @@ impl CompiledKernel {
         if arguments.is_empty() && carriers.is_empty() {
             return Ok(Scheduled {
                 module: Arc::clone(&self.state.source),
-                callback_source: self.state.callback_source.clone(),
-                idle_source: idle::PreparedIdleSource::for_schedule(
-                    self.state.idle_source.as_ref(),
-                    &self.state.source,
-                ),
+                prepared_source: self.state.prepared_source.clone(),
                 carriers: None,
                 metrics: self.metrics,
                 schedule: self.state.schedule,
@@ -2302,18 +2353,18 @@ impl CompiledKernel {
                     Some(sites[at].1)
                 })
             })?;
+            let module = Arc::new(module);
+            let prepared_source = prepared_source.map(|prepared| {
+                PreparedScheduleSource::for_placement(
+                    prepared,
+                    &module,
+                    self.state.has_rolled_classical_calls,
+                    self.state.keep_idle_source,
+                )
+            });
             ConcreteSchedule {
-                module: Arc::new(module),
-                callback_source: if self.state.has_rolled_classical_calls {
-                    prepared_source.clone()
-                } else {
-                    None
-                },
-                idle_source: if self.state.keep_idle_source {
-                    prepared_source
-                } else {
-                    None
-                },
+                module,
+                prepared_source,
                 carriers: (!carriers.is_empty()).then(|| Arc::from(carriers)),
                 shot_qudits: self.specialized_shot_qudits(carriers),
             }
@@ -2350,11 +2401,7 @@ impl CompiledKernel {
     ) -> Scheduled {
         Scheduled {
             module: Arc::clone(&concrete.module),
-            callback_source: concrete.callback_source.clone(),
-            idle_source: idle::PreparedIdleSource::for_schedule(
-                concrete.idle_source.as_ref(),
-                &concrete.module,
-            ),
+            prepared_source: concrete.prepared_source.clone(),
             carriers: concrete.carriers.clone(),
             metrics: self.metrics,
             schedule: self.state.schedule,

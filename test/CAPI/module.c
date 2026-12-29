@@ -132,8 +132,10 @@ static void check_concurrent_builds(cqp_status (*acquire)(cqp_context *)) {
 }
 
 static void check_dense_cpu_simulation(void) {
-  const cqp_complex_f64 initial[] = {{1.0, 0.0}, {0}, {0}, {0}};
-  const cqp_complex_f64 hamiltonian[] = {{0}, {0.5, 0.0}, {0.5, 0.0}, {0}};
+  const cqp_complex_f64 initial[] = {
+      {1.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}};
+  const cqp_complex_f64 hamiltonian[] = {
+      {0.0, 0.0}, {0.5, 0.0}, {0.5, 0.0}, {0.0, 0.0}};
   const cqp_cpu_interval interval = {
       .kind = CQP_CPU_CONSTANT,
       .time_ns = 1.5707963267948966,
@@ -226,7 +228,7 @@ static void check_scheduled_cpu_simulation(void) {
   assert(tones.tones[0].qudit == 0 && tones.tones[0].frequency_hz == frequency);
   cqp_buffer_free(tones.storage);
 
-  cqp_complex_f64 ket[] = {{1.0, 0.0}, {0}};
+  cqp_complex_f64 ket[] = {{1.0, 0.0}, {0.0, 0.0}};
   double threshold = 0.25;
   uint64_t random = 42;
   assert(cqp_module_evolve_cpu_trajectory(module, &options, ket, 1, &threshold,
@@ -240,7 +242,7 @@ static void check_scheduled_cpu_simulation(void) {
   assert(threshold == 0.25 && random == 42);
 
   const double t1_ns = 40.0;
-  const cqp_complex_f64 ground[] = {{1.0, 0.0}, {0}};
+  const cqp_complex_f64 ground[] = {{1.0, 0.0}, {0.0, 0.0}};
   const cqp_span_complex_f64 initial = {ground, 2};
   options.t1_ns = (cqp_span_f64){&t1_ns, 1};
   cqp_cpu_first_jumps jumps = {0};
