@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-name: Isolate cached-binding code generation by cleanup commit
+name: Isolate the cached-binding code generation change
 
 on:
   push:
@@ -26,9 +26,11 @@ jobs:
     env:
       QUALIFIED: 257ce806f2e6d7b5c9498aa87649d24c72175762
       CLEANUP: 2264d222e31eb18d4a13131e192e6f77a54de1e3
-      SYSTEM: 37b0fea9cebfd335b0cf1935c76c38f049043c56
-      MACRO: 069b7497f04f89b4b9cf4e11b395984a12c7a4e2
-      RUNTIME: eeab200810ebbaf45fd901e4cbea762bc08afd93
+      HANDLE: 126c09ad57b5b28d87b766b7d071619adbd16239
+      DETAIL: 4e24ed71906fef8afbe1110c79dbff5edd1c1f3b
+      CONSTRUCTOR: 752c508553c87b8ad431b7e50e6cbaea86105493
+      READOUT: 434ac844bea5f3721275a2fd4d7b630bbbe84903
+      FIRST_LANE: 522a92535d1716421dd794831285a26994c14a25
       ARCHIVE_PRODUCT: 4c4818c8c3ed80b271ee1128135f1001a8969e84
       ARCHIVE_WORKFLOW: 9b97dda7ba041cd12d4ec8ec017d96acb5d95173
       ARCHIVE_RUN: '52429843140'
@@ -133,17 +135,18 @@ jobs:
             fi
           }
           measure qualified "$QUALIFIED" 1
-          measure system "$SYSTEM" 1
-          measure macro "$MACRO" 1
-          measure runtime "$RUNTIME" 1
-          measure cleanup "$CLEANUP" 1
+          measure handle "$HANDLE" 1
+          measure detail "$DETAIL" 1
+          measure constructor "$CONSTRUCTOR" 1
+          measure readout "$READOUT" 1
+          measure first-lane "$FIRST_LANE" 1
           python3 - "$result" <<'PY'
           from pathlib import Path
           import re
           import sys
 
           out = Path(sys.argv[1])
-          for variant in ('qualified', 'system', 'macro', 'runtime', 'cleanup'):
+          for variant in ('qualified', 'handle', 'detail', 'constructor', 'readout', 'first-lane'):
               profile = out / f'{variant}-1' / 'cached.out'
               ir = int(re.search(r'^summary: (\d+)', profile.read_text(), re.M)[1])
               assert 50_000 < ir < 100_000, ir
