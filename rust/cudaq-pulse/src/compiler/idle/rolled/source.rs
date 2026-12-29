@@ -540,8 +540,7 @@ impl SourceAttempt<'_, '_> {
         )?;
         let mut schedule = self.scheduled.clone();
         schedule.module = Arc::new(candidate);
-        schedule.callback_source = None;
-        schedule.idle_source = None;
+        schedule.prepared_source = None;
         schedule.loaded = None;
         schedule.clear_compiled_binding();
         if schedule.duration_cycles()? != self.duration

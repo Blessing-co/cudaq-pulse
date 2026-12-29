@@ -140,8 +140,10 @@ static void check_concurrent_builds(cqp_status (*acquire)(cqp_context *)) {
 }
 
 static void check_dense_cpu_simulation(void) {
-  const cqp_complex_f64 initial[] = {{1.0, 0.0}, {0}, {0}, {0}};
-  const cqp_complex_f64 hamiltonian[] = {{0}, {0.5, 0.0}, {0.5, 0.0}, {0}};
+  const cqp_complex_f64 initial[] = {
+      {1.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}};
+  const cqp_complex_f64 hamiltonian[] = {
+      {0.0, 0.0}, {0.5, 0.0}, {0.5, 0.0}, {0.0, 0.0}};
   const cqp_cpu_interval interval = {
       .size = sizeof(interval),
       .kind = CQP_CPU_CONSTANT,
@@ -235,7 +237,7 @@ static void check_scheduled_cpu_simulation(void) {
   assert(tones.tones[0].qudit == 0 && tones.tones[0].frequency_hz == frequency);
   cqp_buffer_free(tones.storage);
 
-  cqp_complex_f64 ket[] = {{1.0, 0.0}, {0}};
+  cqp_complex_f64 ket[] = {{1.0, 0.0}, {0.0, 0.0}};
   double threshold = 0.25;
   uint64_t random = 42;
   assert(cqp_module_evolve_cpu_trajectory(module, &options, ket, 1, &threshold,
@@ -249,7 +251,7 @@ static void check_scheduled_cpu_simulation(void) {
   assert(threshold == 0.25 && random == 42);
 
   const double t1_ns = 40.0;
-  const cqp_complex_f64 ground[] = {{1.0, 0.0}, {0}};
+  const cqp_complex_f64 ground[] = {{1.0, 0.0}, {0.0, 0.0}};
   const cqp_span_complex_f64 initial = {sizeof(initial), ground, 2};
   options.t1_ns = (cqp_span_f64){sizeof(cqp_span_f64), &t1_ns, 1};
   cqp_cpu_first_jumps jumps = {0};
@@ -1004,16 +1006,17 @@ static void check_simulation_stops(void) {
   depletion.size = sizeof(depletion);
   assert(cqp_module_classical_report(module, depletion, &classical) ==
          CQP_ERR_INVALID_VALUE);
+  assert(cqp_module_classical_report(module,
+                                     (cqp_span_f64){sizeof(depletion), NULL, 1},
+                                     &classical) == CQP_ERR_INVALID_VALUE);
   assert(cqp_module_classical_report(
-             module, (cqp_span_f64){sizeof(depletion), NULL, 1}, &classical) ==
-         CQP_ERR_INVALID_VALUE);
-  assert(cqp_module_classical_report(
-             module, (cqp_span_f64){sizeof(depletion), &invalid_depletion, SIZE_MAX},
+             module,
+             (cqp_span_f64){sizeof(depletion), &invalid_depletion, SIZE_MAX},
              &classical) == CQP_ERR_INVALID_VALUE);
   const double *unaligned = (const double *)((uintptr_t)&invalid_depletion + 1);
   assert(cqp_module_classical_report(
-             module, (cqp_span_f64){sizeof(depletion), unaligned, 1}, &classical) ==
-         CQP_ERR_INVALID_VALUE);
+             module, (cqp_span_f64){sizeof(depletion), unaligned, 1},
+             &classical) == CQP_ERR_INVALID_VALUE);
 
   cqp_expectation_stop_table expectations = {.size = sizeof(expectations)};
   assert(cqp_module_expectation_stops(module, &expectations) == CQP_OK);
@@ -1714,7 +1717,8 @@ static void check_loaded_names(void) {
   cqp_module_free(source);
 
   assert(calls.count == 2 && calls.names[0].length == 4 &&
-         strcmp(calls.names[0].data, "beta") == 0 && calls.names[1].length == 5 &&
+         strcmp(calls.names[0].data, "beta") == 0 &&
+         calls.names[1].length == 5 &&
          strcmp(calls.names[1].data, "alpha") == 0);
   assert(links.count == 2 && links.names[0].id == 2 && links.names[1].id == 10);
   assert(links.names[0].name.length == 4 &&
@@ -1982,11 +1986,11 @@ static void check_wire(void) {
   cqp_buffer_free(encoded);
 
   const cqp_wire_packet reply = {.size = sizeof(reply),
-                                .status = 7,
-                                .request_id = request.request_id,
-                                .timestamp = 23,
-                                .payload = payload.data,
-                                .payload_size = payload.size};
+                                 .status = 7,
+                                 .request_id = request.request_id,
+                                 .timestamp = 23,
+                                 .payload = payload.data,
+                                 .payload_size = payload.size};
   assert(cqp_wire_encode_response(&reply, &encoded) == CQP_OK);
   assert(cqp_wire_decode_request(encoded.data, encoded.size, NULL,
                                  &decoded.packet) == CQP_ERR_INVALID_VALUE);
@@ -2004,19 +2008,20 @@ static void check_wire(void) {
 
 static void check_classical_cost(void) {
   cqp_classical_cost_input input = {.size = sizeof(input),
-                                   .counts = {3},
-                                   .cycles = {7},
-                                   .stored_ops = 3,
-                                   .locals = 2,
-                                   .argument_bytes = 8,
-                                   .result_bytes = 4};
+                                    .counts = {3},
+                                    .cycles = {7},
+                                    .stored_ops = 3,
+                                    .locals = 2,
+                                    .argument_bytes = 8,
+                                    .result_bytes = 4};
   cqp_classical_cost_metrics metrics = {.size = sizeof(metrics)};
   assert(cqp_evaluate_classical_cost(&input, &metrics) == CQP_OK);
   assert(metrics.operations == 3 && !metrics.unrolled);
   assert(metrics.cycles_low == 21 && metrics.cycles_high == 0);
   assert(metrics.state_bytes_low == 28 && metrics.state_bytes_high == 0);
   input.has_loops = 2;
-  assert(cqp_evaluate_classical_cost(&input, &metrics) == CQP_ERR_INVALID_VALUE);
+  assert(cqp_evaluate_classical_cost(&input, &metrics) ==
+         CQP_ERR_INVALID_VALUE);
 }
 
 static void check_waveform_sample_offset(void) {

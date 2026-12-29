@@ -222,6 +222,7 @@ _CI = {
     "perf-gate": "python == 'true'",
     "perf-gate-base": "python == 'true'",
     "perf-gate-rust": "rust == 'true'",
+    "full-parity": "rust == 'true'",
     "test-free-threaded": "python == 'true'",
     "old-compilers": "native == 'true'",
     "test-docs": "docs == 'true'",
@@ -607,6 +608,7 @@ _ALL = (
     "perf-gate",
     "perf-gate-base",
     "perf-gate-rust",
+    "full-parity",
     "build-free-threaded",
     "test-free-threaded",
     "old-compilers",
@@ -635,7 +637,8 @@ _PYTHON_JOBS = (
     "native-equivalence-build",
     "native-equivalence",
 )
-_NATIVE_JOBS = (*_PYTHON_JOBS, "old-compilers", "rust", "perf-gate-rust")
+_RUST_JOBS = ("rust", "perf-gate-rust", "full-parity")
+_NATIVE_JOBS = (*_PYTHON_JOBS, "old-compilers", *_RUST_JOBS)
 _DOCS_JOBS = ("changes", "lint", "test-docs", "native-equivalence-build", "native-equivalence")
 
 
@@ -646,7 +649,8 @@ _DOCS_JOBS = ("changes", "lint", "test-docs", "native-equivalence-build", "nativ
         ("native", _results(_NATIVE_JOBS), True),
         ("python", _results(_PYTHON_JOBS), True),
         ("docs", _results(_DOCS_JOBS), True),
-        ("rust", _results(("changes", "lint", "rust", "perf-gate-rust")), True),
+        ("rust", _results(("changes", "lint", *_RUST_JOBS)), True),
+        ("rust", _results(("changes", "lint", "rust", "perf-gate-rust")), False),
         ("rust", _results(("changes", "lint", "rust")), False),
         ("rust", _results(("changes", "lint")), False),
         ("none", _results(("changes", "lint")), True),

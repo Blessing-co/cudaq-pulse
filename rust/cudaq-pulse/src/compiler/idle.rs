@@ -6,7 +6,7 @@ use std::{
     fmt,
     ops::Bound::Excluded,
     panic::Location,
-    sync::{Arc, Weak},
+    sync::Arc,
 };
 
 use cudaq_pulse_sys::packed_schema as packed;
@@ -75,27 +75,6 @@ pub(super) struct IdleRecording {
     words: Vec<i64>,
     sources: Vec<(usize, &'static Location<'static>)>,
     sites: IdleSources,
-}
-
-#[derive(Clone, Debug)]
-pub(super) struct PreparedIdleSource {
-    source: Arc<Module>,
-    placed: Weak<Module>,
-}
-
-impl PreparedIdleSource {
-    pub(super) fn for_schedule(source: Option<&Arc<Module>>, placed: &Arc<Module>) -> Option<Self> {
-        Some(Self {
-            source: source?.clone(),
-            placed: Arc::downgrade(placed),
-        })
-    }
-
-    // Only replace windows from the schedule this source originally built.
-    // Retiming and program windows swap the Arc, including on cloned schedules.
-    fn for_module(&self, placed: &Arc<Module>) -> Option<&Module> {
-        std::ptr::eq(self.placed.as_ptr(), Arc::as_ptr(placed)).then_some(self.source.as_ref())
-    }
 }
 
 #[derive(Debug)]
@@ -586,6 +565,7 @@ pub enum IdleWindowStatus {
     /// A synchronization starts the next iteration before the fill can be written.
     ToneChangesNextRound,
     /// The reshaped candidate exceeded the authored timing comparison limit.
+    #[doc = include_str!("../python_links/compiler/IdleWindowStatus/AuthoredTimingUncompared.md")]
     AuthoredTimingUncompared,
     /// Another carrier used by the fill is busy during part of the window.
     OtherCarrierBusy(i64),
@@ -969,7 +949,10 @@ enum Fill<'a> {
 
 impl Scheduled {
     fn prepared_idle_source(&self) -> Option<&Module> {
-        self.idle_source.as_ref()?.for_module(&self.module)
+        let source = self.prepared_source.as_deref()?;
+        let placed = source.idle_placement.as_ref()?;
+        // Retiming and program windows replace the schedule's module.
+        std::ptr::eq(placed.as_ptr(), Arc::as_ptr(&self.module)).then_some(&source.module)
     }
 
     /// Place independently recorded drive fills while preserving authored event times.
@@ -1393,7 +1376,7 @@ impl Scheduled {
         let module = self.module.insert_idle_fills(&inputs)?;
         let mut schedule = self.clone();
         schedule.module = Arc::new(module);
-        schedule.callback_source = None;
+        schedule.prepared_source = None;
         schedule.loaded = None;
         schedule.clear_compiled_binding();
         check_schedule(

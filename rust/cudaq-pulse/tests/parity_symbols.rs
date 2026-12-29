@@ -368,6 +368,7 @@ fn parity_value_symbols() {
     let _ = cudaq_pulse::compiler::IdleWindow::cycles;
     let _ = cudaq_pulse::compiler::IdleWindow::result;
     let _ = cudaq_pulse::compiler::IdleWindow::rounds;
+    let _ = cudaq_pulse::compiler::IdleWindowStatus::AuthoredTimingUncompared;
     let _ = cudaq_pulse::compiler::IdleWindowStatus::BranchAdjacent;
     let _ = cudaq_pulse::compiler::IdleWindowStatus::DriveLaneConflict;
     let _ = cudaq_pulse::compiler::IdleWindowStatus::EmptyFill;
