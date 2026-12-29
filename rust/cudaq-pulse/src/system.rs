@@ -1743,18 +1743,8 @@ impl QuantumSystem {
                 ))
             })
             .collect();
-        let (mut target, is_inline) = match &self.compile_data {
-            CompileData::Inline(spectrum) => {
-                let value = target::document(self, spectrum.get(self)?)?;
-                let bytes = serde_json::to_vec(&value).map_err(SystemError::Json)?;
-                let mut target = crate::Target::from_json(bytes).map_err(SystemError::Target)?;
-                target.set_system_name(&self.name);
-                target.set_unit_warning_carriers(
-                    self.qudits.values().map(|q| q.frequency.compiler_hz()),
-                );
-                target.set_system_readout_crosstalk(self.simulation_readout_crosstalk());
-                (target, true)
-            }
+        let spectrum = match &self.compile_data {
+            CompileData::Inline(spectrum) => spectrum.get(self)?,
             CompileData::Registered {
                 target,
                 write_reference,
@@ -1765,9 +1755,27 @@ impl QuantumSystem {
                 if !*write_reference {
                     target.set_system_format(self.system_format());
                 }
-                (target, false)
+                target.set_shot_system(self);
+                target.set_linear_drives(linear_drives);
+                target.set_line_components(line_components);
+                if !self.sites().is_empty() {
+                    target
+                        .set_move_sites(
+                            self.qudits
+                                .values()
+                                .filter_map(|qudit| qudit.site.map(|site| (qudit.index, site))),
+                        )
+                        .map_err(SystemError::Target)?;
+                }
+                return Ok(target);
             }
         };
+        let value = target::document(self, spectrum)?;
+        let bytes = serde_json::to_vec(&value).map_err(SystemError::Json)?;
+        let mut target = crate::Target::from_json(bytes).map_err(SystemError::Target)?;
+        target.set_system_name(&self.name);
+        target.set_unit_warning_carriers(self.qudits.values().map(|q| q.frequency.compiler_hz()));
+        target.set_system_readout_crosstalk(self.simulation_readout_crosstalk());
         target.set_shot_system(self);
         target.set_linear_drives(linear_drives);
         target.set_line_components(line_components);
@@ -1779,9 +1787,6 @@ impl QuantumSystem {
                         .filter_map(|qudit| qudit.site.map(|site| (qudit.index, site))),
                 )
                 .map_err(SystemError::Target)?;
-        }
-        if !is_inline {
-            return Ok(target);
         }
         for (index, (_, line)) in self.authored_move_lines().enumerate() {
             let index = i64::try_from(index).expect("move lines fit the target index");

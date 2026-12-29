@@ -393,7 +393,11 @@ impl Context {
             )
         };
         check_status(status)?;
-        Module::from_raw(raw, "build packed module")
+        let raw = ptr::NonNull::new(raw).ok_or(Error::InvalidNativeOutput {
+            operation: "build packed module",
+            reason: "missing module handle",
+        })?;
+        Ok(Module { raw })
     }
 }
 
