@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { rpc, scopedUrl } from "../../pulse/rpc";
 import { browserRuntime } from "../../pulse/runtimeMode";
@@ -221,11 +221,11 @@ function AnalysisPanel({ run, metric, point, slices, defaultAxis, onCalibrationC
 }
 
 function SweepResults({ run, runs, experimentMode, calibration = false, initialPoint, onPointSelect, onCalibrationChange }: ResultProps) {
-  const axes = sweepAxes(run);
-  const points = run?.results ?? [];
-  const metrics = getMetrics(points);
+  const axes = useMemo(() => sweepAxes(run), [run]);
+  const points = useMemo(() => run?.results ?? [], [run]);
+  const metrics = useMemo(() => getMetrics(points), [points]);
   const [chosenMetric, setMetric] = useState("");
-  const linked = points.find(point => point.index === initialPoint);
+  const linked = useMemo(() => points.find(point => point.index === initialPoint), [points, initialPoint]);
   const [localIndex, setLocalIndex] = useState<number | null>(linked?.index ?? null);
   const selectedIndex = onPointSelect ? linked?.index ?? null : localIndex;
   const setSelectedIndex = onPointSelect ?? setLocalIndex;
@@ -236,23 +236,24 @@ function SweepResults({ run, runs, experimentMode, calibration = false, initialP
   const [comparison, setComparison] = useState<Comparison | null>(null);
   const [compareError, setCompareError] = useState("");
   const metric = metrics.includes(chosenMetric) ? chosenMetric : metrics.includes("population") ? "population" : metrics[0] ?? "";
-  const candidates = runs.filter(other => other.id !== run?.id && other.action === "run" && other.status === "succeeded");
+  const candidates = useMemo(() => runs.filter(other => other.id !== run?.id && other.action === "run" && other.status === "succeeded"), [runs, run?.id]);
   const projectedX = axes.find(axis => axis.name === projection?.[0]);
   const projectedY = axes.find(axis => axis.name === projection?.[1]);
   const [baseX, baseY] = projectedX && projectedY ? [projectedX, projectedY] : axes;
   const [xAxis, yAxis] = transposed && baseY ? [baseY, baseX] : [baseX, baseY];
-  const plottedAxes = [xAxis, yAxis].filter((axis): axis is SweepAxis => Boolean(axis));
-  const fixedAxes = axes.filter(axis => axis !== xAxis && axis !== yAxis).map(axis => ({ axis, values: axisValues(axis, points) }))
-    .filter(({ values }) => values.length > 0);
-  const sliceValues = Object.fromEntries(fixedAxes.map(({ axis, values }) => {
+  const plottedAxes = useMemo(() => [xAxis, yAxis].filter((axis): axis is SweepAxis => Boolean(axis)), [xAxis, yAxis]);
+  const fixedAxes = useMemo(() => axes.filter(axis => axis !== xAxis && axis !== yAxis)
+    .map(axis => ({ axis, values: axisValues(axis, points) }))
+    .filter(({ values }) => values.length > 0), [axes, xAxis, yAxis, points]);
+  const sliceValues = useMemo(() => Object.fromEntries(fixedAxes.map(({ axis, values }) => {
     const value = slices[axis.name];
     return [axis.name, value !== undefined && values.includes(value) ? value : values[0]];
-  }));
-  const sliceKey = JSON.stringify(sliceValues);
-  const visible = matchingPoints(run, sliceValues);
-  const selectedPoint = visible.find(point => point.index === selectedIndex) ?? (visible.length === 1 ? visible[0] : null);
-  const values = metricValues(visible, metric, comparison);
-  const heatmap = buildHeatmap(xAxis, yAxis, visible, values);
+  })), [fixedAxes, slices]);
+  const sliceKey = useMemo(() => JSON.stringify(sliceValues), [sliceValues]);
+  const visible = useMemo(() => matchingPoints(run, sliceValues), [run, sliceValues]);
+  const selectedPoint = useMemo(() => visible.find(point => point.index === selectedIndex) ?? (visible.length === 1 ? visible[0] : null), [visible, selectedIndex]);
+  const values = useMemo(() => metricValues(visible, metric, comparison), [visible, metric, comparison]);
+  const heatmap = useMemo(() => buildHeatmap(xAxis, yAxis, visible, values), [xAxis, yAxis, visible, values]);
   const metricLabel = comparison ? "Δ " + metric : metric;
   const linkedReadout = Boolean(onPointSelect);
   useEffect(() => {
@@ -279,11 +280,11 @@ function SweepResults({ run, runs, experimentMode, calibration = false, initialP
     return () => { active = false; };
   }, [run?.id, run?.status, comparisonChoice]);
 
-  const pointChoices = visible.map(point => ({
+  const pointChoices = useMemo(() => visible.map(point => ({
     index: point.index,
     label: (point.index + 1) + " · " + plottedAxes.map(axis =>
       `${axis.label || axis.name} ${formatValue(displayPoint(point)[axis.name])}`).join(" / "),
-  }));
+  })), [visible, plottedAxes]);
   let result: ReactNode;
   if (!run || !points.length) {
     result = <p className="text-xs text-[var(--muted)]">{run ? run.error || "Waiting for recorded results."

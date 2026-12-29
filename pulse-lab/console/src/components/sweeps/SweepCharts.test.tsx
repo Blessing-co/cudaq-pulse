@@ -59,23 +59,31 @@ it("draws continuous colormaps with the origin at the bottom-left", () => {
 });
 
 it("repaints the selection overlay without rasterizing the sweep again", () => {
-  const raster = { setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn() };
+  const raster = { setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(), drawImage: vi.fn(), imageSmoothingEnabled: false, imageSmoothingQuality: "low" };
+  const buffer = {
+    createImageData: vi.fn((width: number, height: number) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) })),
+    putImageData: vi.fn(),
+  };
   const overlay = { ...raster, fillRect: vi.fn(), strokeRect: vi.fn(), setLineDash: vi.fn(), beginPath: vi.fn(),
     moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn() };
   const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
     if (this.getAttribute("aria-label") === "2D sweep heatmap") return raster as unknown as CanvasRenderingContext2D;
     if (this.getAttribute("aria-hidden") === "true") return overlay as unknown as CanvasRenderingContext2D;
+    if (!this.getAttribute("aria-label")) return buffer as unknown as CanvasRenderingContext2D;
     return null;
   } as typeof HTMLCanvasElement.prototype.getContext);
   try {
     render(<Heatmap {...projection} heatmapData={heatmap} selectedIndex={null} onSelect={vi.fn()} controls={null} valueLabel="population" />);
     const canvas = screen.getByRole("img", { name: "2D sweep heatmap" });
-    expect(raster.fillRect).toHaveBeenCalledTimes(6);
+    expect(buffer.putImageData).toHaveBeenCalledTimes(1);
+    expect(raster.drawImage).toHaveBeenCalledTimes(1);
     fireEvent.keyDown(canvas, { key: "ArrowLeft", shiftKey: true });
     expect(overlay.strokeRect).toHaveBeenCalledTimes(1);
-    expect(raster.fillRect).toHaveBeenCalledTimes(6);
+    expect(buffer.putImageData).toHaveBeenCalledTimes(1);
+    expect(raster.drawImage).toHaveBeenCalledTimes(1);
     fireEvent.change(screen.getByRole("combobox", { name: "Colormap" }), { target: { value: "Magma" } });
-    expect(raster.fillRect).toHaveBeenCalledTimes(12);
+    expect(buffer.putImageData).toHaveBeenCalledTimes(2);
+    expect(raster.drawImage).toHaveBeenCalledTimes(2);
   } finally {
     context.mockRestore();
   }

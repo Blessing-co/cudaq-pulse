@@ -32,6 +32,7 @@ type EngineJob = { request: EngineRequest } | { packed: PackedMlirInput } | { wa
 const runtimeBase = () => new URL(import.meta.env.BASE_URL, location.href).href;
 const workerIdleMs = 30_000;
 let idleWorker: { base: string; worker: Worker; timer: ReturnType<typeof setTimeout> } | undefined;
+const compiledModules = new Map<string, WebAssembly.Module>();
 
 function takeWorker(base: string) {
   if (idleWorker) {
@@ -84,7 +85,11 @@ async function runJob<T>(
     }
     function abort() { fail(signal.reason); }
     signal.addEventListener("abort", abort, { once: true });
-    worker.onmessage = ({ data }: MessageEvent<EngineResponse | { progress: number }>) => {
+    worker.onmessage = ({ data }: MessageEvent<EngineResponse | { progress: number } | { wasmModule: WebAssembly.Module }>) => {
+      if (data && "wasmModule" in data) {
+        if (data.wasmModule) compiledModules.set(base, data.wasmModule);
+        return;
+      }
       if (data && "progress" in data) { progress?.(data.progress); return; }
       if (!data?.ok) {
         const reason = typeof data?.error === "string" ? data.error : data?.error?.message;
@@ -103,7 +108,8 @@ async function runJob<T>(
     worker.onerror = event => fail(new Error(event.message || "The Pulse WebAssembly worker could not start."));
     worker.onmessageerror = () => fail(new Error("The Pulse WebAssembly worker returned an unreadable result."));
     try {
-      worker.postMessage({ base, ...job });
+      const wasmModule = compiledModules.get(base);
+      worker.postMessage(wasmModule ? { base, wasmModule, ...job } : { base, ...job });
     } catch (reason) {
       fail(reason);
     }
