@@ -24,7 +24,7 @@ jobs:
       run:
         shell: bash
     env:
-      CANDIDATE: b175d2696f382ce4749ed6b866ab2270ec390dac
+      CANDIDATE: 257ce806f2e6d7b5c9498aa87649d24c72175762
       REFERENCE: d74d7937c44e696716595a7a3f79ea1e3fc23ab1
       SMALL_TRIAL: f9e7f219718b800171e356d4daf81e883acf490b
       ARCHIVE_PRODUCT: 4c4818c8c3ed80b271ee1128135f1001a8969e84
@@ -114,6 +114,15 @@ jobs:
           "$cargo_bin/rustup" toolchain install "$version" --profile minimal --no-self-update \
             --component rustfmt --component clippy
           echo "$cargo_bin" >> "$GITHUB_PATH"
+      - name: Typecheck the exact Rust workspace before timing
+        working-directory: rust
+        env:
+          CUDAQ_PULSE_SYS_NO_LINK: "1"
+          CARGO_TARGET_DIR: ${{ runner.temp }}/candidate-typecheck
+        run: |
+          set -euo pipefail
+          git switch --detach "$CANDIDATE"
+          cargo check --locked --workspace --all-targets
       - name: Repeat all variants with the original build budgets
         run: |
           set -euo pipefail

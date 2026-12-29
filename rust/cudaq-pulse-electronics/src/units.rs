@@ -5,7 +5,6 @@
 
 use std::{borrow::Cow, cmp::Ordering, f64::consts::PI, fmt, ops::Neg};
 
-use crate::timing::limit_denominator;
 use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::{FromPrimitive, Signed, ToPrimitive, Zero};

@@ -16,6 +16,7 @@ use crate::{
         RolledSliding, rolled_shared_tone_violation, sliding_shared_tone_violation,
         waveform_samples,
     },
+    controller::waveform_memory_scope,
     export::LineRole,
     module::{
         TimedDetail,
@@ -41,8 +42,7 @@ impl Module {
     ) -> Result<ControllerLimitReport, Error> {
         let limits = configuration.as_dict();
         let max_frequencies = limits["max_frequencies_per_line"].as_u64();
-        let memory = (WaveformMemoryScope::from_value(&limits["waveform_memory"])
-            .unwrap_or_default()
+        let memory = (waveform_memory_scope(&limits["waveform_memory"]).unwrap_or_default()
             == WaveformMemoryScope::PerLine)
             .then(|| limits["waveform_memory_samples"].as_u64())
             .flatten();

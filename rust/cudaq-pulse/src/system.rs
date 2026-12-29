@@ -1491,7 +1491,7 @@ impl QuantumSystem {
         let controller = self.control_system.as_ref()?["controllers"].get(index)?;
         controller.get("waveform_memory").map_or(
             Some(crate::controller::WaveformMemoryScope::default()),
-            crate::controller::WaveformMemoryScope::from_value,
+            crate::controller::waveform_memory_scope,
         )
     }
 
