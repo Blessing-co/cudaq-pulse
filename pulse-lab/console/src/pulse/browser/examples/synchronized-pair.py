@@ -6,7 +6,10 @@ import cudaq_pulse as pulse
 
 @pulse.kernel(schedule="asap")
 def synchronized_pair(
-    left: pulse.Qudit, right: pulse.Qudit, detuning_hz: float = 1e6, phase_rad: float = 0.25
+    left: pulse.Qudit,
+    right: pulse.Qudit,
+    detuning_hz: float = 1e6,
+    phase_rad: float = 0.25,
 ):
     left_port = get_drive_line(left)
     right_port = get_drive_line(right)

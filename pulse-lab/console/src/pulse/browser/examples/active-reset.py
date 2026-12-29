@@ -6,7 +6,9 @@ import cudaq_pulse as pulse
 
 @pulse.kernel(schedule="asap")
 def active_reset(
-    q: pulse.Qudit, amplitude: float = 0.125, reset_amplitude: float = 0.39269908169872414
+    q: pulse.Qudit,
+    amplitude: float = 0.125,
+    reset_amplitude: float = 0.39269908169872414,
 ):
     drive_line = get_drive_line(q)
     readout_line = get_readout_line(q)

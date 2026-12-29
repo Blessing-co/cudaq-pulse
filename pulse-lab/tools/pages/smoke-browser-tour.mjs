@@ -3,14 +3,12 @@
 
 import assert from "node:assert/strict";
 
-export async function smokeBrowserTour({ url, openWorkspace, evaluate, until, page }) {
+export async function smokeBrowserTour({ url, openWorkspace, evaluate, until }) {
   const source = new URL(url);
   source.searchParams.set("workspace", "neutral-atoms");
   source.hash = "/";
-  await openWorkspace(source.href);
+  await openWorkspace(source.href, 'localStorage.removeItem("cudaq-pulse:workspace-tour:v1")');
   await until(() => evaluate('Boolean(document.querySelector(".pl-context"))'), "the Neutral Atoms workspace for the tour");
-  await evaluate('localStorage.removeItem("cudaq-pulse:workspace-tour:v1")');
-  await page("Page.reload");
 
   const click = (area, label) => until(() => evaluate(`(() => {
     const button = [...document.querySelectorAll(${JSON.stringify(area + " button")})]

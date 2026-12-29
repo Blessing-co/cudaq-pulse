@@ -225,10 +225,11 @@ try {
   // Each caller waits for its own readiness condition. Schedule navigation
   // after the CDP reply so the old document cannot retire the command mid-call.
   const navigate = target => evaluate(`setTimeout(() => location.assign(${JSON.stringify(target)}), 0)`);
-  const openWorkspace = async target => {
+  const openWorkspace = async (target, initialize) => {
     const { success } = await cdp("Target.closeTarget", { targetId: tab.targetId });
     assert(success, "Chrome could not close the previous workspace");
     tab = await openPage();
+    if (initialize) await page("Page.addScriptToEvaluateOnNewDocument", { source: initialize });
     const result = await page("Page.navigate", { url: target });
     assert(!result.errorText, result.errorText);
   };
@@ -286,8 +287,38 @@ try {
     "the initial automatic compilation");
   const sourcePane = ".pulse-compiler-source";
   const outputPane = "#compiler-output";
-  const codeLine = (pane, pattern) => `[...document.querySelectorAll(${JSON.stringify(pane + " .view-line")})].find(node =>
-    new RegExp(${JSON.stringify(pattern.source)}).test(node.textContent.replaceAll(String.fromCharCode(160), " ")))`;
+  function compilerEditor(pane) {
+    const root = document.querySelector(`${pane} .monaco-editor`);
+    for (let node = root; node; node = node.parentElement) {
+      const key = Object.keys(node).find(name => name.startsWith("__reactFiber$"));
+      for (let fiber = key && node[key]; fiber; fiber = fiber.return) {
+        for (let hook = fiber.memoizedState; hook && typeof hook === "object"; hook = hook.next) {
+          const editor = hook.memoizedState?.current;
+          if (editor?.getDomNode?.() === root) return editor;
+        }
+      }
+    }
+  }
+  const withCodeLine = (pane, pattern, check) => evaluate(`(() => {
+    const editor = (${compilerEditor})(${JSON.stringify(pane)});
+    const model = editor?.getModel();
+    if (!model) return false;
+    const pattern = new RegExp(${JSON.stringify(pattern.source)}, ${JSON.stringify(pattern.flags)});
+    const lines = model.getLinesContent();
+    const index = lines.findIndex(text => pattern.test(text));
+    if (index < 0) return false;
+    return (${check})(editor, model, index + 1);
+  })()`);
+  const codePointer = (pane, pattern) => until(() => withCodeLine(pane, pattern, (editor, model, lineNumber) => {
+    const column = model.getLineFirstNonWhitespaceColumn(lineNumber) || 1;
+    const pos = editor.getScrolledVisiblePosition({ lineNumber, column });
+    if (!pos) return false;
+    const bounds = editor.getDomNode().getBoundingClientRect();
+    const x = bounds.left + pos.left + 1, y = bounds.top + pos.top + pos.height / 2;
+    if (editor.getTargetAtClientPoint(x, y)?.position?.lineNumber === lineNumber) return { x, y };
+    editor.revealLineInCenterIfOutsideViewport(lineNumber);
+    return false;
+  }), `the ${pattern} line in ${pane}`);
   const pointer = (target, label) => until(() => evaluate(`(() => {
     const node = ${target};
     if (!node) return false;
@@ -302,24 +333,27 @@ try {
     await page("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", buttons: 1, clickCount: 1, ...point });
     await page("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", buttons: 0, clickCount: 1, ...point });
   }
-  const linkedCodeLine = (pane, pattern, decoration = ".pulse-code-link") => until(() => evaluate(`(() => {
-    const row = ${codeLine(pane, pattern)};
-    if (!row) return false;
-    const bounds = row.getBoundingClientRect();
-    const markers = [...document.querySelectorAll(${JSON.stringify(pane + " " + decoration)})];
-    return markers.length > 0 && markers.every(marker =>
-      Math.abs(marker.getBoundingClientRect().top - bounds.top) < bounds.height / 3);
-  })()`), `the matching ${pattern} line in ${pane}`);
+  const linkedCodeLine = (pane, pattern, decoration = "pulse-code-link") => until(() => withCodeLine(pane, pattern,
+    `(editor, model, lineNumber) => {
+      const decoration = ${JSON.stringify(decoration)};
+      const markers = model.getAllDecorations().filter(marker => marker.options.className === decoration);
+      return Boolean(editor.getDomNode().querySelector("." + decoration)) && markers.length > 0 &&
+        markers.every(marker => marker.range.startLineNumber === lineNumber && marker.range.endLineNumber === lineNumber);
+    }`), `the matching ${pattern} line in ${pane}`);
   async function hoverCodeLink(source, output) {
     for (const [from, fromLine, to, toLine] of [[sourcePane, source, outputPane, output], [outputPane, output, sourcePane, source]]) {
-      const origin = await pointer(codeLine(from, fromLine), `the ${fromLine} line in ${from}`);
+      const origin = await codePointer(from, fromLine);
       await movePointer(origin);
       await linkedCodeLine(to, toLine);
       await leavePanes();
     }
   }
   await hoverCodeLink(/\bpulse\.drive\b/, /\bpulse\.drive\b/);
-  console.log("Chrome verified automatic compilation and code highlighting in both directions.");
+  assert.deepEqual(await evaluate(`(${JSON.stringify([sourcePane, outputPane])}).map(pane => {
+    const { wordWrap, wordWrapColumn, wrappingIndent } = (${compilerEditor})(pane).getRawOptions();
+    return [wordWrap, wordWrapColumn, wrappingIndent];
+  })`), [["bounded", 81, "same"], ["bounded", 81, "same"]]);
+  console.log("Chrome verified automatic compilation, 81-column soft wrapping, and code highlighting in both directions.");
   await evaluate(`document.querySelector(${JSON.stringify(autoCompile)}).click()`);
   const sidebarGrip = '[aria-label="Resize workspace files"]';
   const sidebarWidth = () => evaluate('document.querySelector("#compiler-workspace-files")?.getBoundingClientRect().width');
@@ -1246,17 +1280,17 @@ try {
       ];
       for (const { source, output } of drives) await hoverCodeLink(source, output);
       const [first, second] = drives;
-      await clickPointer(await pointer(codeLine(sourcePane, first.source), "the first Cat drive in source"));
+      await clickPointer(await codePointer(sourcePane, first.source));
       await leavePanes();
       await linkedCodeLine(outputPane, first.output);
-      await clickPointer(await pointer(codeLine(outputPane, second.output), "the second Cat drive in scheduled output"));
+      await clickPointer(await codePointer(outputPane, second.output));
       await leavePanes();
       await linkedCodeLine(sourcePane, second.source);
       for (const [index, { source, output, start }] of drives.entries()) {
         const bar = `#compiler-output button[aria-label="Instruction ${index} drive on line 0 at ${start} ns for 48 ns"]`;
         await clickPointer(await pointer(`document.querySelector(${JSON.stringify(bar)})`, `Cat drive ${index + 1} in the Gantt chart`));
         await leavePanes();
-        await linkedCodeLine(outputPane, output, ".pl-mlir-link");
+        await linkedCodeLine(outputPane, output, "pl-mlir-link");
         await linkedCodeLine(sourcePane, source);
       }
       console.log("Chrome verified the exact two Cat drive lines from both editors and the schedule bars.");
@@ -1544,25 +1578,15 @@ try {
       assert.notEqual(original, draft);
       // Select the matched value by offset so reflowing a call or signature preserves the edit.
       await until(() => evaluate(`(() => {
-        const root = document.querySelector('.pulse-compiler-source .monaco-editor');
-        for (let node = root; node; node = node.parentElement) {
-          const key = Object.keys(node).find(name => name.startsWith('__reactFiber$'));
-          for (let fiber = key && node[key]; fiber; fiber = fiber.return) {
-            for (let hook = fiber.memoizedState; hook && typeof hook === 'object'; hook = hook.next) {
-              const editor = hook.memoizedState?.current;
-              if (!root || editor?.getDomNode?.() !== root) continue;
-              const model = editor.getModel();
-              if (model.getValue() !== ${JSON.stringify(original)}) return false;
-              const start = model.getPositionAt(${start});
-              const end = model.getPositionAt(${end});
-              editor.setSelection({ startLineNumber: start.lineNumber, endLineNumber: end.lineNumber,
-                startColumn: start.column, endColumn: end.column });
-              editor.focus();
-              return editor.hasTextFocus();
-            }
-          }
-        }
-        return false;
+        const editor = (${compilerEditor})(${JSON.stringify(sourcePane)});
+        const model = editor?.getModel();
+        if (!model || model.getValue() !== ${JSON.stringify(original)}) return false;
+        const start = model.getPositionAt(${start});
+        const end = model.getPositionAt(${end});
+        editor.setSelection({ startLineNumber: start.lineNumber, endLineNumber: end.lineNumber,
+          startColumn: start.column, endColumn: end.column });
+        editor.focus();
+        return editor.hasTextFocus();
       })()`), "the Python value selected in Monaco");
       await page("Input.insertText", { text: replacement });
       await until(() => evaluate('document.querySelector(".pulse-compiler-source")?.textContent.includes("Draft")'), "the edited Python draft");

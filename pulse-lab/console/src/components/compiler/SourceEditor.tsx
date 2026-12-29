@@ -5,6 +5,7 @@ import { toSource, useCircuitStore } from "../../stores/circuitStore";
 import type { SourceLanguage } from "../../stores/compilerStore";
 import type { editor } from "monaco-editor";
 import { monacoLanguage, configurePulseEditor } from "./mlirLanguage";
+import { compilerWordWrap } from "./editorOptions";
 import { browserRuntime } from "../../pulse/runtimeMode";
 import { monacoThemeFor } from "../../pulse/monacoTheme";
 
@@ -180,8 +181,7 @@ const SourceEditor = ({
                 renderLineHighlight: isReadOnly ? "none" : "line",
                 automaticLayout: true,
                 padding: { top: 8, bottom: 8 },
-                wordWrap: compact ? "on" : "off",
-                wrappingIndent: compact ? "none" : "same",
+                ...compilerWordWrap,
                 lineNumbersMinChars: compact ? 2 : 5,
                 lineDecorationsWidth: compact ? 8 : 10,
                 folding: !compact,
@@ -232,7 +232,11 @@ export function GateSourceEditor({ toggle, expanded, fontSize, compact }: { togg
         <Editor height="100%" path="gate-scratchpad" language={language} beforeMount={configurePulseEditor}
           value={synced ? generated : draft} onChange={(value) => { if (!synced) editDraft(value ?? ""); }}
           theme={monacoThemeFor(theme)}
-          options={{ automaticLayout: true, ariaLabel: "Gate source scratchpad", readOnly: synced, fontSize, lineHeight: 1.5, minimap: { enabled: false }, scrollBeyondLastLine: false, wordWrap: compact ? "on" : "off" }} />
+          options={{
+            automaticLayout: true, ariaLabel: "Gate source scratchpad", readOnly: synced, fontSize,
+            lineHeight: 1.5, minimap: { enabled: false }, scrollBeyondLastLine: false,
+            ...compilerWordWrap, lineNumbersMinChars: compact ? 2 : 5, lineDecorationsWidth: compact ? 8 : 10,
+          }} />
       </div>
     </div>
   );

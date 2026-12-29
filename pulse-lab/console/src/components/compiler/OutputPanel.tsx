@@ -5,6 +5,7 @@ import { useExperimentStore } from "../../stores/experimentStore";
 import { rpc, scopedUrl } from "../../pulse/rpc";
 import { browserRuntime } from "../../pulse/runtimeMode";
 import { configurePulseEditor } from "./mlirLanguage";
+import { compilerWordWrap } from "./editorOptions";
 import { uniqueMlirOperationLines, uniqueScheduledPythonLines } from "./mlirLineLinks";
 import { monacoThemeFor } from "../../pulse/monacoTheme";
 import { describeError, type Result, type Run } from "./pulseCompiler";
@@ -444,8 +445,7 @@ const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, se
             renderLineHighlight: "none",
             automaticLayout: true,
             padding: { top: 8, bottom: 8 },
-            wordWrap: compact ? "on" : "off",
-            wrappingIndent: compact ? "none" : "same",
+            ...compilerWordWrap,
             lineNumbersMinChars: compact ? 2 : 5,
             lineDecorationsWidth: compact ? 8 : 10,
             folding: !compact,

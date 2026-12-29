@@ -6,7 +6,10 @@ import cudaq_pulse as pulse
 
 @pulse.kernel(schedule="asap")
 def joint_feedback(
-    left: pulse.Qudit, right: pulse.Qudit, amplitude: float = 0.125, correction: float = 0.25
+    left: pulse.Qudit,
+    right: pulse.Qudit,
+    amplitude: float = 0.125,
+    correction: float = 0.25,
 ):
     left_drive = get_drive_line(left)
     right_drive = get_drive_line(right)
