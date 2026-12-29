@@ -296,14 +296,8 @@ def summarize(
             return "awaiting test output"
         return f"{len(coverage[kind])}/{len(opcodes)}"
 
-    docs = root / "docs"
-    blocks = Counter(
-        row["status"]
-        for page in sorted(docs.rglob("*.rst"))
-        if page.relative_to(docs).parts[0] not in {"api", "rust"}
-        and not page.relative_to(docs).parts[0].startswith("_")
-        for row in docs_tool["page_pairs"](root, page)
-    )
+    pairs = docs_tool["collect_pairs"](root)
+    blocks = Counter(row["status"] for row in pairs if not row.get("standalone"))
     examples = root / "examples"
     python_examples = sorted(examples.rglob("*.py"))
     targets = read(examples / "rust/Cargo.toml").get("example", [])
@@ -408,7 +402,7 @@ def summarize(
                 or checker["check_language_waiver"](name, row, approvals)
             ):
                 problems.append(f"E7: {name} needs a Display implementation or approved waiver")
-        if docs_tool["main"](["--root", str(root), "--check", "--strict"]):
+        if docs_tool["main"](["--root", str(root), "--check", "--strict"], pairs=pairs):
             problems.append("E8: documentation sources or generated snippets failed validation")
         problems.extend(
             f"E8: examples/{path} has no matching Rust example test target"

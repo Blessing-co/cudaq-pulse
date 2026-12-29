@@ -3,7 +3,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    env, fs, io,
+    env, fs,
     path::Path,
     process::Command,
 };
@@ -153,11 +153,8 @@ fn rust_snippets_match_the_documented_outputs() {
         .into_iter()
         .flat_map(|names| names.split(',').map(str::trim))
         .collect::<BTreeSet<_>>();
-    let paths = match fs::read_dir(package.join("expected")) {
-        Ok(paths) => paths,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return,
-        Err(error) => panic!("could not read expected Rust snippets: {error}"),
-    };
+    let paths = fs::read_dir(package.join("expected"))
+        .unwrap_or_else(|error| panic!("could not read expected Rust snippets: {error}"));
     let mut failures = Vec::new();
     for item in paths {
         let path = item.unwrap().path();
