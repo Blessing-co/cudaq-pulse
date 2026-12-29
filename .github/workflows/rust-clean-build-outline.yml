@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-name: Compare combined Rust leaf crates with the staged frontend
+name: Measure the controller codec split against matched Rust builds
 
 on:
   push:
@@ -27,6 +27,7 @@ jobs:
       BASE_SOURCE: f5dc0baf1fc98f8485bccac15d93b44c9d40b6c0
       COMBINED_SOURCE: 6bc6eb14e5411f288a26c7201da362a88b97a21a
       STACKED_SOURCE: 41e8200fbf9312b03d0fc1951b22badde38a7080
+      CODEC_SOURCE: fb2424d219b29a3180d8a3b7716328441eefa30c
       ARCHIVE_SOURCE: f44d5c1ebee32df0dbcc8c2233d3f7b3cd74c8df
       CUDAQ_PULSE_BUILD_DIR: ${{ github.workspace }}/build/dev
       LD_LIBRARY_PATH: ${{ github.workspace }}/build/dev/core/capi
@@ -45,10 +46,11 @@ jobs:
       - name: Verify the shared linker input and frozen build workload
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^2)" = "$STACKED_SOURCE"
+          test "$(git rev-parse HEAD^2)" = "$CODEC_SOURCE"
+          test "$(git rev-parse "$CODEC_SOURCE^")" = "$STACKED_SOURCE"
           test "$(git rev-parse "$COMBINED_SOURCE^")" = "$BASE_SOURCE"
           git merge-base --is-ancestor "$COMBINED_SOURCE" "$STACKED_SOURCE"
-          for source in "$BASE_SOURCE" "$COMBINED_SOURCE" "$STACKED_SOURCE"; do
+          for source in "$BASE_SOURCE" "$COMBINED_SOURCE" "$STACKED_SOURCE" "$CODEC_SOURCE"; do
             git diff --exit-code "$ARCHIVE_SOURCE" "$source" -- \
               core/capi cmake CMakeLists.txt CMakePresets.json rust/cudaq-pulse-sys/src/bindings.rs
             git diff --exit-code "$BASE_SOURCE" "$source" -- \
@@ -76,7 +78,7 @@ jobs:
               return [row for row in tomllib.loads(lock)["package"] if "source" in row]
 
           base = registry_packages(os.environ["BASE_SOURCE"])
-          for var in ("COMBINED_SOURCE", "STACKED_SOURCE"):
+          for var in ("COMBINED_SOURCE", "STACKED_SOURCE", "CODEC_SOURCE"):
               if registry_packages(os.environ[var]) != base:
                   raise SystemExit(f"{var} changes registry dependencies")
           PY
@@ -126,34 +128,37 @@ jobs:
           }
           measure base-1 "$BASE_SOURCE"
           measure stacked-1 "$STACKED_SOURCE"
+          measure codec-1 "$CODEC_SOURCE"
+          measure codec-2 "$CODEC_SOURCE"
           measure stacked-2 "$STACKED_SOURCE"
           measure base-2 "$BASE_SOURCE"
-      - name: Verify the combined public API, CPU tests, and Rustdoc
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: matched-controller-codec-rust-build-times
+          path: ${{ runner.temp }}/rust-build-times
+          if-no-files-found: error
+      - name: Verify controller bytes, public APIs, and rendered Rustdoc
         run: |
           set -euo pipefail
-          git switch --detach "$STACKED_SOURCE"
+          git switch --detach "$CODEC_SOURCE"
           (
             cd rust
             cargo fmt --all --check
-            cargo clippy --locked -p cudaq-pulse-electronics -p cudaq-pulse-spectra \
+            cargo clippy --locked -p cudaq-pulse-codec -p cudaq-pulse-electronics -p cudaq-pulse-spectra \
               -p cudaq-pulse --all-targets -- -D warnings
-            cargo test --locked -p cudaq-pulse --test electronics --test electronics_display \
-              --test units --test system_corpus --test idle_stagger --test parity_symbols
+            cargo test --locked -p cudaq-pulse --test export --test controller_unroll \
+              --test backend_validation --test backend_registry --test electronics \
+              --test controller_description --test error_kinds --test parity_symbols
             cargo check --locked -p cudaq-pulse --no-default-features
             RUSTDOCFLAGS="-D warnings -D missing-docs" \
               cargo doc --locked --no-deps -p cudaq-pulse --all-features
           )
           uv run --no-project python tools/check-rust-parity.py \
             --require-complete --rustdoc-dir rust/target/doc
-      - name: Apply unchanged limits to both combined samples
+      - name: Apply unchanged limits to both codec samples
         if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           result="$RUNNER_TEMP/rust-build-times"
-          test "$(cat "$result/stacked-1/gate.exit" "$result/stacked-2/gate.exit")" = $'0\n0'
-      - if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: matched-combined-rust-leaf-build-times
-          path: ${{ runner.temp }}/rust-build-times
-          if-no-files-found: error
+          test "$(cat "$result/codec-1/gate.exit" "$result/codec-2/gate.exit")" = $'0\n0'
