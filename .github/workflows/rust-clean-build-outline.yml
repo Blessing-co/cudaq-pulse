@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-name: Compare consolidated Rust user builds on one host
+name: Compare extracted Rust electronics user builds on one host
 
 on:
   push:
@@ -13,7 +13,7 @@ permissions:
 jobs:
   compare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     concurrency:
       group: pulse-rust-build-times-replay
       queue: max
@@ -24,10 +24,9 @@ jobs:
       run:
         shell: bash
     env:
-      ANCHOR_SOURCE: a8b2d8fc840aded25b13a3c208ece9b752a010ce
       BASE_SOURCE: f5dc0baf1fc98f8485bccac15d93b44c9d40b6c0
-      MARSHALLER_SOURCE: ce2fbf2c5a510f7ecb49f68ac2e3a8158e8bb2c4
       COMBINED_SOURCE: 6bc6eb14e5411f288a26c7201da362a88b97a21a
+      LEAF_SOURCE: e36140e361b42afc8a094327f3aa8e7a60bef876
       ARCHIVE_SOURCE: f44d5c1ebee32df0dbcc8c2233d3f7b3cd74c8df
       CUDAQ_PULSE_BUILD_DIR: ${{ github.workspace }}/build/dev
       LD_LIBRARY_PATH: ${{ github.workspace }}/build/dev/core/capi
@@ -46,16 +45,14 @@ jobs:
       - name: Verify the shared linker input and frozen build workload
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^2)" = "$MARSHALLER_SOURCE"
-          test "$(git rev-parse HEAD^3)" = "$COMBINED_SOURCE"
-          test "$(git rev-parse HEAD^4)" = "$ANCHOR_SOURCE"
-          test "$(git rev-parse "$MARSHALLER_SOURCE^")" = "$BASE_SOURCE"
+          test "$(git rev-parse HEAD^2)" = "$LEAF_SOURCE"
           test "$(git rev-parse "$COMBINED_SOURCE^")" = "$BASE_SOURCE"
-          for source in "$ANCHOR_SOURCE" "$BASE_SOURCE" "$MARSHALLER_SOURCE" "$COMBINED_SOURCE"; do
+          git merge-base --is-ancestor "$COMBINED_SOURCE" "$LEAF_SOURCE"
+          for source in "$BASE_SOURCE" "$COMBINED_SOURCE" "$LEAF_SOURCE"; do
             git diff --exit-code "$ARCHIVE_SOURCE" "$source" -- \
               core/capi cmake CMakeLists.txt CMakePresets.json rust/cudaq-pulse-sys/src/bindings.rs
             git diff --exit-code "$BASE_SOURCE" "$source" -- \
-              benchmarks/rust/build_times.py rust/rust-toolchain.toml rust/Cargo.lock \
+              benchmarks/rust/build_times.py rust/rust-toolchain.toml \
               rust/cudaq-pulse-bench/fixtures/target.json tests/parity/fixtures/load_width.mlir
           done
           test "$(cat "$RUNNER_TEMP/rust-build-libraries/cqp-cabi-commit")" = "$ARCHIVE_SOURCE"
@@ -65,6 +62,24 @@ jobs:
         with:
           version: "0.12.23"
           python-version: "3.12.15"
+      - name: Verify registry dependencies are identical
+        run: |
+          uv run --no-project python - <<'PY'
+          import os
+          import subprocess
+          import tomllib
+
+          def registry_packages(revision):
+              lock = subprocess.check_output(
+                  ["git", "show", f"{revision}:rust/Cargo.lock"], text=True
+              )
+              return [row for row in tomllib.loads(lock)["package"] if "source" in row]
+
+          base = registry_packages(os.environ["BASE_SOURCE"])
+          for var in ("COMBINED_SOURCE", "LEAF_SOURCE"):
+              if registry_packages(os.environ[var]) != base:
+                  raise SystemExit(f"{var} changes registry dependencies")
+          PY
       - name: Install the pinned Rust toolchain
         working-directory: rust
         run: |
@@ -89,7 +104,8 @@ jobs:
           cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
           version="$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' rust-toolchain.toml)"
           test -n "$version"
-          "$cargo_bin/rustup" toolchain install "$version" --profile minimal --no-self-update
+          "$cargo_bin/rustup" toolchain install "$version" --profile minimal --no-self-update \
+            --component rustfmt --component clippy
           echo "$cargo_bin" >> "$GITHUB_PATH"
       - name: Repeat all variants with the original build budgets
         run: |
@@ -106,25 +122,37 @@ jobs:
             test -s "$result/$label/summary.json"
             printf '%s\n' "$status" > "$result/$label/gate.exit"
           }
-          measure anchor-1 "$ANCHOR_SOURCE"
           measure base-1 "$BASE_SOURCE"
-          measure marshaller-1 "$MARSHALLER_SOURCE"
           measure combined-1 "$COMBINED_SOURCE"
+          measure leaf-1 "$LEAF_SOURCE"
+          measure leaf-2 "$LEAF_SOURCE"
           measure combined-2 "$COMBINED_SOURCE"
-          measure marshaller-2 "$MARSHALLER_SOURCE"
           measure base-2 "$BASE_SOURCE"
-          measure anchor-2 "$ANCHOR_SOURCE"
-          if [[ $(cat "$result/marshaller-1/gate.exit" "$result/marshaller-2/gate.exit") == $'0\n0' ]]; then
-            echo "Marshaller passes both captures" | tee -a "$GITHUB_STEP_SUMMARY"
-          elif [[ $(cat "$result/combined-1/gate.exit" "$result/combined-2/gate.exit") == $'0\n0' ]]; then
-            echo "Combined variant passes both captures" | tee -a "$GITHUB_STEP_SUMMARY"
-          else
-            echo "Neither variant passes both captures" | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
+      - name: Verify the published electronics API and Rustdoc paths
+        run: |
+          set -euo pipefail
+          git switch --detach "$LEAF_SOURCE"
+          (
+            cd rust
+            cargo fmt --all --check
+            cargo clippy --locked -p cudaq-pulse-electronics -p cudaq-pulse --all-targets -- -D warnings
+            cargo test --locked -p cudaq-pulse \
+              --test electronics --test electronics_display --test units --test parity_symbols
+            cargo check --locked -p cudaq-pulse --no-default-features
+            RUSTDOCFLAGS="-D warnings -D missing-docs" \
+              cargo doc --locked --no-deps -p cudaq-pulse --all-features
+          )
+          uv run --no-project python tools/check-rust-parity.py \
+            --require-complete --rustdoc-dir rust/target/doc
+      - name: Apply the unchanged build budgets to both leaf samples
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          result="$RUNNER_TEMP/rust-build-times"
+          test "$(cat "$result/leaf-1/gate.exit" "$result/leaf-2/gate.exit")" = $'0\n0'
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: matched-consolidated-rust-build-times
+          name: matched-electronics-leaf-build-times
           path: ${{ runner.temp }}/rust-build-times
           if-no-files-found: error
