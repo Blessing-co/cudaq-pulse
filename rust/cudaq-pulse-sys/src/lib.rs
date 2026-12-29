@@ -9,6 +9,10 @@ mod bindings;
 pub mod error_codes;
 pub mod packed_schema;
 
+/// Include timing segment numbers in the detailed controller walk.
+// Bindgen skips the C header's function-like UINT32_C spelling.
+pub const CQP_DETAIL_SEGMENTS: u32 = 1;
+
 #[cfg(not(feature = "count-ffi"))]
 pub use bindings::*;
 

@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# The measured native floors already exceed the 2.4× ceilings.
+# Each table records the owner's approval for that workload.
+
+[findings.small_compile.compile_drifting_nest]
+owner = "A.M. Santana"
+approved_on = 2026-12-28
+approval = "Accept the three documented ratio findings (Rust frontend staging review)"
+ci_run = "https://github.com/NVIDIA/cudaq-pulse/actions/runs/52421603838/job/162158889409"
+commit = "f5dc0baf1fc98f8485bccac15d93b44c9d40b6c0"
+rust_ir = 2246916.0
+python_ir = 3249434.6
+
+[findings.small_compile.compile_kept_requests]
+owner = "A.M. Santana"
+approved_on = 2026-12-28
+approval = "Accept the three documented ratio findings (Rust frontend staging review)"
+ci_run = "https://github.com/NVIDIA/cudaq-pulse/actions/runs/52421603838/job/162158889409"
+commit = "f5dc0baf1fc98f8485bccac15d93b44c9d40b6c0"
+rust_ir = 42467364.0
+python_ir = 43741366.0
+
+[findings.small_compile.compile_kept_retunes]
+owner = "A.M. Santana"
+approved_on = 2026-12-28
+approval = "Accept the three documented ratio findings (Rust frontend staging review)"
+ci_run = "https://github.com/NVIDIA/cudaq-pulse/actions/runs/52421603838/job/162158889409"
+commit = "f5dc0baf1fc98f8485bccac15d93b44c9d40b6c0"
+rust_ir = 1630906.6
+python_ir = 2691363.0

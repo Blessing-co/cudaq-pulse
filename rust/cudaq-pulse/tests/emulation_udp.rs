@@ -8,9 +8,12 @@ use std::{
 
 use cudaq_pulse::{
     Error,
-    classical::emulation::{Channel, UdpChannel, UdpHandler, serve_udp},
+    classical::emulation::{
+        CallTrace, Channel, EmulationResult, InProcess, UdpChannel, UdpHandler, serve_udp,
+    },
     export::ManifestFunction,
-    wire::{Field, Part, Request, Response, Schema, Value},
+    simulation::ClassicalHandler,
+    wire::{Field, Part, Request, Response, Schema, Value, dispatch_key},
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -21,6 +24,7 @@ const LOOPBACK: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::LOCA
 struct Reference {
     functions: Vec<ManifestFunction>,
     exchanges: Vec<Exchange>,
+    wall_times: Vec<WallTime>,
 }
 
 #[derive(Deserialize)]
@@ -29,6 +33,13 @@ struct Exchange {
     request: String,
     response: Option<String>,
     timed: bool,
+}
+
+#[derive(Deserialize)]
+struct WallTime {
+    call_counts: Vec<usize>,
+    wall_s: f64,
+    calls_per_second: Option<f64>,
 }
 
 fn reference() -> Reference {
@@ -45,16 +56,17 @@ fn bytes(hex: &str) -> Vec<u8> {
 #[test]
 fn server_matches_python_packets_and_releases_the_socket() {
     let reference = reference();
+    let one_bit_wait = |args: &[Value]| {
+        let [Value::U8(bits)] = args else {
+            panic!("expected syndrome bits")
+        };
+        if bits.as_slice() == [0] {
+            return Err(Error::ClassicalExecution("handler failed".into()));
+        }
+        Ok(vec![Value::F64(vec![400.0])])
+    };
     let handlers = [
-        UdpHandler::new("next_wait__1", |args| {
-            let [Value::U8(bits)] = args else {
-                panic!("expected syndrome bits")
-            };
-            if bits.as_slice() == [0] {
-                return Err(Error::ClassicalExecution("handler failed".into()));
-            }
-            Ok(vec![Value::F64(vec![400.0])])
-        }),
+        UdpHandler::new("next_wait__1", one_bit_wait),
         UdpHandler::new("next_wait", |args| {
             let [Value::U8(bits)] = args else {
                 panic!("expected syndrome bits")
@@ -93,24 +105,81 @@ fn server_matches_python_packets_and_releases_the_socket() {
         }
     }
 
-    let mut channel = UdpChannel::connect(address, 128, Duration::from_secs(2)).unwrap();
-    let exchange = &reference.exchanges[1];
-    let schema = Schema::new(&["bits:1"], &["f64"]).unwrap();
-    let reply = channel
-        .call(
-            &reference.functions[0],
-            &schema,
-            &bytes(&exchange.request),
-            &[],
-        )
+    let mut udp = UdpChannel::connect(address, 128, Duration::from_secs(2)).unwrap();
+    let function = &reference.functions[0];
+    let mut in_process = InProcess::new(&[ClassicalHandler {
+        function: &function.name,
+        handle: &one_bit_wait,
+    }])
+    .unwrap();
+    let exchange = reference
+        .exchanges
+        .iter()
+        .find(|exchange| exchange.case == "compiled_name")
         .unwrap();
-    assert_eq!(reply.bytes, bytes(exchange.response.as_deref().unwrap()));
-    assert!(reply.service_ns >= 0.0);
+    assert_ne!(function.dispatch_key, dispatch_key(&function.name).unwrap());
+    let request = bytes(&exchange.request);
+    let answer = bytes(exchange.response.as_deref().unwrap());
+    let schema = Schema::new(&["bits:1"], &["f64"]).unwrap();
+    for channel in [&mut in_process as &mut dyn Channel, &mut udp] {
+        let reply = channel.call(function, &schema, &request, &[]).unwrap();
+        assert_eq!(reply.bytes, answer);
+        assert!(reply.service_ns >= 0.0);
+    }
+    in_process.close();
+    in_process.close();
+    assert_eq!(
+        in_process
+            .call(function, &schema, &request, &[])
+            .unwrap()
+            .bytes,
+        answer
+    );
+    udp.close();
+    udp.close();
+    assert!(matches!(
+        udp.call(function, &schema, &request, &[]),
+        Err(Error::ClassicalExecution(reason)) if reason.ends_with("is closed")
+    ));
+    client.send(&request).unwrap();
+    let len = client.recv(&mut packet).unwrap();
+    assert_eq!(len, answer.len() + 12);
+    assert_eq!(&packet[..answer.len()], answer);
 
     server.stop().unwrap();
     assert!(!server.is_running());
     server.stop().unwrap();
     assert!(UdpSocket::bind(address).is_ok());
+}
+
+#[test]
+fn emulation_result_uses_the_shared_explicit_wall_times() {
+    let call = CallTrace {
+        function: "next_wait__1".into(),
+        submit_ns: 0.0,
+        latency_ns: 10.0,
+        budget_ns: 20.0,
+        in_time: true,
+        inputs: vec![Value::U8(vec![1])],
+        answer: vec![Value::F64(vec![400.0])],
+        waited: true,
+    };
+    for case in reference().wall_times {
+        let result = EmulationResult {
+            calls: case
+                .call_counts
+                .into_iter()
+                .map(|count| vec![call.clone(); count])
+                .collect(),
+            wall_s: case.wall_s,
+            ..Default::default()
+        };
+        assert_eq!(result.wall_s, case.wall_s);
+        assert_eq!(
+            result.calls_per_second(),
+            case.calls_per_second.unwrap_or(f64::INFINITY)
+        );
+    }
 }
 
 #[test]

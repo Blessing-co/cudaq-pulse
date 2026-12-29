@@ -43,7 +43,7 @@
     "pump_fill": {
       "abridged": false,
       "gpu": false,
-      "output": "1000 3000 filled by explicit pump and buffer drive\nC0 left alone: leakage 0.5326, coherence 0.410\nC0 pump_fill: leakage 0.0010, coherence 0.400"
+      "output": "1000 3000 filled by pump_on()\nC0 left alone: leakage 0.5326, coherence 0.410\nC0 pump_fill: leakage 0.0010, coherence 0.400"
     },
     "pump_tones": {
       "abridged": false,

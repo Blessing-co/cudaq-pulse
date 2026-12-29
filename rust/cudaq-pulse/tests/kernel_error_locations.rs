@@ -75,6 +75,6 @@ fn record_and_compile_error_locations_match_python() -> BuildResult<()> {
         .and_then(std::error::Error::source)
         .and_then(|error| error.downcast_ref::<NativeError>())
         .unwrap();
-    assert_eq!(native.error_code(), Some(ErrorCode::InvalidWaveform));
+    assert_eq!(native.error_code(), Some(ErrorCode::WrongArgument));
     Ok(())
 }

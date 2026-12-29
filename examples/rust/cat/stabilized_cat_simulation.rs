@@ -15,30 +15,6 @@ use cudaq_pulse::{
 };
 use cudaq_pulse_examples::ExampleResult;
 
-/// Find the single hold window where both the storage and buffer are free.
-pub fn hold_window(
-    program: &Scheduled,
-    pair: [i64; 2],
-    threshold: i64,
-) -> ExampleResult<Range<i64>> {
-    let [storage, buffer] = pair;
-    let idle = program.flat_idle_intervals(threshold, Some(&pair))?;
-    // The storage intervals account for the pump line. Check the buffer
-    // drive's availability over the same interval.
-    let mut windows = idle.iter().filter(|window| {
-        window.qudit == storage
-            && idle.iter().any(|other| {
-                other.qudit == buffer
-                    && other.start_cycles <= window.start_cycles
-                    && other.end_cycles >= window.end_cycles
-            })
-    });
-    match (windows.next(), windows.next()) {
-        (Some(window), None) => Ok(window.start_cycles..window.end_cycles),
-        _ => Err(invalid("the waiting Cat needs one idle window across both carriers").into()),
-    }
-}
-
 fn invalid(reason: &str) -> Error {
     Error::InvalidSimulationInput(reason.into())
 }

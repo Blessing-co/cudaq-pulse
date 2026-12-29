@@ -158,7 +158,7 @@ def pulses_of(programs, issued) -> list[dict]:
     """The pulses one outcome plays, from the instructions issued."""
     found = []
     for step in issued:
-        if not step.plays():
+        if not step.is_drive_or_acquire():
             continue
         program = programs[step.controller]
         op, channel, waveform, *rest = step.instruction.split()
@@ -461,7 +461,7 @@ def feedback(page) -> None:
     words = {}
     for pl in timeline.pulses:
         key = (pl.lane, round(pl.start_ns, 3))
-        words[key] = ("play if m0 is 1", "left") if pl.conditional else "acquire into m0"
+        words[key] = ("drive if m0 is 1", "left") if pl.conditional else "acquire into m0"
     forward = timeline.forwards[0]
     readout_end = forward.source[1]
     flip = forward.use[1]

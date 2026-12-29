@@ -1189,9 +1189,9 @@ public:
   /// Refuses the call of `name`, a function whose lines' delays are applied:
   /// which delays its schedule holds is not known.
   [[noreturn, gnu::cold, gnu::noinline]] static void
-  refusePlaced(const std::string &caller, const std::string &name) {
+  refusePlaced(llvm::StringRef caller, llvm::StringRef name) {
     throw std::invalid_argument(
-        "load: " + caller + " calls " + name +
+        "load: " + caller.str() + " calls " + name.str() +
         ", which is placed (its lines' delays applied); a function a call "
         "runs is timed, and load applies the control system's delays");
   }
@@ -1201,12 +1201,12 @@ public:
   /// `copies`, for calls the schedule passes placed, it may be one of their
   /// copies for lines with a delay, which is placed.
   static mlir::func::FuncOp calledFunction(mlir::SymbolTable &source,
-                                           const std::string &caller,
-                                           const std::string &name,
-                                           bool copies) {
+                                           llvm::StringRef caller,
+                                           llvm::StringRef name, bool copies) {
     auto callee = source.lookup<mlir::func::FuncOp>(name);
     if (!callee || callee.isDeclaration())
-      throw std::invalid_argument("load: " + caller + " calls " + name +
+      throw std::invalid_argument("load: " + caller.str() + " calls " +
+                                  name.str() +
                                   ", which the module does not define");
     pulse::ScheduleState state = pulse::scheduleStateOf(callee);
     if (state == pulse::ScheduleState::Placed &&
@@ -1214,13 +1214,14 @@ public:
       refusePlaced(caller, name);
     if (state != pulse::ScheduleState::Timed &&
         state != pulse::ScheduleState::Placed)
-      throw std::invalid_argument("load: " + caller + " calls " + name +
-                                  ", which is not scheduled");
+      throw std::invalid_argument("load: " + caller.str() + " calls " +
+                                  name.str() + ", which is not scheduled");
     if (!llvm::hasSingleElement(callee.getBody()))
-      throw std::invalid_argument("load: " + name + " has more than one block");
+      throw std::invalid_argument("load: " + name.str() +
+                                  " has more than one block");
     if (callee.getBody().front().empty() ||
         !mlir::isa<mlir::func::ReturnOp>(callee.getBody().front().back()))
-      throw std::invalid_argument("load: " + name +
+      throw std::invalid_argument("load: " + name.str() +
                                   " does not end in a return");
     refuseUnsupported(callee, /*called=*/true);
     return callee;
@@ -1250,12 +1251,14 @@ public:
           std::to_string(length.getInt()) + " cycles long");
   }
 
-  static void refuseUnplaced(pulse::CallOp call, const std::string &caller,
+  static void refuseUnplaced(pulse::CallOp call, llvm::StringRef caller,
                              bool called) {
-    std::string callee = call.getCallee().str();
+    auto callName = [&] {
+      return "load: " + caller.str() + " calls " + call.getCallee().str();
+    };
     if (!call.getStartCycles())
       throw std::invalid_argument(
-          "load: " + caller + " calls " + callee +
+          callName() +
           " without stating when it starts; a call in a loaded function "
           "states its start in cycles");
     // The range every timed operation of a loaded function is held to.
@@ -1265,12 +1268,12 @@ public:
         outside(static_cast<int64_t>(call.getDurationCycles().value_or(0))) ||
         llvm::any_of(call.getPeriodCycles(), outside))
       throw std::invalid_argument(
-          "load: " + caller + " calls " + callee +
+          callName() +
           " with a start, duration or period outside 0 to 2^50 cycles");
     size_t periods = call.getPeriodCycles().size();
     if (called && periods)
       throw std::invalid_argument(
-          "load: " + caller + " calls " + callee +
+          callName() +
           " with a period_cycles; a called function has no loop, and its "
           "calls take the periods of the call it is written for");
     size_t loops = 0;
@@ -1280,9 +1283,8 @@ public:
       loops += mlir::isa<mlir::scf::ForOp>(parent);
     if (periods != loops)
       throw std::invalid_argument(
-          "load: " + caller + " calls " + callee + " inside " +
-          std::to_string(loops) + " scf.for loop(s) and states " +
-          std::to_string(periods) +
+          callName() + " inside " + std::to_string(loops) +
+          " scf.for loop(s) and states " + std::to_string(periods) +
           " period(s); give period_cycles one period per scf.for around the "
           "call, outermost first (array<i64: outer, ..., inner>), and none "
           "outside a loop");
@@ -1308,17 +1310,17 @@ public:
     return around;
   }
   /// The calls of `first` nest deeper than a load follows.
-  [[noreturn]] static void refuseCallDepth(const std::string &first) {
-    throw std::invalid_argument("load: the calls of " + first +
+  [[noreturn]] static void refuseCallDepth(llvm::StringRef first) {
+    throw std::invalid_argument("load: the calls of " + first.str() +
                                 " nest deeper than " +
                                 std::to_string(kMostCallDepth));
   }
   /// Written out, the calls of `first` nest regions deeper than a loaded
   /// module may: the bound parseForeign holds the module to, for the
   /// function its calls make.
-  [[noreturn]] static void refuseNesting(const std::string &first) {
+  [[noreturn]] static void refuseNesting(llvm::StringRef first) {
     throw std::invalid_argument("load: written in its place, the calls of " +
-                                first + " nest regions deeper than " +
+                                first.str() + " nest regions deeper than " +
                                 std::to_string(kMostNesting) +
                                 "; write them with less nesting");
   }
@@ -1326,10 +1328,10 @@ public:
   /// being counted: one met again calls itself. A function counted before
   /// is not counted again, and is held to the same bounds from what was
   /// kept of it: how deep its calls go below it, and how deep they nest.
-  static Written writtenBy(mlir::SymbolTable &source, const std::string &caller,
-                           const std::string &name,
+  static Written writtenBy(mlir::SymbolTable &source, llvm::StringRef caller,
+                           llvm::StringRef name,
                            llvm::StringMap<Written> &known,
-                           llvm::SmallVectorImpl<std::string> &open,
+                           llvm::SmallVectorImpl<llvm::StringRef> &open,
                            bool copies) {
     auto found = known.find(name);
     if (found != known.end()) {
@@ -1338,7 +1340,7 @@ public:
       return found->second;
     }
     if (llvm::is_contained(open, name))
-      throw std::invalid_argument("load: " + name +
+      throw std::invalid_argument("load: " + name.str() +
                                   " calls a function that calls itself");
     if (open.size() > kMostCallDepth)
       refuseCallDepth(open.front());
@@ -1359,8 +1361,8 @@ public:
     });
     for (pulse::CallOp nested : nestedCalls) {
       refuseUnplaced(nested, name, /*called=*/true);
-      Written below = writtenBy(source, name, nested.getCallee().str(), known,
-                                open, copies);
+      Written below =
+          writtenBy(source, name, nested.getCallee(), known, open, copies);
       written.operations =
           std::min(written.operations + below.operations, kMostWritten + 1);
       written.calls = std::max(written.calls, below.calls + 1);
@@ -1438,9 +1440,9 @@ public:
       // passes give a call its function's length).
       if (!present)
         refuseShorter(call, source, entry);
-      llvm::SmallVector<std::string> open{entry};
-      Written below = writtenBy(symbols, entry, call.getCallee().str(), counts,
-                                open, present);
+      llvm::SmallVector<llvm::StringRef> open{entry};
+      Written below =
+          writtenBy(symbols, entry, call.getCallee(), counts, open, present);
       if (regionsAround(call) + below.nesting > kMostNesting - 2)
         refuseNesting(entry);
       written += below.operations;
@@ -1565,11 +1567,10 @@ public:
     return out;
   }
 
-  /// `source` (a module read() gave, which this takes and changes) loaded
-  /// as `entry`: see loader::function().
+  /// Load `entry` by copying just the program and declarations it needs.
   mlir::OwningOpRef<mlir::ModuleOp>
-  load_function(mlir::OwningOpRef<mlir::ModuleOp> source,
-                const std::string &entry, double clock_ghz, int64_t qudits,
+  load_function(mlir::ModuleOp source, const std::string &entry,
+                double clock_ghz, int64_t qudits,
                 const std::map<std::string, std::array<double, 3>> &latencies,
                 const std::map<std::string, int64_t> &keys,
                 const std::map<int64_t, int64_t> &devices,
@@ -1582,7 +1583,7 @@ public:
                                   " has no exact period in femtoseconds");
     // A module that states its clock must state the quantum system's: its
     // times are counted in that clock's cycles.
-    if (pulse::ControlSystemAttr stated = pulse::controlSystemOf(*source))
+    if (pulse::ControlSystemAttr stated = pulse::controlSystemOf(source))
       if (stated.getClockPeriodFsNumerator() !=
               controlSystem.getClockPeriodFsNumerator() ||
           stated.getClockPeriodFsDenominator() !=
@@ -1595,7 +1596,7 @@ public:
     // The entry is a function of the module's own symbol table, where the
     // functions it calls are found too.
     mlir::Operation *named = mlir::SymbolTable::lookupSymbolIn(
-        source->getOperation(), llvm::StringRef(entry));
+        source.getOperation(), llvm::StringRef(entry));
     if (!named)
       throw std::invalid_argument("load: the module has no function named " +
                                   entry);
@@ -1633,7 +1634,7 @@ public:
     }
     std::vector<std::string> names;
     if (!valued.empty() || !given.empty())
-      names = valueNames(*source, found, entry, valued, given);
+      names = valueNames(source, found, entry, valued, given);
     if (!llvm::hasSingleElement(found.getBody()))
       throw std::invalid_argument("load: " + entry +
                                   " has more than one block");
@@ -1647,16 +1648,19 @@ public:
     // The values that set a length are put in first, so that what is
     // checked and scheduled below counts with them: a loop's bounds among
     // them. The others stay arguments, named in the loaded module.
+    mlir::OwningOpRef<mlir::func::FuncOp> working(
+        mlir::cast<mlir::func::FuncOp>(found->clone()));
+    auto main = *working;
     mlir::ArrayAttr keptNames;
     bool putIn = false;
     if (!valued.empty())
-      keptNames = bindValues(*source, found, valued, names, given, putIn);
+      keptNames = bindValues(source, main, valued, names, given, putIn);
     if (putIn)
-      refuseRunTimeLengths(found, entry);
-    refuseUnsupported(found, /*called=*/false);
+      refuseRunTimeLengths(main, entry);
+    refuseUnsupported(main, /*called=*/false);
     // With a policy to schedule it by, the function is one that is not
     // scheduled, and its caller schedules what this returns.
-    pulse::ScheduleState state = pulse::scheduleStateOf(found);
+    pulse::ScheduleState state = pulse::scheduleStateOf(main);
     if (!schedule.empty() && state != pulse::ScheduleState::Unscheduled)
       throw std::invalid_argument(
           "load: " + entry + " is scheduled already and schedule=\"" +
@@ -1683,13 +1687,13 @@ public:
     module->getOperation()->setAttr(pulse::kControlSystemAttr, controlSystem);
     // A module that holds a coupling line says so, as its ops verify only
     // there.
-    if ((*source)->hasAttr(pulse::kCouplingLinesAttr))
+    if (source->hasAttr(pulse::kCouplingLinesAttr))
       module->getOperation()->setAttr(pulse::kCouplingLinesAttr,
                                       builder_.getUnitAttr());
     // The classical functions the program calls are stated by the module,
     // beside its functions; the links they travel on are the control
     // system's, written by the caller.
-    for (mlir::Operation &op : *source->getBody())
+    for (mlir::Operation &op : *source.getBody())
       if (auto stated = mlir::dyn_cast<classical::CallableOp>(op)) {
         if (stated.getSymName() == "main")
           throw std::invalid_argument(
@@ -1722,12 +1726,11 @@ public:
                             builder_.getI64IntegerAttr(device->second));
         module->push_back(callable);
       }
-    auto main = mlir::cast<mlir::func::FuncOp>(found->clone());
-    module->push_back(main);
+    module->push_back(working.release());
     // Only a call the loader writes out names the call a pulse came from
     // (pulse::expandCallsMarked): a pulse.from_call the module writes is
     // not read.
-    if ((*source)->hasAttr(pulse::kCouplingLinesAttr)) [[unlikely]] {
+    if (source->hasAttr(pulse::kCouplingLinesAttr)) [[unlikely]] {
       mlir::StringAttr fromCall;
       main.walk([&](pulse::DriveBasebandOp baseband) {
         if (!fromCall)
@@ -1740,13 +1743,13 @@ public:
     // its own: it is held to the range again.
     bool keepsCalls = false, wrote = false, written = false;
     if (!schedule.empty())
-      keepsCalls = keepCalled(*source, *module, main, entry);
+      keepsCalls = keepCalled(source, *module, main, entry);
     else if (putIn && holdsCall(main)) [[unlikely]]
       // As written, with values put in: the calls are kept until each runs
       // its function timed for the numbers it passes (below).
-      written = keepCalled(*source, *module, main, entry);
+      written = keepCalled(source, *module, main, entry);
     else
-      wrote = writeCalls(*source, *module, main, entry);
+      wrote = writeCalls(source, *module, main, entry);
     // A value a call passes on reaches the lengths of the operations it
     // wrote: they are folded too, and the marks of the values go.
     if (putIn)
@@ -1832,7 +1835,7 @@ public:
     // that tone follows are given again from the quantum system once the
     // function is bound (loader::placeCouplingLines): the module's are not
     // read.
-    const bool coupled = (*source)->hasAttr(pulse::kCouplingLinesAttr);
+    const bool coupled = source->hasAttr(pulse::kCouplingLinesAttr);
     main.walk([&](mlir::Operation *op) {
       if (op == main.getOperation())
         return;
@@ -3116,14 +3119,19 @@ std::vector<std::string> heldCalls(mlir::ModuleOp module) {
   return names;
 }
 
+mlir::OwningOpRef<mlir::ModuleOp> function(mlir::ModuleOp module,
+                                           const LoadFunctionInputs &input) {
+  mlir::MLIRContext *ctx = module->getContext();
+  return Loader(ctx).load_function(
+      module, input.entry, input.clockGHz, input.qudits, input.latencies,
+      input.dispatchKeys, input.linkIds, input.schedule, input.values,
+      input.copyCalledFunctions);
+}
+
 mlir::OwningOpRef<mlir::ModuleOp>
 function(mlir::OwningOpRef<mlir::ModuleOp> module,
          const LoadFunctionInputs &input) {
-  mlir::MLIRContext *ctx = module->getContext();
-  return Loader(ctx).load_function(
-      std::move(module), input.entry, input.clockGHz, input.qudits,
-      input.latencies, input.dispatchKeys, input.linkIds, input.schedule,
-      input.values, input.copyCalledFunctions);
+  return function(*module, input);
 }
 
 bool setsLength(mlir::Value value, mlir::ModuleOp module, bool widthOnly) {

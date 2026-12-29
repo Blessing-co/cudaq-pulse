@@ -301,10 +301,11 @@ Describe the two modules, and try them without a shared clock first:
 
    controllers[0]: the sync at 80 lines up the drive on line 0 with the pulses of controllers[1], but they land within 1 of its cycles of where they are meant to (1 without a shared reference_clock_ghz), more than its alignment_tolerance_cycles of 0; share a reference_clock_ghz between them, or raise its alignment_tolerance_cycles to 1
 
-The compiler refuses the program, and says why. The kernel's ``sync`` asks
-for the readout to start right when the drive ends. Two boxes without a
-shared clock each start within one cycle of where they should, and that is
-more than these controllers allow. The message gives both ways out.
+The compiler refuses the program. Both examples print the first alignment
+violation. The kernel's ``sync`` asks for the readout to start right when the
+drive ends. Two boxes without a shared clock each start within one cycle of
+where they should, and that is more than these controllers allow. The message
+gives both ways out.
 
 Take the first: lock both modules to the 10 MHz reference:
 

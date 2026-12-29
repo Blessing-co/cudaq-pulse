@@ -95,14 +95,6 @@ impl KernelBuilder<'_> {
             });
     }
 
-    /// Read the warnings captured so far in recording order.
-    pub fn unit_warnings(&self) -> &[UnitWarning] {
-        self.diagnostics
-            .as_ref()
-            .and_then(|state| state.unit.as_ref())
-            .map_or(&[], |checks| checks.warnings.as_slice())
-    }
-
     #[track_caller]
     pub(super) fn warn_duration(&mut self, op: &str, name: &str, duration: &Duration) {
         let Some(checks) = self
@@ -170,7 +162,7 @@ impl KernelBuilder<'_> {
             message: format!(
                 "{op}(): {number} is {what} of {}, far below the quantum system's carriers \
                  (the lowest is {}), so it is probably not in Hz; frequencies are in Hz, as \
-                 {number}e6 for {number} MHz",
+                 {number} * 1e6 for {number} MHz",
                 hz(value),
                 hz(checks.carrier_hz),
             ),

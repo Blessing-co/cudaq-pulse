@@ -18,7 +18,7 @@ def describe(link, controller_indices):
     }
 
 
-def main():
+def configuration_fixture():
     controller = Controller()
     explicit = Link(
         fixed_ns=6.5 * ns,
@@ -57,8 +57,12 @@ def main():
         "record": record,
         "errors": errors,
     }
+    return result
+
+
+def main():
     Path(__file__).with_name("classical_link_settings.json").write_text(
-        json.dumps(result, allow_nan=False, indent=2) + "\n"
+        json.dumps(configuration_fixture(), allow_nan=False, indent=2) + "\n"
     )
 
 

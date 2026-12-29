@@ -9,6 +9,18 @@ use std::{
 use super::{Target, TargetError, invalid};
 use crate::{Error, controller::MoveLine};
 
+/// A move output published by a controller in a compile target.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub struct MoveLineConfiguration<'a> {
+    /// Target-wide line index.
+    pub index: i64,
+    /// Name used to select the move output, when one is declared.
+    pub name: Option<&'a str>,
+    /// Timing and trajectory rules registered by the Rust host.
+    pub rule: Option<&'a MoveLine>,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct MotionSettings {
     positions: Vec<Vec<f64>>,
@@ -34,6 +46,35 @@ impl MotionSettings {
 }
 
 impl Target {
+    /// Move outputs for a controller, in the order published by the target.
+    ///
+    /// Use [`Self::set_move_line`] to supply a published line's host rules.
+    #[doc = include_str!("../python_links/Target/controller_move_lines.md")]
+    pub fn controller_move_lines(
+        &self,
+        controller: usize,
+    ) -> impl Iterator<Item = MoveLineConfiguration<'_>> {
+        self.data.document["move_lines"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(move |line| {
+                let owner = usize::try_from(line["controller"].as_u64()?).ok()?;
+                if owner != controller {
+                    return None;
+                }
+                let index = line["index"].as_i64().filter(|&index| index >= 0)?;
+                Some(MoveLineConfiguration {
+                    index,
+                    name: line["name"].as_str(),
+                    rule: self
+                        .motion
+                        .as_ref()
+                        .and_then(|motion| motion.lines.get(&index)),
+                })
+            })
+    }
+
     /// Specify the starting site of each movable carrier in an exported target.
     ///
     /// Targets built directly from a quantum system already know these sites.
@@ -88,8 +129,32 @@ impl Target {
     /// With an unnamed rule, the target must publish exactly one move line.
     pub fn set_move_line(&mut self, line: MoveLine) -> Result<(), TargetError> {
         let index = self.resolve_move_line(line.name()).map_err(invalid)?;
+        self.attach_move_rule(index, line)
+    }
+
+    pub(crate) fn attach_move_rule(
+        &mut self,
+        index: i64,
+        line: MoveLine,
+    ) -> Result<(), TargetError> {
         self.motion_settings()?.lines.insert(index, line);
         Ok(())
+    }
+
+    pub(super) fn same_move_rules(&self, other: &Self) -> bool {
+        let left = self.motion.as_ref().map(|motion| &motion.lines);
+        let right = other.motion.as_ref().map(|motion| &motion.lines);
+        match (left, right) {
+            (Some(left), Some(right)) => {
+                left.len() == right.len()
+                    && left
+                        .iter()
+                        .zip(right)
+                        .all(|((i, a), (j, b))| i == j && a.same_rules(b))
+            }
+            (Some(lines), None) | (None, Some(lines)) => lines.is_empty(),
+            (None, None) => true,
+        }
     }
 
     /// Look up the rules attached to the target's named or only move line.
@@ -125,11 +190,11 @@ impl Target {
             let positions: Vec<Vec<f64>> =
                 serde_json::from_value(self.data.document["sites"].clone())
                     .map_err(TargetError::Json)?;
-            let dimensions = positions.first().map_or(0, Vec::len);
-            if !matches!(dimensions, 2 | 3)
-                || positions
-                    .iter()
-                    .any(|p| p.len() != dimensions || p.iter().any(|value| !value.is_finite()))
+            if let Some(dimensions) = positions.first().map(Vec::len)
+                && (!matches!(dimensions, 2 | 3)
+                    || positions
+                        .iter()
+                        .any(|p| p.len() != dimensions || p.iter().any(|value| !value.is_finite())))
             {
                 return Err(invalid(
                     "motion requires finite sites in two or three dimensions",

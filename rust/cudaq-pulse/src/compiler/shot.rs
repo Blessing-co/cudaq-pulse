@@ -14,8 +14,12 @@ use serde_json::Value;
 
 use super::Scheduled;
 use crate::{
-    Error, EventKind, EventTable, Time, TimingBreak, controller::Shot, system::QuantumSystem,
-    units::limit_denominator,
+    Error, EventKind, EventTable, Time, TimingBreak,
+    controller::Shot,
+    simulation::SystemReadout,
+    system::QuantumSystem,
+    target::{SimulationCarrierDefaults, SimulationInteractions, SimulationTransitionDecay},
+    units::{limit_denominator, time_from_exact_nanoseconds},
 };
 
 /// Reset requested between successive shots.
@@ -73,8 +77,9 @@ pub struct ShotTiming {
 struct RelaxationQudit {
     label: String,
     t1_us: f64,
-    thermal_population: f64,
-    levels: usize,
+    simulation: SimulationCarrierDefaults,
+    transition_decay: Option<SimulationTransitionDecay>,
+    readout: Option<SystemReadout>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -83,6 +88,7 @@ pub(crate) struct ShotHardware {
     owners: BTreeMap<i64, usize>,
     depletion_ns: Vec<f64>,
     relaxation: BTreeMap<i64, RelaxationQudit>,
+    pub(crate) simulation_interactions: Option<SimulationInteractions>,
 }
 
 impl ShotHardware {
@@ -110,6 +116,7 @@ impl ShotHardware {
             owners,
             depletion_ns: depletion_ns.to_vec(),
             relaxation: BTreeMap::new(),
+            simulation_interactions: None,
         })
     }
 
@@ -117,6 +124,7 @@ impl ShotHardware {
         for (index, shot) in self.shots.iter_mut().enumerate() {
             *shot = system.controller_shot(index);
         }
+        self.simulation_interactions = Some(system.simulation_interactions());
         self.relaxation = system
             .qudits()
             .iter()
@@ -135,21 +143,45 @@ impl ShotHardware {
                     RelaxationQudit {
                         label: qudit.label.clone(),
                         t1_us,
-                        thermal_population: qudit.thermal_population,
-                        levels: system.model().levels_of(index),
+                        simulation: SimulationCarrierDefaults {
+                            levels: system.model().levels_of(index),
+                            thermal_population: qudit.thermal_population,
+                            t1_ns: qudit.t1_us.as_f64().map(|time| time * 1.0e3),
+                            t2_ns: qudit.t2_star_us.as_f64().map(|time| time * 1.0e3),
+                            t2_echo_ns: qudit.t2_echo_us.as_f64().map(|time| time * 1.0e3),
+                            bare_frequency_hz: qudit.frequency.compiler_hz(),
+                            anharmonicity_hz: qudit.anharmonicity_hz.unwrap_or_default(),
+                        },
+                        transition_decay: (qudit.t1_us.is_object() || qudit.t2_star_us.is_object())
+                            .then(|| SimulationTransitionDecay {
+                                t1: qudit.t1_us.clone(),
+                                ramsey: qudit.t2_star_us.clone(),
+                                echo: qudit.t2_echo_us.clone(),
+                            }),
+                        readout: SystemReadout::from_qudit(qudit),
                     },
                 )
             })
             .collect();
     }
 
-    pub(crate) fn simulation_defaults(&self, carrier: i64) -> Option<(usize, f64)> {
-        let qudit = self.relaxation.get(&carrier)?;
-        Some((qudit.levels, qudit.thermal_population))
+    pub(crate) fn simulation_defaults(&self, carrier: i64) -> Option<SimulationCarrierDefaults> {
+        Some(self.relaxation.get(&carrier)?.simulation)
+    }
+
+    pub(crate) fn simulation_transition_decay(
+        &self,
+        carrier: i64,
+    ) -> Option<&SimulationTransitionDecay> {
+        self.relaxation.get(&carrier)?.transition_decay.as_ref()
     }
 
     pub(crate) fn has_relaxation(&self) -> bool {
         !self.relaxation.is_empty()
+    }
+
+    pub(crate) fn simulation_readout(&self, carrier: i64) -> Option<&SystemReadout> {
+        self.relaxation.get(&carrier)?.readout.as_ref()
     }
 
     fn reset_time(&self, reset: &ShotReset, qudits: BTreeSet<i64>) -> Result<BigRational, Error> {
@@ -176,7 +208,7 @@ impl ShotHardware {
                         let name = label.map_or_else(|| format!("qudit {qudit}"), str::to_owned);
                         return Err(invalid(format!("{name} has no T1 for a relaxation reset")));
                     };
-                    let excited = 1.0 - model.thermal_population;
+                    let excited = 1.0 - model.simulation.thermal_population;
                     if excited > *residual {
                         longest = longest.max(model.t1_us * 1e3 * (excited / residual).ln());
                     }
@@ -222,7 +254,7 @@ impl Scheduled {
             (None, Some(_)) => program_gaps(Some(self.program_starts()), scheduled_end, shots)?,
             (starts, _) => program_gaps(starts, scheduled_end, shots)?,
         };
-        let Some(latest) = timing.latest_end_cycles(scheduled_end)? else {
+        let Some(latest) = timing.latest_end_from_scheduled_cycles(scheduled_end)? else {
             let point = timing
                 .breaks
                 .iter()
@@ -311,7 +343,7 @@ fn float_time(value: f64) -> Result<BigRational, Error> {
 }
 
 fn time(ns: BigRational) -> Result<Time, Error> {
-    Time::from_exact(ns).map_err(|error| invalid(error.to_string()))
+    time_from_exact_nanoseconds(ns).map_err(|error| invalid(error.to_string()))
 }
 
 fn count_rounds(rounds: impl IntoIterator<Item = i64>) -> Result<u64, Error> {
@@ -798,6 +830,7 @@ module {
         let target = system.target().unwrap();
         let options = LoadOptions::new("shot", target.clock_ghz(), 2);
         let inline = load(RETAINED_READOUTS.as_bytes(), &target, &[0, 1], &options).unwrap();
+        assert_eq!(inline.metrics().op_count, 2_000_001);
         let expected = inline.shot_timing(&ShotTimingOptions::default()).unwrap();
         assert_eq!(expected.readouts, 2_000_001);
         assert_eq!(expected.depletion.as_nanoseconds(), 400.0);
@@ -814,6 +847,11 @@ module {
         retained.module = Arc::new(raw);
         let events = retained.events(-1).unwrap();
         assert_eq!(events.layout, crate::EventLayout::Calls);
+        assert_eq!(events.root_operation_count(), 1_000_001);
+        assert_eq!(
+            retained.module.root_operation_count().unwrap(),
+            events.root_operation_count()
+        );
         let counts = readouts(&events, false).unwrap().counts;
         assert_eq!(counts.get(&(Some(0), 0)), Some(&1));
         assert_eq!(counts.get(&(Some(1), 1)), Some(&2_000_000));

@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Regenerate the checked-in Rust bindings to the CUDA-Q Pulse C ABI."""
+"""Regenerate the Rust C ABI bindings or check their native layouts."""
 
 from __future__ import annotations
 
 import argparse
+import difflib
+import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,6 +24,8 @@ HEADER = ROOT / "core/capi/include/cudaq-pulse-c/cudaq_pulse.h"
 BINDINGS = RUST / "cudaq-pulse-sys/src/bindings.rs"
 COUNTED = BINDINGS.with_name("counted.rs")
 BINDGEN_VERSION = "0.72.1"
+# Bindgen appends an underscore when a C field is a Rust keyword.
+C_FIELD_NAMES = {("cqp_detail_expression", "type_"): "type"}
 LICENSE = """\
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
@@ -33,6 +40,8 @@ def generate() -> str:
         raise ValueError(
             f"install bindgen with cargo install bindgen-cli --version {BINDGEN_VERSION} --locked"
         )
+    with (RUST / "Cargo.toml").open("rb") as manifest:
+        rust_target = tomllib.load(manifest)["workspace"]["package"]["rust-version"]
     bindings = subprocess.check_output(
         [
             bindgen,
@@ -47,7 +56,7 @@ def generate() -> str:
             "--no-doc-comments",
             "--no-layout-tests",
             "--rust-target",
-            "1.85",
+            rust_target,
             "--rust-edition",
             "2024",
             "--",
@@ -79,11 +88,230 @@ def counted_bindings(bindings: str) -> str:
     )
 
 
+def record_fields(bindings: str) -> dict[str, dict[str, str]]:
+    structs = re.findall(r"^pub struct (cqp_\w+) \{\n(.*?)^\}$", bindings, re.M | re.S)
+    layouts = {}
+    for name, body in structs:
+        # Bindgen emits zero-sized placeholders for incomplete C handle types.
+        if body.strip() == "_unused: [u8; 0],":
+            continue
+        fields = {
+            field: field_type.rstrip(",")
+            for field, field_type in re.findall(r"^    pub (\w+): ?([^\n]*)$", body, re.M)
+        }
+        if not fields:
+            raise ValueError(f"no public fields found for {name} in {BINDINGS.name}")
+        layouts[name] = fields
+    if not layouts:
+        raise ValueError(f"no concrete C ABI records found in {BINDINGS.name}")
+    return layouts
+
+
+def fixed_records(bindings: str, records: dict[str, dict[str, str]]) -> set[str]:
+    fixed = {name for name, fields in records.items() if next(iter(fields)) != "size"}
+    for record, fields in records.items():
+        for field, field_type in fields.items():
+            # The schedule option is a single separately sized record, not a row.
+            if (record, field) == ("cqp_kernel_definition_options", "schedule"):
+                continue
+            field_type = field_type.removeprefix("*const ").removeprefix("*mut ")
+            array = re.fullmatch(r"\[(cqp_\w+);[^\]]+\]", field_type)
+            if array:
+                field_type = array[1]
+            if field_type in records:
+                fixed.add(field_type)
+    for args, result in re.findall(
+        r"pub fn cqp_\w+\((.*?)\)\s*(?:->\s*(cqp_\w+))?\s*;", bindings, re.S
+    ):
+        fixed.update(name for name in re.findall(r"\w+: (cqp_\w+)", args) if name in records)
+        fixed.update(
+            name
+            for name in re.findall(r"\w+: \*(?:const|mut) (cqp_\w+),\s*\w+: usize\b", args)
+            if name in records
+        )
+        if result in records:
+            fixed.add(result)
+    return fixed
+
+
+def native_c_layout(source: str, include: Path, work: Path, label: str) -> str:
+    c_file, probe = work / f"{label}.c", work / label
+    c_file.write_text(source, encoding="utf-8")
+    subprocess.run(
+        [
+            *shlex.split(os.environ.get("CC") or "cc"),
+            "-std=c11",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-pedantic",
+            "-I",
+            str(include),
+            str(c_file),
+            "-o",
+            str(probe),
+        ],
+        check=True,
+    )
+    return subprocess.check_output([str(probe)], text=True)
+
+
+def compare_stable_layouts(
+    baseline: str, current: str, records: dict[str, dict[str, str]], fixed: set[str]
+) -> None:
+    def rows(report: str) -> dict[str, dict[str, int]]:
+        return {
+            name: {key: int(value) for key, value in (field.split("=") for field in values)}
+            for name, *values in (line.split() for line in report.splitlines())
+        }
+
+    before, after = rows(baseline), rows(current)
+    for record, fields in records.items():
+        old = before[record]
+        new = after.get(record)
+        if new is None or new["align"] != old["align"] or new["size"] < old["size"]:
+            raise ValueError(f"stable record {record} was removed, realigned, or shrunk")
+        for field in fields:
+            name = f"{record}.{field}"
+            if before[name] != after.get(name):
+                raise ValueError(f"stable field {name} changed layout")
+        added = [row for row in after if row.startswith(f"{record}.") and row not in before]
+        if record in fixed and (old != new or added):
+            raise ValueError(f"fixed ABI record {record} changed its layout")
+        if any(after[row]["offset"] < old["size"] for row in added):
+            raise ValueError(f"new fields of {record} overlap the released prefix")
+
+
+def check_stable_baseline(baseline: str, current: str, work: Path) -> None:
+    def major(header: str) -> int:
+        match = re.search(r"^#define CQP_ABI_MAJOR (\d+)$", header, re.M)
+        if not match:
+            raise ValueError("CQP_ABI_MAJOR is missing from the public header")
+        return int(match[1])
+
+    target_major = major(HEADER.read_text(encoding="utf-8"))
+    if not target_major:
+        return
+    commit = subprocess.check_output(
+        ["git", "rev-parse", "--verify", "--end-of-options", f"{baseline}^{{commit}}"],
+        cwd=ROOT,
+        text=True,
+    ).strip()
+
+    def at_baseline(path: str) -> str:
+        return subprocess.check_output(["git", "show", f"{commit}:{path}"], cwd=ROOT, text=True)
+
+    if major(at_baseline(str(HEADER.relative_to(ROOT)))) != target_major:
+        print("Skipped stable layout comparison across C ABI majors")
+        return
+    include = work / "baseline-include"
+    headers = subprocess.check_output(
+        ["git", "ls-tree", "-r", "--name-only", commit, "--", "core/capi/include"],
+        cwd=ROOT,
+        text=True,
+    ).splitlines()
+    for path in headers:
+        destination = include / Path(path).relative_to("core/capi/include")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(at_baseline(path), encoding="utf-8")
+    bindings = at_baseline(str(BINDINGS.relative_to(ROOT)))
+    records = record_fields(bindings)
+    fixed = fixed_records(bindings, records)
+    c_source, _ = layout_sources(records)
+    old = native_c_layout(c_source, include, work, "baseline-layout")
+    compare_stable_layouts(old, current, records, fixed)
+    print(f"Preserved {len(fixed)} fixed layouts and {len(records) - len(fixed)} stable prefixes")
+
+
+def layout_sources(layouts: dict[str, dict[str, str]]) -> tuple[str, str]:
+    c = [
+        "#include <cudaq-pulse-c/cudaq_pulse.h>",
+        "#include <stddef.h>",
+        "#include <stdio.h>",
+        "int main(void) {",
+    ]
+    rust = [
+        "#[allow(dead_code, non_camel_case_types, non_snake_case, non_upper_case_globals)]",
+        f"#[path = {json.dumps(str(BINDINGS), ensure_ascii=False)}]",
+        "mod bindings;",
+        "use std::mem::{align_of, offset_of, size_of};",
+        "fn field_size<S, T>(_: fn(&S) -> &T) -> usize { size_of::<T>() }",
+        "fn main() {",
+    ]
+    for name, fields in layouts.items():
+        c.append(f'  printf("{name} size=%zu align=%zu\\n", sizeof({name}), _Alignof({name}));')
+        rust.append(
+            f'    println!("{name} size={{}} align={{}}", '
+            f"size_of::<bindings::{name}>(), align_of::<bindings::{name}>());"
+        )
+        for field in fields:
+            c_field = C_FIELD_NAMES.get((name, field), field)
+            c.append(
+                f'  printf("{name}.{field} offset=%zu size=%zu\\n", '
+                f"offsetof({name}, {c_field}), sizeof((({name} *)0)->{c_field}));"
+            )
+            rust.append(
+                f'    println!("{name}.{field} offset={{}} size={{}}", '
+                f"offset_of!(bindings::{name}, {field}), "
+                f"field_size(|value: &bindings::{name}| &value.{field}));"
+            )
+    c.extend(("  return 0;", "}"))
+    rust.append("}")
+    return "\n".join(c) + "\n", "\n".join(rust) + "\n"
+
+
+def check_layouts(baseline: str | None = None) -> None:
+    layouts = record_fields(BINDINGS.read_text(encoding="utf-8"))
+    c_source, rust_source = layout_sources(layouts)
+    with tempfile.TemporaryDirectory(prefix="cqp-abi-layout-") as work:
+        temp = Path(work)
+        rust_file = temp / "layout.rs"
+        rust_file.write_text(rust_source, encoding="utf-8")
+        rust_probe = temp / "layout-rust"
+        c_layout = native_c_layout(c_source, HEADER.parent.parent, temp, "layout-c")
+        subprocess.run(
+            [
+                os.environ.get("RUSTC") or "rustc",
+                "--edition=2024",
+                "-Dwarnings",
+                str(rust_file),
+                "-o",
+                str(rust_probe),
+            ],
+            cwd=RUST,
+            check=True,
+        )
+        rust_layout = subprocess.check_output([str(rust_probe)], text=True)
+        if c_layout != rust_layout:
+            diff = difflib.unified_diff(
+                c_layout.splitlines(keepends=True),
+                rust_layout.splitlines(keepends=True),
+                fromfile="C compiler",
+                tofile="Rust bindings",
+            )
+            raise ValueError("ABI layouts differ\n" + "".join(diff))
+        if baseline:
+            check_stable_baseline(baseline, c_layout, temp)
+    print(f"Compared {len(layouts)} C ABI structs and {sum(map(len, layouts.values()))} fields")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="compare without rewriting the file")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="compare without rewriting the file")
+    mode.add_argument(
+        "--check-layouts",
+        action="store_true",
+        help="compare checked-in Rust layouts with native C compiler layouts",
+    )
+    parser.add_argument("--baseline", help="compare against the layouts at this stable ABI Git ref")
     args = parser.parse_args()
+    if args.baseline and not args.check_layouts:
+        parser.error("--baseline requires --check-layouts")
     try:
+        if args.check_layouts:
+            check_layouts(args.baseline)
+            return 0
         bindings = generate()
         for path, expected in ((BINDINGS, bindings), (COUNTED, counted_bindings(bindings))):
             if not args.check:

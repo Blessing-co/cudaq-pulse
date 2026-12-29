@@ -1,0 +1,108 @@
+{
+  "acceptance": 1.0,
+  "answers": [
+    1,
+    2
+  ],
+  "branches": [
+    [
+      [
+        1,
+        1
+      ],
+      0.9999999999999997
+    ]
+  ],
+  "calls": [
+    {
+      "answer": 1,
+      "compiled_name": "inspect_bits__1",
+      "function": "inspect_bits",
+      "in_time": true,
+      "inputs": [
+        [
+          1
+        ]
+      ],
+      "start_ns": 16.0
+    },
+    {
+      "answer": 2,
+      "compiled_name": "inspect_bits__2",
+      "function": "inspect_bits",
+      "in_time": true,
+      "inputs": [
+        [
+          1,
+          1
+        ]
+      ],
+      "start_ns": 32.0
+    }
+  ],
+  "density": [
+    [
+      0.9999999999999997,
+      0.0
+    ],
+    [
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.0
+    ]
+  ],
+  "dims": [
+    2
+  ],
+  "measurements": [
+    [
+      0,
+      [],
+      0,
+      0.0,
+      16.0
+    ],
+    [
+      1,
+      [],
+      0,
+      16.0,
+      32.0
+    ]
+  ],
+  "missing": "this branch made no call to 'missing'; it called 'inspect_bits'",
+  "qudits": [
+    0
+  ],
+  "records": [
+    [
+      1,
+      1
+    ],
+    [
+      1,
+      1
+    ]
+  ],
+  "times_ns": [
+    0.0,
+    52.5
+  ],
+  "true_records": [
+    [
+      0,
+      0
+    ],
+    [
+      0,
+      0
+    ]
+  ]
+}

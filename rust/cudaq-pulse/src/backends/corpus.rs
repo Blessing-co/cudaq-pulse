@@ -463,7 +463,9 @@ impl<B: Backend> CorpusCheck<'_, B> {
             Err(error) if error.kind() == ErrorKind::ControllerLimit => {
                 let violation = match &error {
                     CompileError::Native {
-                        error: crate::Error::ControllerLimit { violations },
+                        error:
+                            crate::Error::ControllerLimit { violations }
+                            | crate::Error::ControlSystemLimit { violations },
                         ..
                     } => violations
                         .first()

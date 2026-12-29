@@ -4,7 +4,18 @@
 # Keys are qualified Python names. Values record the owner's approval.
 # The parity ledger holds the Rust alternative and its test.
 [approved]
+"cudaq_pulse.classical.ClassicalDecorator" = "Full-parity plan §5.2, Python classical decorator protocol"
+"cudaq_pulse._editor_setup._NoTomlHeaderError" = "Full-parity plan §5.2, Python editor setup"
 "cudaq_pulse.compiler.UnsupportedInterpreterError" = "Full-parity plan §5.2, interpreter-specific tracing"
 "cudaq_pulse.compiler.UnsupportedInterpreterError.location" = "Full-parity plan §5.2, interpreter-specific tracing"
 "cudaq_pulse.compiler.UnsupportedInterpreterError.problems" = "Full-parity plan §5.2, interpreter-specific tracing"
+"cudaq_pulse.electronics.Component" = "Full-parity plan §5.2, Python class-attribute component declarations"
 "cudaq_pulse.kernel._bytecode_normalize.UnsupportedInterpreterError" = "Full-parity plan §5.2, interpreter-specific tracing"
+"cudaq_pulse.mypy_plugin.CudaqPulsePlugin" = "Full-parity plan §5.2, Python type-checker tooling"
+"cudaq_pulse.mypy_plugin.CudaqPulsePlugin.options" = "Full-parity plan §5.2, Python type-checker tooling"
+"cudaq_pulse.mypy_plugin.plugin" = "Full-parity plan §5.2, Python type-checker tooling"
+"cudaq_pulse.mypy_plugin.plugin.version" = "Full-parity plan §5.2, Python type-checker tooling"
+"cudaq_pulse.mypy_plugin.CudaqPulsePlugin.get_additional_deps" = "Full-parity plan §5.2, Python type-checker tooling"
+"cudaq_pulse.mypy_plugin.CudaqPulsePlugin.get_additional_deps.file" = "Full-parity plan §5.2, Python type-checker tooling"
+"cudaq_pulse.mypy_plugin.CudaqPulsePlugin.report_config_data" = "Full-parity plan §5.2, Python type-checker tooling"
+"cudaq_pulse.mypy_plugin.CudaqPulsePlugin.report_config_data.ctx" = "Full-parity plan §5.2, Python type-checker tooling"

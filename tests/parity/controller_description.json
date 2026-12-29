@@ -1,0 +1,140 @@
+{
+  "installed": {
+    "clock_ghz": null,
+    "cycles_per_timestep": 1,
+    "instruction_cycles": 1,
+    "min_idle_cycles": 0,
+    "sample_rate_ghz": null,
+    "waveform_memory_samples": 1048576,
+    "max_frequencies_per_line": 16,
+    "detectors": {},
+    "detector_recovery_cycles": 0,
+    "feedback_latency_cycles": 0,
+    "max_pulses": null,
+    "max_fine_delay_ns": 0.0,
+    "alignment_tolerance_cycles": 0,
+    "supports_timeouts": true,
+    "drive_lines": [],
+    "readout_lines": [],
+    "clock_skew_cycles": 0,
+    "supports": [
+      "play",
+      "readout",
+      "wait",
+      "sync",
+      "call",
+      "answer",
+      "branch",
+      "runtime_frequency",
+      "runtime_phase",
+      "forward_outcome",
+      "loop"
+    ],
+    "backend": null,
+    "model": "reference.controller",
+    "version": "1"
+  },
+  "valid_toml": "model = \"lab.box\"\nversion = \"2\"\ninstruction_cycles = 3\nwaveform_memory = \"shared\"\n[[processors]]\nlinks = [\"fb\"]\nmax_concurrent_calls = 2\n[processors.cycles_per_op]\nadd = 3\n",
+  "wired": {
+    "clock_ghz": null,
+    "cycles_per_timestep": 1,
+    "instruction_cycles": 3,
+    "min_idle_cycles": 0,
+    "sample_rate_ghz": null,
+    "waveform_memory_samples": null,
+    "max_frequencies_per_line": null,
+    "detectors": {
+      "0": 1
+    },
+    "detector_recovery_cycles": 0,
+    "feedback_latency_cycles": 0,
+    "max_pulses": null,
+    "max_fine_delay_ns": 0.0,
+    "alignment_tolerance_cycles": 0,
+    "supports_timeouts": true,
+    "waveform_memory": "shared",
+    "drive_lines": [
+      0
+    ],
+    "readout_lines": [
+      0
+    ],
+    "peer_latency_cycles": {
+      "1": 12
+    },
+    "clock_skew_cycles": 0,
+    "supports": null,
+    "backend": null,
+    "model": "lab.box",
+    "version": "2",
+    "processors": [
+      {
+        "links": [
+          "fb"
+        ],
+        "clock_ghz": null,
+        "cycles_per_op": {
+          "add": 3
+        },
+        "unsupported": [],
+        "max_concurrent_calls": 2,
+        "max_ops_per_function": null,
+        "max_ops_total": null,
+        "max_state_bytes_per_function": null,
+        "max_state_bytes_total": null,
+        "max_calls_per_shot": null,
+        "max_bytes_per_shot": null,
+        "fixed_cost_only": false,
+        "dispatch_keys": {}
+      }
+    ]
+  },
+  "system_qudits": [
+    {"index": 0, "frequency_hz": 5000000000.0, "t1_us": 0, "t2_star_us": 0, "anharmonicity_hz": -200000000.0},
+    {"index": 1, "frequency_hz": 5100000000.0, "t1_us": 0, "t2_star_us": 0, "anharmonicity_hz": -200000000.0}
+  ],
+  "edited_toml": "model = \"lab.box\"\nversion = \"3\"\ninstruction_cycles = 4\nwaveform_memory = \"shared\"\n[[processors]]\nlinks = [\"fb\"]\nmax_concurrent_calls = 2\n[processors.cycles_per_op]\nadd = 3\n",
+  "reread": {
+    "version": "3",
+    "instruction_cycles": 4
+  },
+  "invalid_toml": "model = \"lab.box\"\ninstruction_cycle = 1\nmin_idle_cycles = -4\ndrive_lines = [0]\nsupports = [\n    \"play\", # installed operation\n    \"loops\",\n]\n",
+  "upgrade_notice": {
+    "file_version": "0-parity-file",
+    "inline_version": "0-parity-inline",
+    "file_message": "file {file}: control_system.controllers[0]: made from reference.controller version 0-parity-file; the installed description is version 1. The file's values are used; to use the installed ones, make the controller with pulse.controller('reference.controller', ...)",
+    "inline_message": "control_system.controllers[1]: made from reference.controller version 0-parity-inline; the installed description is version 1. The file's values are used; to use the installed ones, make the controller with pulse.controller('reference.controller', ...)"
+  },
+  "diagnostics": [
+    {
+      "path": "instruction_cycle",
+      "line": 2,
+      "message": "is not a controller field",
+      "fix": "did you mean 'instruction_cycles'?"
+    },
+    {
+      "path": "min_idle_cycles",
+      "line": 3,
+      "message": "cannot be negative, got -4",
+      "fix": null
+    },
+    {
+      "path": "drive_lines",
+      "line": 4,
+      "message": "is wiring, which the installation gives",
+      "fix": "pass it when loading: pulse.controller(name, drive_lines=...)"
+    },
+    {
+      "path": "supports[1]",
+      "line": 7,
+      "message": "has an unknown capability 'loops' (did you mean 'loop'?); the capabilities are play, readout, wait, sync, call, answer, branch, runtime_frequency, runtime_phase, forward_outcome, loop",
+      "fix": null
+    },
+    {
+      "path": "",
+      "line": null,
+      "message": "the description has no version (a string)",
+      "fix": "add version = \"...\""
+    }
+  ]
+}

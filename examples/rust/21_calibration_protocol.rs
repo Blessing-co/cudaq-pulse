@@ -195,10 +195,10 @@ fn invalid(reason: &str) -> Error {
 }
 
 fn number(value: &Value) -> Result<f64, Error> {
-    if let Value::F64(values) = value {
-        if let [number] = values.as_slice() {
-            return Ok(*number);
-        }
+    if let Value::F64(values) = value
+        && let [number] = values.as_slice()
+    {
+        return Ok(*number);
     }
     Err(invalid("expected one estimator number"))
 }

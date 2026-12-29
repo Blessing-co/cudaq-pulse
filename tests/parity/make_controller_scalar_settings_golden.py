@@ -9,7 +9,7 @@ from pathlib import Path
 from cudaq_pulse import Controller, QuantumSystem, ns
 
 
-def main():
+def configuration_fixture():
     explicit = {
         "clock_ghz": 2.0,
         "cycles_per_timestep": 4,
@@ -62,8 +62,12 @@ def main():
         for name, controller in decoded.items()
     }
     output = {"records": cases, "settings": expected}
+    return output
+
+
+def main():
     Path(__file__).with_name("controller_scalar_settings.json").write_text(
-        json.dumps(output, allow_nan=False, indent=2) + "\n"
+        json.dumps(configuration_fixture(), allow_nan=False, indent=2) + "\n"
     )
 
 

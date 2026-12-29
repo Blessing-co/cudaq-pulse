@@ -30,7 +30,7 @@ impl Module {
         let (lines, qudits) = unsafe {
             (
                 storage.column(raw.lines, raw.line_count, OPERATION)?,
-                storage.column(raw.qudits.data, raw.qudits.size, OPERATION)?,
+                storage.column(raw.qudits.data, raw.qudits.count, OPERATION)?,
             )
         };
         lines

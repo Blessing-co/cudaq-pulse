@@ -169,11 +169,19 @@ def test_squares_of_amplitudes_bound_equal_stay_two_and_written_equal_fuse():
     assert "fused" not in equal.mlir()
     assert equal.schedule == compiled.lower(Q[0], 0.2, 0.3).schedule
     assert len(equal.schedule) == 2
-    assert "fused" in pulse.compile(_two_written_squares).lower(Q[0]).mlir()
+    fused = pulse.compile(_two_written_squares).lower(Q[0])
+    assert "fused" in fused.mlir()
+    assert [(event.start_cycles, event.duration_cycles) for event in fused.schedule] == [(0, 100)]
     unfused = pulse.compile(
         _two_written_squares, passes=("verify", "fold_constants", "fold_phases")
     )
-    assert "fused" not in unfused.lower(Q[0]).mlir()
+    unfused = unfused.lower(Q[0])
+    assert "fused" not in unfused.mlir()
+    for program in (unfused, pulse.compile(_two_written_squares, passes=()).lower(Q[0])):
+        assert [(event.start_cycles, event.duration_cycles) for event in program.schedule] == [
+            (0, 50),
+            (50, 50),
+        ]
 
 
 def test_passes_are_members_or_their_names():
@@ -182,6 +190,22 @@ def test_passes_are_members_or_their_names():
     as_names = pulse.compile(_bell, passes=[str(p) for p in pulse.compiler.DEFAULT_PASSES])
     assert as_members.mlir() == as_names.lower(Q[0], Q[1]).mlir()
     assert as_members.mlir() == pulse.compile(_bell).lower(Q[0], Q[1]).mlir()
+
+
+def test_compilation_metrics_report_operation_count_and_stage_timings():
+    @pulse.kernel
+    def recorded(q):
+        drive(get_drive_line(q), square(32, 0.1))
+
+    metrics = pulse.compile(recorded).lower(Q[0]).metrics
+    assert metrics.op_count == 3
+    assert metrics.total_ms == (
+        metrics.trace_ms + metrics.ffi_ms + metrics.passes_ms + metrics.schedule_ms
+    )
+    empty = pulse.compiler.CompileMetrics(op_count=3)
+    assert repr(empty) == (
+        "<CompileMetrics 3 ops, 0.00 ms: trace 0.00, ffi 0.00, passes 0.00, schedule 0.00>"
+    )
 
 
 @pytest.mark.parametrize("passes", [(p,) for p in pulse.Pass] + [tuple(pulse.Pass)[::-1]])
@@ -882,6 +906,11 @@ def test_compile_metrics_repr_exact_text():
 @pytest.mark.parametrize(
     ("options", "error", "message"),
     [
+        (
+            {"passes": False},
+            pulse.InvalidTypeError,
+            r"compile\(passes=\).*got bool False.*passes=\(\)",
+        ),
         ({"passes": [1]}, pulse.InvalidTypeError, "takes pass names as str or Pass, got int 1"),
         ({"passes": ["nope"]}, pulse.InvalidValueError, "Unknown pass 'nope'"),
         (

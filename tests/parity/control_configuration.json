@@ -152,5 +152,119 @@
     "negative_carrier": "UpdateBus.drive_lines holds carrier indices (ints >= 0), got [-1]",
     "repeated_carrier": "UpdateBus.readout_lines lists a carrier twice: [1, 1]",
     "zero_cycles": "UpdateBus.cycles_per_update must be an int of at least 1, got 0"
+  },
+  "display": {
+    "default": {
+      "control": "ControlSystem(controllers=(Controller(),), links={'default': Link()})",
+      "controllers": [
+        "Controller()"
+      ],
+      "links": {
+        "default": "Link()"
+      },
+      "record": {
+        "controllers": [
+          {}
+        ],
+        "links": {
+          "default": {}
+        }
+      }
+    },
+    "configured": {
+      "control": "ControlSystem(controllers=(Controller(clock_ghz=2.0, detectors={0: 4, 1: 4}, drive_lines=(DriveLine(0), DriveLine(1)), readout_lines=(ReadoutLine(0), ReadoutLine(1)), update_buses=(UpdateBus(drive_lines=(1, 0), readout_lines=(1,), cycles_per_update=4),), supports=(<Capability.PLAY: 'play'>, <Capability.WAIT: 'wait'>, <Capability.RUNTIME_FREQUENCY: 'runtime_frequency'>, <Capability.RUNTIME_PHASE: 'runtime_phase'>), processors=(Processor(links=('zeta', 1), clock_ghz=0.25, cycles_per_op=OpCycles(add=0, div=4), unsupported=(<OpClass.LOOP: 'loop'>, <OpClass.SQRT: 'sqrt'>), max_concurrent_calls=2, max_ops_per_function=80, max_ops_total=120, max_state_bytes_per_function=32, max_state_bytes_total=50, max_calls_per_shot=4, max_bytes_per_shot=1200, fixed_cost_only=True, dispatch_keys={'measure': 3}),), max_line_instructions={'drive': 64, 'readout': 33, 'coupling': 12}),), links={'zeta': Link(fixed_ns=6.5, controllers=(Controller(clock_ghz=2.0, detectors={0: 4, 1: 4}, drive_lines=(DriveLine(0), DriveLine(1)), readout_lines=(ReadoutLine(0), ReadoutLine(1)), update_buses=(UpdateBus(drive_lines=(1, 0), readout_lines=(1,), cycles_per_update=4),), supports=(<Capability.PLAY: 'play'>, <Capability.WAIT: 'wait'>, <Capability.RUNTIME_FREQUENCY: 'runtime_frequency'>, <Capability.RUNTIME_PHASE: 'runtime_phase'>), processors=(Processor(links=('zeta', 1), clock_ghz=0.25, cycles_per_op=OpCycles(add=0, div=4), unsupported=(<OpClass.LOOP: 'loop'>, <OpClass.SQRT: 'sqrt'>), max_concurrent_calls=2, max_ops_per_function=80, max_ops_total=120, max_state_bytes_per_function=32, max_state_bytes_total=50, max_calls_per_shot=4, max_bytes_per_shot=1200, fixed_cost_only=True, dispatch_keys={'measure': 3}),), max_line_instructions={'drive': 64, 'readout': 33, 'coupling': 12}),)), 'alpha': Link()}, max_concurrent_drives=2, max_concurrent_readouts=1, line_switch_penalty_cycles=3, reference_clock_ghz=1.0)",
+      "controllers": [
+        "Controller(clock_ghz=2.0, detectors={0: 4, 1: 4}, drive_lines=(DriveLine(0), DriveLine(1)), readout_lines=(ReadoutLine(0), ReadoutLine(1)), update_buses=(UpdateBus(drive_lines=(1, 0), readout_lines=(1,), cycles_per_update=4),), supports=(<Capability.PLAY: 'play'>, <Capability.WAIT: 'wait'>, <Capability.RUNTIME_FREQUENCY: 'runtime_frequency'>, <Capability.RUNTIME_PHASE: 'runtime_phase'>), processors=(Processor(links=('zeta', 1), clock_ghz=0.25, cycles_per_op=OpCycles(add=0, div=4), unsupported=(<OpClass.LOOP: 'loop'>, <OpClass.SQRT: 'sqrt'>), max_concurrent_calls=2, max_ops_per_function=80, max_ops_total=120, max_state_bytes_per_function=32, max_state_bytes_total=50, max_calls_per_shot=4, max_bytes_per_shot=1200, fixed_cost_only=True, dispatch_keys={'measure': 3}),), max_line_instructions={'drive': 64, 'readout': 33, 'coupling': 12})"
+      ],
+      "links": {
+        "zeta": "Link(fixed_ns=6.5, controllers=(Controller(clock_ghz=2.0, detectors={0: 4, 1: 4}, drive_lines=(DriveLine(0), DriveLine(1)), readout_lines=(ReadoutLine(0), ReadoutLine(1)), update_buses=(UpdateBus(drive_lines=(1, 0), readout_lines=(1,), cycles_per_update=4),), supports=(<Capability.PLAY: 'play'>, <Capability.WAIT: 'wait'>, <Capability.RUNTIME_FREQUENCY: 'runtime_frequency'>, <Capability.RUNTIME_PHASE: 'runtime_phase'>), processors=(Processor(links=('zeta', 1), clock_ghz=0.25, cycles_per_op=OpCycles(add=0, div=4), unsupported=(<OpClass.LOOP: 'loop'>, <OpClass.SQRT: 'sqrt'>), max_concurrent_calls=2, max_ops_per_function=80, max_ops_total=120, max_state_bytes_per_function=32, max_state_bytes_total=50, max_calls_per_shot=4, max_bytes_per_shot=1200, fixed_cost_only=True, dispatch_keys={'measure': 3}),), max_line_instructions={'drive': 64, 'readout': 33, 'coupling': 12}),))",
+        "alpha": "Link()"
+      }
+    },
+    "multiple": {
+      "tunings": [
+        {
+          "asymmetry": 0.47,
+          "ec_hz": 165000000.0,
+          "ej_max_hz": 26000000000.0,
+          "idle_flux": 0.0,
+          "kind": "flux",
+          "qudit": 0,
+          "source": ""
+        },
+        {
+          "asymmetry": 0.47,
+          "ec_hz": 165000000.0,
+          "ej_max_hz": 26000000000.0,
+          "idle_flux": 0.0,
+          "kind": "flux",
+          "qudit": 1,
+          "source": ""
+        }
+      ],
+      "control": "ControlSystem(controllers=(Controller(clock_ghz=2, waveform_memory=<WaveformMemoryScope.SHARED: 'shared'>, persistent_frames=True, drive_lines=(DriveLine(0),), readout_lines=(ReadoutLine(0),), peer_latency_cycles={1: 0}, model=\"drive's model\").with_coupling_lines([CouplingLine(0)]), Controller(clock_ghz=1.0, drive_lines=(DriveLine(1),), readout_lines=(ReadoutLine(1),), supports=(), shot=Shot(overhead=8.0, result_transfer=0.0, period=None, programs_per_shot=2, program_gap=None, tones_across_programs=None, outcomes_across_programs=False, cut_at='round'))), links={'shared': Link(fixed_ns=8, slots=2, controllers=(Controller(clock_ghz=1.0, drive_lines=(DriveLine(1),), readout_lines=(ReadoutLine(1),), supports=(), shot=Shot(overhead=8.0, result_transfer=0.0, period=None, programs_per_shot=2, program_gap=None, tones_across_programs=None, outcomes_across_programs=False, cut_at='round')), Controller(clock_ghz=2, waveform_memory=<WaveformMemoryScope.SHARED: 'shared'>, persistent_frames=True, drive_lines=(DriveLine(0),), readout_lines=(ReadoutLine(0),), peer_latency_cycles={1: 0}, model=\"drive's model\").with_coupling_lines([CouplingLine(0)]))), 'clock_link': Link(feedback_ns=1.2e-05, per_controller=True)})",
+      "controllers": [
+        "Controller(clock_ghz=2, waveform_memory=<WaveformMemoryScope.SHARED: 'shared'>, persistent_frames=True, drive_lines=(DriveLine(0),), readout_lines=(ReadoutLine(0),), peer_latency_cycles={1: 0}, model=\"drive's model\").with_coupling_lines([CouplingLine(0)])",
+        "Controller(clock_ghz=1.0, drive_lines=(DriveLine(1),), readout_lines=(ReadoutLine(1),), supports=(), shot=Shot(overhead=8.0, result_transfer=0.0, period=None, programs_per_shot=2, program_gap=None, tones_across_programs=None, outcomes_across_programs=False, cut_at='round'))"
+      ],
+      "links": {
+        "shared": "Link(fixed_ns=8, slots=2, controllers=(Controller(clock_ghz=1.0, drive_lines=(DriveLine(1),), readout_lines=(ReadoutLine(1),), supports=(), shot=Shot(overhead=8.0, result_transfer=0.0, period=None, programs_per_shot=2, program_gap=None, tones_across_programs=None, outcomes_across_programs=False, cut_at='round')), Controller(clock_ghz=2, waveform_memory=<WaveformMemoryScope.SHARED: 'shared'>, persistent_frames=True, drive_lines=(DriveLine(0),), readout_lines=(ReadoutLine(0),), peer_latency_cycles={1: 0}, model=\"drive's model\").with_coupling_lines([CouplingLine(0)])))",
+        "clock_link": "Link(feedback_ns=1.2e-05, per_controller=True)"
+      },
+      "record": {
+        "controllers": [
+          {
+            "clock_ghz": 2,
+            "waveform_memory": "shared",
+            "persistent_frames": true,
+            "drive_lines": [
+              0
+            ],
+            "readout_lines": [
+              0
+            ],
+            "peer_latency_cycles": {
+              "1": 0
+            },
+            "model": "drive's model",
+            "coupling_lines": [
+              {
+                "qudits": [
+                  0
+                ]
+              }
+            ]
+          },
+          {
+            "clock_ghz": 1.0,
+            "drive_lines": [
+              1
+            ],
+            "readout_lines": [
+              1
+            ],
+            "supports": [],
+            "shot": {
+              "overhead": 8.0,
+              "programs_per_shot": 2
+            }
+          }
+        ],
+        "links": {
+          "shared": {
+            "fixed_ns": 8,
+            "slots": 2,
+            "controllers": [
+              1,
+              0
+            ]
+          },
+          "clock_link": {
+            "feedback_ns": 1.2e-05,
+            "per_controller": true
+          }
+        }
+      }
+    }
   }
 }

@@ -694,6 +694,26 @@ def test_the_trace_limit_is_100_million_and_a_rolled_loop_traces_its_body_once()
     assert lowered.metrics.op_count < 8
 
 
+def test_refocus_trace_budget_counts_expanded_operations():
+    @pulse.kernel
+    def refocus(q, rounds):
+        line = get_drive_line(q)
+        waveform = square(40, 0.047)
+        wait(line, 100)
+        for _ in range(rounds):
+            drive(line, waveform)
+            wait(line, 200)
+
+    expanded = pulse.compile(refocus, unroll_threshold=16, max_traced_operations=11)
+    assert expanded.lower(Q[0], 4).metrics.op_count == 11
+    with pytest.raises(CompilationError, match="traces more than 11 operations") as caught:
+        expanded.lower(Q[0], 8)
+    assert str(caught.value.code) == "limit_exceeded"
+
+    recorded = pulse.compile(refocus, unroll_threshold=0, max_traced_operations=12)
+    assert recorded.lower(Q[0], 8).metrics.op_count < 12
+
+
 @pytest.mark.parametrize(
     ("wrong", "error"),
     [

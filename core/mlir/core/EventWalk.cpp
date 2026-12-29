@@ -15,6 +15,7 @@
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/IR/BuiltinOps.h"
 #include <algorithm>
+#include <limits>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -163,7 +164,7 @@ bool lineAcquisition(mlir::Operation *op) {
   return mlir::isa<pulse::GetDriveLineOp, pulse::GetReadoutLineOp>(op);
 }
 
-template <bool Coupled>
+template <bool Coupled, bool RootCount = false>
 uint64_t countTimed(mlir::Block &block) {
   uint64_t count = 0;
   auto add = [&](uint64_t n) {
@@ -172,16 +173,23 @@ uint64_t countTimed(mlir::Block &block) {
   for (mlir::Operation &op : block) {
     if (lineOperation<Coupled>(op) ||
         mlir::isa<classical::SubmitOp, classical::WaitOp>(op)) {
+      if constexpr (RootCount)
+        if (mlir::isa<pulse::WaitOp>(op) &&
+            mlir::isa<pulse::MoveLineType>(op.getOperand(0).getType()))
+          continue;
       add(1);
     } else if (auto loop = mlir::dyn_cast<mlir::scf::ForOp>(op)) {
       uint64_t trips = static_cast<uint64_t>(
           std::max<int64_t>(0, pulse::constantTripCount(loop).value_or(0)));
-      add(checkedMul(trips, countTimed<Coupled>(*loop.getBody()))
+      if constexpr (RootCount)
+        if (trips == 0 || !std::in_range<size_t>(trips))
+          continue;
+      add(checkedMul(trips, countTimed<Coupled, RootCount>(*loop.getBody()))
               .value_or(UINT64_MAX));
     } else {
       for (mlir::Region &region : op.getRegions())
         for (mlir::Block &nested : region)
-          add(countTimed<Coupled>(nested));
+          add(countTimed<Coupled, RootCount>(nested));
     }
   }
   return count;
@@ -618,6 +626,16 @@ EventTable buildEventTable(mlir::ModuleOp module, EventLayout layout,
 EventTable readEventTable(mlir::ModuleOp module,
                           const EventWalkOptions &options) {
   return buildEventTable(module, eventLayout(module, options), options);
+}
+
+std::optional<size_t> countRootEventsWithoutCalls(mlir::ModuleOp module) {
+  if (pulse::moduleHasCalls(module))
+    return std::nullopt;
+  mlir::Block &body = *module.getBody();
+  const uint64_t count = coupled(module, {}) ? countTimed<true, true>(body)
+                                             : countTimed<false, true>(body);
+  return static_cast<size_t>(
+      std::min<uint64_t>(count, std::numeric_limits<size_t>::max()));
 }
 
 std::vector<AcquisitionWindow>

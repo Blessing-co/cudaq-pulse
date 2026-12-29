@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+from copy import deepcopy
 from pathlib import Path
 
 import cudaq_pulse as pulse
@@ -43,7 +44,32 @@ def test_standalone_unroll_oracle():
     scheduled = pulse.compile(probe, quantum_system=system).lower(*system.qudits[:2])
     structured = scheduled.export_to_controller(version=2)
     assert structured == expected["structured"]
+    flat = unroll(structured)
+    assert flat == expected["flat"]
+    copied = unroll(flat)
+    assert copied == flat
+    assert copied is not flat
+
+
+def test_standalone_unroll_omits_embedded_metadata():
+    path = Path(__file__).parent / "fixtures" / "controller_unroll_symbols.json"
+    expected = json.loads(path.read_bytes())
+    structured = deepcopy(expected["structured"])
+    structured["programs"] = {"embedded": expected["structured"]}
+    structured["bindings"] = {"embedded": {"amplitude": 0.5}}
     assert unroll(structured) == expected["flat"]
+
+    structured["events"][0]["body"][0]["kind"] = "invoke"
+    with pytest.raises(pulse.InvalidValueError, match="cannot unroll events of kind 'invoke'"):
+        unroll(structured)
+
+
+def test_saved_fractional_cycles_and_opaque_metadata():
+    path = Path(__file__).with_name("fixtures") / "controller_unroll_consumer.json"
+    fixture = json.loads(path.read_bytes())
+    flat = unroll(fixture["structured"])
+    assert canonical(flat) == canonical(fixture["flat"])
+    assert unroll(flat) == flat
 
 
 @pytest.mark.parametrize(
@@ -73,19 +99,26 @@ def test_native_standalone_unroll_matches_the_python_reference(name, case):
     assert actual == canonical(unroll(structured)) == canonical(flat)
 
 
-@pytest.mark.parametrize("outer_delta,inner_delta", [(0.1, 0.25), (0.0, 0.25), (0.5, 0.0)])
-def test_native_standalone_unroll_preserves_fractional_periods(outer_delta, inner_delta):
+FRACTIONAL_PERIODS = json.loads(
+    Path(__file__).with_name("fixtures").joinpath("controller_unroll_fractional.json").read_bytes()
+)
+
+
+@pytest.mark.parametrize("case", FRACTIONAL_PERIODS)
+def test_native_standalone_unroll_preserves_fractional_periods(case):
     from cudaq_pulse._native._cudaq_pulse_native import _controller_unroll_canonical
 
     path = Path(__file__).parent / "fixtures" / "controller_unroll.json"
     structured = json.loads(path.read_bytes())["structured"]
     outer = structured["events"][0]
     inner = outer["body"][0]
-    if outer_delta:
-        outer["period_cycles"] += outer_delta
-    if inner_delta:
-        inner["period_cycles"] += inner_delta
+    if case["outer_delta"]:
+        outer["period_cycles"] += case["outer_delta"]
+    if case["inner_delta"]:
+        inner["period_cycles"] += case["inner_delta"]
     flat = unroll(structured)
+    times = [[event["start_cycles"], event["end_cycles"]] for event in flat["events"]]
+    assert canonical(times) == canonical(case["times"])
     assert _controller_unroll_canonical(structured, len(flat["events"])) == canonical(flat)
 
 

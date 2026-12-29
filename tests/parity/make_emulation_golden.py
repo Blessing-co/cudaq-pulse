@@ -13,6 +13,7 @@ from pathlib import Path
 import cudaq_pulse as pulse
 from cudaq_pulse._target import export as export_target
 from cudaq_pulse.classical import emulation, wire
+from cudaq_pulse.compiler import _dispatch_keys
 from cudaq_pulse.quantum_systems import PhysicalQudit
 
 from tests.parity.make_emulator_artifacts_golden import bounded_wait
@@ -46,13 +47,22 @@ def blocking_reply(q):
     log.submit([readout(r, square(300, 0.05))]).result()
 
 
-def blocking_traces(system, controls):
+def blocking_program(system, controls):
     compiled = pulse.compile(blocking_reply, quantum_system=system, control_system=controls)
-    program = compiled.lower(system.qudits[0])
+    return compiled.lower(system.qudits[0])
+
+
+def blocking_traces(program):
+    channel = emulation.InProcess(
+        program.classical,
+        {"decide": lambda _: False, "decide__1": decide.implementation, "log": log.implementation},
+        {name: key for name, (key, _) in _dispatch_keys(program).items()},
+    )
     cases = []
     for fixed_ns in (0.0, 5000.0):
         result = emulation.emulate(
             program,
+            channel=channel,
             transport={
                 "gpu": emulation.Transport(fixed_ns=fixed_ns),
                 "controller": emulation.Transport(fixed_ns=120.0),
@@ -70,6 +80,52 @@ def blocking_traces(system, controls):
             }
         )
     return cases
+
+
+def history_traces(program):
+    levels = [0, 1, 1, 0, 1, 1]
+    draws = iter(levels)
+    seen = []
+
+    def remember(bits, *, history):
+        seen.append([call.function for call in history])
+        return bool(bits[0]) != bool(history and history[-1].answer)
+
+    def decide_from_log(_bits, *, history):
+        seen.append([call.function for call in history])
+        return not history[0].answer
+
+    def unexpected(_bits, **_options):
+        raise AssertionError("a lower-priority handler was selected")
+
+    remember.takes_history = decide_from_log.takes_history = True
+
+    def base_decide(bits, *, history):
+        return unexpected(bits, history=history)
+
+    base_decide.takes_history = True
+    channel = emulation.InProcess(
+        program.classical,
+        {
+            "log": remember,
+            "log__1": unexpected,
+            "decide": base_decide,
+            "decide__1": decide_from_log,
+        },
+        {name: key for name, (key, _) in _dispatch_keys(program).items()},
+    )
+    result = emulation.emulate(
+        program,
+        shots_count=3,
+        channel=channel,
+        outcomes=lambda *_: next(draws),
+        service_time="none",
+    )
+    return {
+        "levels": levels,
+        "seen": seen,
+        "answers": [[int(call.answer) for call in shot] for shot in result.calls],
+    }
 
 
 def trace(program, transport, shots_count, seed):
@@ -187,7 +243,7 @@ def fixture():
     ).lower(system.qudits[0], 20 * pulse.ns, math.pi / 20, readout_duration=500 * pulse.ns)
     decoder = trace(decoded, {"fixed_ns": 1500, "jitter_ns": 300}, 200, 1)
     decoder["target"] = export_target(system, controls)
-    blocking = blocking_traces(system, controls)
+    blocking = blocking_program(system, controls)
 
     system = pulse.quantum_system(
         name="virtual_wait",
@@ -206,8 +262,9 @@ def fixture():
     wait = trace(waiting, {"fixed_ns": 2, "bytes_per_ns": 10}, 4, 17)
     wait["target"] = export_target(system, controls)
     return {
-        "blocking": blocking,
+        "blocking": blocking_traces(blocking),
         "decoder": decoder,
+        "history": history_traces(blocking),
         "service": service_traces(waiting),
         "wait": wait,
     }

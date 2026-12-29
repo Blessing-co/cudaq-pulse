@@ -39,6 +39,7 @@
 // enclosing schedule. Once that is placed, the block's ops are moved to
 // their place in it and the block is inlined.
 
+#include "cudaq-pulse/Analysis/DiagnosticCode.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/Support/CheckedArithmetic.h"
@@ -58,6 +59,7 @@
 #include "llvm/ADT/SmallBitVector.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <functional>
 #include <limits>
@@ -202,11 +204,13 @@ namespace {
 constexpr int64_t kNever = std::numeric_limits<int64_t>::max() / 4;
 
 /// These maps look up times by SSA value identity on every scheduling round.
-/// Use the pointer hash for that identity, as DenseMap does for raw pointers.
+/// Keep address bit 3 in the hash so adjacent eight-byte-aligned SSA values
+/// can start in different buckets.
 struct ValueTimeKey : llvm::DenseMapInfo<mlir::Value> {
   static unsigned getHashValue(mlir::Value value) {
-    return llvm::DenseMapInfo<const void *>::getHashValue(
-        value.getAsOpaquePointer());
+    auto address = static_cast<unsigned>(
+        reinterpret_cast<std::uintptr_t>(value.getAsOpaquePointer()));
+    return (address >> 3) ^ (address >> 9);
   }
 };
 using ValueTimes = llvm::DenseMap<mlir::Value, int64_t, ValueTimeKey>;
@@ -7818,9 +7822,9 @@ private:
     }
     // The rounds the runs that fit hold.
     int64_t rounds = copies * n;
-    // Backward, an op kept at its forward start (pinned) is where the
-    // forward pass started it: the jump stops short of the first round
-    // whose forward start is off the line the paces have it on.
+    // Backward, a pinned op stays at its forward start. The checking
+    // round can itself leave out nested iterations, so also compare
+    // their recorded forward starts before relying on that check.
     if (sign < 0 && !pinned.empty() && rounds >= 1) [[unlikely]] {
       llvm::SmallVector<int64_t, 2> saved = iteration;
       llvm::SmallVector<int64_t, 2> key(saved.begin(), saved.begin() + depth);
@@ -7837,7 +7841,9 @@ private:
           if (at.size() <= depth ||
               !std::equal(key.begin(), key.end(), at.begin()) || at[depth] >= k)
             break;
-          if (at[depth] < k - rounds)
+          const bool nested = at.size() > depth + 1;
+          const int64_t first = k - rounds - (nested ? 1 : 0);
+          if (at[depth] < first)
             continue;
           iteration.assign(at.begin(), at.end());
           iteration[depth] = k;
@@ -7851,6 +7857,13 @@ private:
             off = true;
           else
             off = it->start != onLine;
+          if (off && nested) {
+            // Split after the known non-affine round. A shorter jump
+            // could still rely on a check that skips this nested pin.
+            iteration = std::move(saved);
+            jumpSplit = Regroup{loop, at[depth] + 1};
+            return std::nullopt;
+          }
           if (off) {
             rounds = std::min(rounds, k - at[depth] - 1);
             shortOf = true;
@@ -8941,8 +8954,8 @@ private:
   readyTimes(mlir::OperandRange values,
              llvm::SmallVectorImpl<int64_t> &times) const {
     times.resize_for_overwrite(values.size());
-    for (auto [time, value] : llvm::zip_equal(times, values))
-      time = ready(value);
+    std::transform(values.begin(), values.end(), times.begin(),
+                   [this](mlir::Value value) { return ready(value); });
   }
 
   // ── Outcomes: when the readouts a value comes from are ready ─────────
@@ -9729,9 +9742,8 @@ private:
   /// for the link it is threaded through.
   int64_t operandsReady(mlir::Operation *op) const {
     int64_t time = 0;
-    bool own = ownOrder(op);
     for (mlir::Value operand : op->getOperands())
-      if (!own || !mlir::isa<classical::LinkType>(operand.getType()))
+      if (!mlir::isa<classical::LinkType>(operand.getType()) || !ownOrder(op))
         time = std::max(time, ready(operand));
     return time;
   }
@@ -10553,8 +10565,8 @@ private:
       if (mlir::failed(duration))
         return mlir::failure();
       int64_t t = timelineOf(op);
-      int64_t start =
-          std::max(ready(op->getOperand(0)) + heldFor(op), floorOf(t));
+      const int64_t lineReady = ready(op->getOperand(0));
+      int64_t start = std::max(lineReady + heldFor(op), floorOf(t));
       if constexpr (InRound)
         start = std::max(start, roundFloorOf(op));
       int64_t owner = several() ? controllerOf(op) : kAnyOwner;
@@ -10567,11 +10579,21 @@ private:
       }
       if (holding())
         start = std::max(start, heldFloorOf(op));
-      if (mlir::Value tone = toneOperand(op))
-        start =
-            std::max(start, ready(tone) - lineDelayOf(op, resources, trace));
+      mlir::Value tone = toneOperand(op);
+      int64_t toneReady = 0;
+      if (tone) {
+        toneReady = ready(tone);
+        start = std::max(start, toneReady - lineDelayOf(op, resources, trace));
+      }
+      const bool waitsOnTimeline = classical && variableWait(op);
       if (classical) {
-        start = std::max(start, operandsReady(op));
+        // Requests and answers have already been placed above. The timed
+        // pulse ops have no link operands. Reuse the line and tone times
+        // before their hold or delay, and check any remaining operands.
+        start = std::max({int64_t{0}, start, lineReady, toneReady});
+        for (mlir::Value operand : op->getOperands().drop_front())
+          if (operand != tone)
+            start = std::max(start, ready(operand));
         // An outcome it computes with reaches its controller later than the
         // reader's.
         if (several()) {
@@ -10592,7 +10614,7 @@ private:
         }
         // A variable wait is a barrier: every line of its timeline is done
         // before it.
-        if (variableWait(op))
+        if (waitsOnTimeline)
           start = std::max(start, endOf(t));
       }
       int64_t step = 1;
@@ -10637,7 +10659,7 @@ private:
       if (step > 1)
         start = pulse::LineGrid::roundUp(start, step);
       place(op, start, t, *duration);
-      if (classical && variableWait(op)) {
+      if (waitsOnTimeline) {
         floors[t] = std::max(floors[t], start + *duration);
         if constexpr (Gridded)
           if (controllers.count() > 1)
@@ -14838,6 +14860,8 @@ private:
               k = jump->check + 1;
               continue;
             }
+            if (jumpSplit) [[unlikely]]
+              break;
             if (std::exchange(jumpPastNever, false)) [[unlikely]]
               return tooLong(loop);
             // A loop whose jump over runs could not be made no longer looks
@@ -17125,20 +17149,23 @@ static mlir::LogicalResult checkBudget(mlir::Operation *root,
                                        int64_t budget, int64_t latency) {
   auto [stretch, unbounded] = stretchIn(root);
   if (unbounded && mlir::isa<classical::WaitOp>(unbounded))
-    return unbounded->emitError()
+    return cudaq_pulse::withFailureCode(unbounded->emitError(),
+                                        cudaq_pulse::PassFailure::Timing)
            << what << " has max_duration_cycles=" << budget
            << ", but it waits for an answer of a blocking classical function, "
               "which has no bound; use latency_mode=\"bounded\" or "
               "\"timeout\", or drop max_duration_cycles";
   if (unbounded)
-    return unbounded->emitError()
+    return cudaq_pulse::withFailureCode(unbounded->emitError(),
+                                        cudaq_pulse::PassFailure::Timing)
            << what << " has max_duration_cycles=" << budget
            << ", but this wait in it has no highest length; bound it with "
               "wait(..., bounds=(lowest, highest)), or drop "
               "max_duration_cycles";
   if (length + stretch <= budget)
     return mlir::success();
-  auto diagnostic = at->emitError()
+  auto diagnostic = cudaq_pulse::withFailureCode(
+                        at->emitError(), cudaq_pulse::PassFailure::Timing)
                     << what << " takes " << (stretch ? "up to " : "")
                     << length + stretch << " cycles";
   if (stretch)
@@ -17486,9 +17513,10 @@ static mlir::Attribute propertiesBesideTiming(mlir::Operation *op) {
 
 /// Take the round written out just before `loop` into it, where that round
 /// is the loop's body with the loop's arguments, each op one period of the
-/// loop earlier (any period, for a loop of one round), and nothing else
-/// reads what it makes. Only a body of ops without regions or readouts,
-/// that does not read the loop's index, is looked at. Whether it was.
+/// loop earlier (one period a line, any, for a loop of one round), and
+/// nothing else reads what it makes. Only a body of ops without regions or
+/// readouts, that does not read the loop's index, is looked at. Whether it
+/// was.
 static bool takeRoundBack(mlir::scf::ForOp loop, size_t level) {
   if (!loop->getDiscardableAttrDictionary().empty() ||
       !loop.getInductionVar().use_empty())
@@ -17603,6 +17631,21 @@ static bool takeRoundBack(mlir::scf::ForOp loop, size_t level) {
     if (*trips > 1 ? apart != pb[level] : apart <= 0)
       return false;
     moved[k] = {*sc, apart};
+  }
+  // A loop of one round takes each op's own period: the ops on one line
+  // must have moved by one (pulse-verify).
+  if (*trips == 1) {
+    pulse::AllocationTracer trace;
+    llvm::DenseMap<mlir::Operation *, int64_t> ofLine;
+    for (auto [k, b] : llvm::enumerate(body)) {
+      if (!pulse::startCycles(b) || b->getNumOperands() == 0 ||
+          !isLineType(b->getOperand(0).getType()))
+        continue;
+      auto [it, inserted] =
+          ofLine.try_emplace(trace(b->getOperand(0)), moved[k].second);
+      if (!inserted && it->second != moved[k].second)
+        return false;
+    }
   }
   for (auto [k, b] : llvm::enumerate(body)) {
     if (!pulse::startCycles(b))
@@ -18727,10 +18770,13 @@ static mlir::LogicalResult scheduleFunction(mlir::func::FuncOp function,
   if (resources.enabled) {
     auto blocks = outermostBlocks(function.getBody());
     if (!blocks.empty())
-      return blocks.front().emitError(
-          "resource-constrained scheduling (rcp, alap_rcp) does not support "
-          "kernels with their own schedule yet; drop schedule= from the "
-          "called kernels, or flatten them with flatten_schedules=True");
+      return cudaq_pulse::withFailureCode(
+          blocks.front().emitError(
+              "resource-constrained scheduling (rcp, alap_rcp) does not "
+              "support "
+              "kernels with their own schedule yet; drop schedule= from the "
+              "called kernels, or flatten them with flatten_schedules=True"),
+          cudaq_pulse::PassFailure::ScheduleBlock);
   }
   mlir::FailureOr<bool> annotated = classical::annotateClassicalCalls(function);
   if (mlir::failed(annotated))

@@ -5,8 +5,11 @@
 #include "cudaq-pulse-c/export.h"
 #include "cudaq-pulse-c/schema.h"
 #include "cudaq-pulse-c/simulate.h"
+#include "cudaq-pulse-c/walk.h"
 
+#include "AbiSize.h"
 #include "CheckedArithmetic.h"
+#include "ContextDialects.h"
 #include "Contexts.h"
 #include "ControlSystemAttributes.h"
 #include "ControllerExport.h"
@@ -15,6 +18,7 @@
 #include "Handle.h"
 #include "Loader.h"
 #include "Lowering.h"
+#include "MainFunction.h"
 #include "Module.h"
 #include "Packed.h"
 #include "PassPipeline.h"
@@ -55,6 +59,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "cudaq-pulse/Dialect/Pulse/PulseDialect.h.inc"
@@ -77,11 +82,40 @@
 
 using namespace cudaq_pulse;
 
+static std::shared_ptr<mlir::MLIRContext>
+privateCompilerContext(bool simulation, bool coupled) {
+  auto context = makeContext(simulation ? simulationContextDialects()
+                                        : sharedContextDialects(),
+                             CompileThreads::Pool::Load);
+  if (simulation)
+    context->printOpOnDiagnostic(false);
+  context->loadAllAvailableDialects();
+  if (coupled)
+    pulse::registerCouplingLines(*context);
+  return context;
+}
+
 struct cqp_context_s {
+  explicit cqp_context_s(bool isPrivate = false)
+      : isPrivate(isPrivate),
+        context(isPrivate ? privateCompilerContext(false, false)
+                          : SharedContextPool::acquire()),
+        builder(std::make_unique<mlir::OpBuilder>(context.get())) {}
+
+  // Packed retries preserve the lease's isolation and reuse the dialects
+  // loaded for an earlier build on this handle.
+  std::shared_ptr<mlir::MLIRContext> privateVariant(bool simulation) {
+    auto &variant = simulation ? privateSimulation : privateCoupled;
+    if (!variant)
+      variant = privateCompilerContext(simulation, true);
+    return variant;
+  }
+
   std::mutex mutex;
-  std::shared_ptr<mlir::MLIRContext> context = SharedContextPool::acquire();
-  std::unique_ptr<mlir::OpBuilder> builder =
-      std::make_unique<mlir::OpBuilder>(context.get());
+  const bool isPrivate;
+  std::shared_ptr<mlir::MLIRContext> context;
+  std::unique_ptr<mlir::OpBuilder> builder;
+  std::shared_ptr<mlir::MLIRContext> privateSimulation, privateCoupled;
 };
 
 namespace {
@@ -93,11 +127,12 @@ T &require(T *value, const char *name) {
   return *value;
 }
 
-template <typename T>
-std::span<const T> inputSpan(const T *data, size_t count, const char *name) {
-  if (!count)
-    return {};
-  return {&require(data, name), count};
+using capi::inputSpan;
+
+template <typename Span>
+auto inputSpan(const Span &span, const char *name) {
+  const size_t count = capi::spanCount(span, name);
+  return inputSpan(span.data, count, name);
 }
 
 std::vector<std::string> strings(const char *const *data, size_t count,
@@ -187,14 +222,15 @@ exportMetadata(mlir::ModuleOp module, const char *systemName,
 }
 
 cqp_module derivedModule(cqp_module_s &source,
-                         mlir::OwningOpRef<mlir::ModuleOp> module) {
+                         mlir::OwningOpRef<mlir::ModuleOp> module,
+                         std::shared_ptr<mlir::MLIRContext> context = {}) {
   DecodedModule decoded;
   decoded.module = std::move(module);
   decoded.runTime = source.decoded.runTime;
   decoded.loops = source.decoded.loops;
   decoded.kernelCalls = source.decoded.kernelCalls;
-  auto result =
-      std::make_unique<cqp_module_s>(source.context, std::move(decoded));
+  auto result = std::make_unique<cqp_module_s>(
+      context ? std::move(context) : source.context, std::move(decoded));
   result->readBytes = source.readBytes;
   result->pendingDefinitions = source.pendingDefinitions;
   result->rewrites = source.rewrites;
@@ -222,9 +258,12 @@ mlir::func::FuncOp flatIdleMain(mlir::ModuleOp module) {
 /// time is the latest end of its inputs, even though sync has no timing fields.
 class IdleLineTimes {
 public:
-  explicit IdleLineTimes(mlir::Block &block) {
+  explicit IdleLineTimes(mlir::Block &block,
+                         std::optional<int64_t> roundEnd = std::nullopt) {
     for (auto &op : block) {
-      if (auto sync = mlir::dyn_cast<pulse::SyncOp>(op)) {
+      if (roundEnd && &op == block.getTerminator()) {
+        times[&op] = {*roundEnd, *roundEnd};
+      } else if (auto sync = mlir::dyn_cast<pulse::SyncOp>(op)) {
         int64_t at = 0;
         for (auto input : sync->getOperands())
           at = std::max(at, ends.lookup(input));
@@ -323,19 +362,20 @@ mlir::Value cloneIdleWaveform(mlir::OpBuilder &builder,
 }
 
 mlir::Value idleWait(mlir::OpBuilder &builder, pulse::WaitOp old,
-                     mlir::Value line, int64_t start, int64_t end) {
+                     mlir::Value line, int64_t start, int64_t end,
+                     llvm::ArrayRef<int64_t> periods = {}) {
   if (start == end)
     return line;
   auto wait = mlir::cast<pulse::WaitOp>(builder.clone(*old));
   wait->setOperand(0, line);
   wait->setLoc(mlir::UnknownLoc::get(builder.getContext()));
   pulse::setWaitCycles(wait, end - start);
-  pulse::setTiming(wait, start, end - start, {});
+  pulse::setTiming(wait, start, end - start, periods);
   return wait.getUpdatedLine();
 }
 
 mlir::Value idleWait(mlir::OpBuilder &builder, mlir::Value line, int64_t start,
-                     int64_t end) {
+                     int64_t end, llvm::ArrayRef<int64_t> periods = {}) {
   if (start > end)
     throw InvalidValue("an idle fill starts before one of its lines is free");
   if (start == end)
@@ -346,7 +386,7 @@ mlir::Value idleWait(mlir::OpBuilder &builder, mlir::Value line, int64_t start,
   mlir::Value length = pulse::DurationFromIntOp::create(
       builder, loc, pulse::DurationType::get(builder.getContext()), cycles);
   auto wait = pulse::WaitOp::create(builder, loc, line.getType(), line, length);
-  pulse::setTiming(wait, start, end - start, {});
+  pulse::setTiming(wait, start, end - start, periods);
   return wait.getUpdatedLine();
 }
 
@@ -381,10 +421,11 @@ void insertIdleWait(mlir::Block &block, pulse::GetDriveLineOp root,
     use->set(updated);
 }
 
-void insertIdleDrive(mlir::Block &block, pulse::GetDriveLineOp root,
-                     pulse::DriveOp donor, int64_t start, int64_t end) {
-  const IdleLineTimes times(block);
-  mlir::Value line = root.getLine();
+void insertIdleDrive(mlir::Block &block, mlir::Value line, mlir::Value tone,
+                     pulse::DriveOp donor, int64_t start, int64_t end,
+                     std::optional<int64_t> roundEnd = std::nullopt,
+                     llvm::ArrayRef<int64_t> periods = {}) {
+  const IdleLineTimes times(block, roundEnd);
   mlir::OpOperand *lineUse = nextIdleUse(line);
   pulse::WaitOp split;
   while (lineUse) {
@@ -404,8 +445,12 @@ void insertIdleDrive(mlir::Block &block, pulse::GetDriveLineOp root,
   }
 
   auto *anchor = lineUse ? lineUse->getOwner() : block.getTerminator();
-  mlir::Value tone = root.getTone();
-  auto *toneUse = nextIdleUse(tone);
+  if (tone) {
+    if (auto *definition = tone.getDefiningOp();
+        definition && !definition->isBeforeInBlock(anchor))
+      tone = {};
+  }
+  auto *toneUse = tone ? nextIdleUse(tone) : nullptr;
   while (toneUse && toneUse->getOwner()->isBeforeInBlock(anchor)) {
     if (times(toneUse->getOwner()).first > start)
       throw Unsupported(
@@ -413,28 +458,267 @@ void insertIdleDrive(mlir::Block &block, pulse::GetDriveLineOp root,
     tone = nextIdleValue(*toneUse);
     toneUse = nextIdleUse(tone);
   }
+  if (mlir::isa<pulse::CouplingLineType>(line.getType()) && toneUse) {
+    auto next = mlir::dyn_cast<pulse::DriveOp>(toneUse->getOwner());
+    if (next && next->hasAttr("frame_phase_offset"))
+      throw Unsupported("an idle pump needs scheduled coupling phase shifts; "
+                        "compile the kernel with compile_for_idle");
+  }
   if (toneUse && times(toneUse->getOwner()).first < end)
     throw Unsupported("an authored tone change crosses the filled interval");
 
   mlir::OpBuilder builder(anchor);
   if (split)
-    line = idleWait(builder, split, line, times(anchor).first, start);
+    line = idleWait(builder, split, line, times(anchor).first, start, periods);
+  else if (roundEnd)
+    line = idleWait(builder, line, times.endOf(line), start, periods);
   mlir::IRMapping map;
+  if (!tone) {
+    auto source = donor.getTone().getDefiningOp<pulse::ToneOp>();
+    if (!source)
+      throw Unsupported("an idle pump needs a native coupling tone");
+    for (auto operand : source->getOperands())
+      cloneIdleWaveform(builder, map, operand);
+    tone = builder.clone(*source, map)->getResult(0);
+  }
   cloneIdleWaveform(builder, map, donor.getPulse());
   map.map(donor.getLine(), line);
   map.map(donor.getTone(), tone);
   auto drive = mlir::cast<pulse::DriveOp>(builder.clone(*donor, map));
   drive->setLoc(mlir::UnknownLoc::get(builder.getContext()));
-  pulse::setTiming(drive, start, end - start, {});
+  pulse::setTiming(drive, start, end - start, periods);
   if (toneUse)
     toneUse->set(drive.getUpdatedTone());
   if (split) {
     auto after = idleWait(builder, split, drive.getUpdatedLine(), end,
-                          times(anchor).second);
+                          times(anchor).second, periods);
     split.getUpdatedLine().replaceAllUsesWith(after);
     split.erase();
   } else if (lineUse) {
-    lineUse->set(drive.getUpdatedLine());
+    auto next = drive.getUpdatedLine();
+    if (roundEnd)
+      next = idleWait(builder, next, end, times(anchor).first, periods);
+    lineUse->set(next);
+  }
+}
+
+using IdleCouplingPair = std::array<int64_t, 2>;
+
+int64_t idleCarrier(mlir::Value qudit) {
+  auto allocated = qudit.getDefiningOp<pulse::QuditAllocOp>();
+  return allocated ? allocated.getQuditAttr().getInt() : -1;
+}
+
+IdleCouplingPair idleCouplingPair(pulse::GetCouplingLineOp line) {
+  auto qudits = line.getQudits();
+  if (qudits.size() != 2)
+    throw Unsupported("an idle pump needs a two-qudit coupling line");
+  IdleCouplingPair pair{idleCarrier(qudits[0]), idleCarrier(qudits[1])};
+  if (pair[0] < 0 || pair[1] < 0)
+    throw Unsupported("an idle pump needs static coupling-line qudits");
+  if (pair[1] < pair[0])
+    std::swap(pair[0], pair[1]);
+  return pair;
+}
+
+mlir::Operation *idleResourceRoot(mlir::Value value) {
+  while (auto previous = pulse::linearPredecessor(value))
+    value = previous;
+  return value.getDefiningOp();
+}
+
+bool onIdlePumpCarrier(mlir::Operation *root, IdleCouplingPair pair) {
+  if (!root)
+    return false;
+  return llvm::any_of(root->getOperands(), [&](mlir::Value value) {
+    const auto carrier = idleCarrier(value);
+    return carrier == pair[0] || carrier == pair[1];
+  });
+}
+
+mlir::Value idlePumpRoot(mlir::Block &block, mlir::Operation *source) {
+  auto coupling = mlir::dyn_cast<pulse::GetCouplingLineOp>(source);
+  std::optional<IdleCouplingPair> pair;
+  if (coupling)
+    pair = idleCouplingPair(coupling);
+  mlir::Value found;
+  for (auto &op : block) {
+    bool matches = false;
+    if (pair) {
+      if (auto line = mlir::dyn_cast<pulse::GetCouplingLineOp>(op))
+        matches =
+            line.getQudits().size() == 2 && idleCouplingPair(line) == *pair;
+    } else if (auto line = mlir::dyn_cast<pulse::GetDriveLineOp>(op)) {
+      matches =
+          line.getOthers().empty() &&
+          idleCarrier(line.getQudit()) == idleCarrier(source->getOperand(0)) &&
+          pulse::lineNumberOf(line) == pulse::lineNumberOf(source);
+      if (matches) {
+        for (llvm::StringRef attr :
+             {"drive_scale_rad_per_ns", "transition", "drives_one_transition"})
+          if (line->getAttr(attr) != source->getAttr(attr))
+            throw Unsupported("an idle pump drive's line calibration differs "
+                              "from the program");
+        auto existing = line->getAttr("frequency_hz");
+        auto supplied = source->getAttr("frequency_hz");
+        if (existing && supplied && existing != supplied)
+          throw Unsupported("an idle pump drive's line frequency differs "
+                            "from the program");
+      }
+    }
+    if (!matches)
+      continue;
+    if (found)
+      throw Unsupported("an idle pump needs one root for each line");
+    found = op.getResult(0);
+  }
+  if (found)
+    return found;
+
+  mlir::OpBuilder builder(block.getTerminator());
+  mlir::IRMapping map;
+  for (auto qudit : source->getOperands()) {
+    const auto carrier = idleCarrier(qudit);
+    pulse::QuditAllocOp found;
+    for (auto alloc : block.getOps<pulse::QuditAllocOp>())
+      if (alloc.getQuditAttr().getInt() == carrier) {
+        found = alloc;
+        break;
+      }
+    if (!found)
+      found = mlir::cast<pulse::QuditAllocOp>(
+          builder.clone(*qudit.getDefiningOp()));
+    map.map(qudit, found->getResult(0));
+  }
+  return builder.clone(*source, map)->getResult(0);
+}
+
+mlir::Value idlePumpTone(mlir::Block &block, pulse::ToneOp source) {
+  auto sameConstant = [](mlir::Value a, mlir::Value b) {
+    auto left = a.getDefiningOp<mlir::arith::ConstantOp>();
+    auto right = b.getDefiningOp<mlir::arith::ConstantOp>();
+    return left && right && left.getValue() == right.getValue();
+  };
+  for (auto tone : block.getOps<pulse::ToneOp>())
+    if (tone->getAttr(pulse::kCouplingToneAttr) ==
+            source->getAttr(pulse::kCouplingToneAttr) &&
+        sameConstant(tone.getFrequencyHz(), source.getFrequencyHz()) &&
+        sameConstant(tone.getPhaseRad(), source.getPhaseRad()))
+      return tone.getTone();
+  return {};
+}
+
+void extendIdlePumpFrequencies(mlir::ModuleOp base, mlir::ModuleOp donor,
+                               IdleCouplingPair pair) {
+  auto existing =
+      base->getAttrOfType<pulse::QuantumSystemAttr>(pulse::kQuantumSystemAttr);
+  auto supplied =
+      donor->getAttrOfType<pulse::QuantumSystemAttr>(pulse::kQuantumSystemAttr);
+  if (!existing || !existing.getQuditFrequencyHz() || !supplied ||
+      !supplied.getQuditFrequencyHz())
+    throw InvalidValue("an idle pump needs its two carrier frequencies");
+  auto before = existing.getQuditFrequencyHz().asArrayRef();
+  auto from = supplied.getQuditFrequencyHz().asArrayRef();
+  const auto count = static_cast<size_t>(pair[1]) + 1;
+  if (from.size() < count)
+    throw InvalidValue("an idle pump has no frequency for one of its carriers");
+  for (auto qudit : pair)
+    if (static_cast<size_t>(qudit) < before.size() &&
+        before[qudit] != from[qudit])
+      throw InvalidValue(
+          "an idle pump's carrier frequency differs from the program");
+  auto *context = base.getContext();
+  auto declared = base->getAttrOfType<mlir::IntegerAttr>("pulse.qudit_count");
+  if (!declared || declared.getInt() < pair[1] + 1)
+    base->setAttr("pulse.qudit_count",
+                  mlir::IntegerAttr::get(mlir::IntegerType::get(context, 64),
+                                         pair[1] + 1));
+  if (before.size() >= count)
+    return;
+  llvm::SmallVector<double> frequencies(before);
+  llvm::append_range(frequencies,
+                     from.slice(before.size(), count - before.size()));
+  base->setAttr(pulse::kQuantumSystemAttr,
+                pulse::QuantumSystemAttr::get(
+                    context, mlir::DenseF64ArrayAttr::get(context, frequencies),
+                    existing.getLevelCounts(), existing.getAnharmonicityHz(),
+                    existing.getT1Ns(), existing.getT2Ns(),
+                    existing.getDriveScaleRadPerNs(),
+                    existing.getStaticTerms()));
+}
+
+void placeIdlePump(mlir::ModuleOp base, mlir::Block &block, mlir::Block &donor,
+                   const cqp_idle_fill &fill) {
+  std::optional<IdleCouplingPair> pair;
+  llvm::SmallVector<pulse::DriveOp> drives;
+  for (auto &op : donor) {
+    if (auto drive = mlir::dyn_cast<pulse::DriveOp>(op)) {
+      drives.push_back(drive);
+      auto *root = idleResourceRoot(drive.getLine());
+      if (auto coupling =
+              mlir::dyn_cast_or_null<pulse::GetCouplingLineOp>(root)) {
+        auto members = idleCouplingPair(coupling);
+        if ((pair && *pair != members) ||
+            (fill.qudit != members[0] && fill.qudit != members[1]))
+          throw Unsupported("an idle pump must reach its selected qudit on one "
+                            "coupling line");
+        pair = members;
+      }
+    } else if (!mlir::isPure(&op) &&
+               !mlir::isa<pulse::ToneOp, mlir::func::ReturnOp>(op)) {
+      throw Unsupported("an idle pump may contain only fixed drives");
+    }
+  }
+  if (!pair)
+    throw Unsupported("an idle pump has no coupling-line drive");
+
+  // Check both carriers before inserting any of this donor's simultaneous
+  // drives.
+  const IdleLineTimes times(block);
+  for (auto &op : block) {
+    if (!mlir::isa<pulse::DriveOp, pulse::DriveBasebandOp, pulse::ReadoutOp,
+                   pulse::ProbeOp>(op))
+      continue;
+    const auto [start, end] = times(&op);
+    if (start < fill.end_cycles && fill.start_cycles < end &&
+        onIdlePumpCarrier(idleResourceRoot(op.getOperand(0)), *pair))
+      throw InvalidValue(
+          "an idle pump carrier is busy during its available window");
+  }
+
+  base->setAttr(pulse::kCouplingLinesAttr,
+                mlir::UnitAttr::get(base.getContext()));
+  extendIdlePumpFrequencies(
+      base, donor.getParentOp()->getParentOfType<mlir::ModuleOp>(), *pair);
+  for (auto drive : drives) {
+    auto *root = idleResourceRoot(drive.getLine());
+    auto quditLine = mlir::dyn_cast_or_null<pulse::GetDriveLineOp>(root);
+    auto coupledLine = mlir::dyn_cast_or_null<pulse::GetCouplingLineOp>(root);
+    auto *toneRoot = idleResourceRoot(drive.getTone());
+    if (!onIdlePumpCarrier(root, *pair) ||
+        (quditLine && (!quditLine.getOthers().empty() || toneRoot != root)) ||
+        (!quditLine && !coupledLine))
+      throw Unsupported("an idle pump needs the native tones of its own lines");
+    const auto offset = pulse::startCycles(drive);
+    const auto duration = pulse::durationCycles(drive);
+    const auto start =
+        offset ? checkedAdd(fill.start_cycles, *offset) : std::nullopt;
+    const auto end =
+        start && duration ? checkedAdd(*start, *duration) : std::nullopt;
+    if (!offset || *offset < 0 || !start || !duration || *duration <= 0 ||
+        !end || *end > fill.end_cycles)
+      throw InvalidValue("an idle pump drive is outside its available window");
+    auto line = idlePumpRoot(block, root);
+    mlir::Value tone;
+    if (coupledLine) {
+      auto source = mlir::dyn_cast_or_null<pulse::ToneOp>(toneRoot);
+      if (!source || !source->hasAttr(pulse::kCouplingToneAttr))
+        throw Unsupported("an idle pump needs a native coupling tone");
+      tone = idlePumpTone(block, source);
+    } else {
+      tone = line.getDefiningOp<pulse::GetDriveLineOp>().getTone();
+    }
+    insertIdleDrive(block, line, tone, drive, *start, *end);
   }
 }
 
@@ -501,11 +785,6 @@ void resumeIdleLine(mlir::OpBuilder &builder, const IdleLineTimes &times,
   } else if (cut.next) {
     cut.next->set(result);
   }
-}
-
-int64_t idleCarrier(mlir::Value qudit) {
-  auto allocated = qudit.getDefiningOp<pulse::QuditAllocOp>();
-  return allocated ? allocated.getQuditAttr().getInt() : -1;
 }
 
 struct IdleResourceCut {
@@ -977,11 +1256,361 @@ void placeIdleReset(mlir::func::FuncOp main, mlir::func::FuncOp donor,
     readoutCut.split.erase();
 }
 
+/// Add the selected line's tone to a loop that previously only waited or
+/// synchronized on its line. Every later use resumes from the loop's tone.
+mlir::Value carryIdleTone(mlir::scf::ForOp &loop, pulse::GetDriveLineOp host) {
+  if (host->getBlock() != loop->getBlock() || !host->isBeforeInBlock(loop))
+    throw Unsupported("a retained idle fill needs a tone from before the loop");
+  mlir::Value tone = host.getTone();
+  auto *after = nextIdleUse(tone);
+  while (after) {
+    auto *user = after->getOwner();
+    if (user == loop.getOperation() || user->getBlock() != loop->getBlock())
+      throw Unsupported(
+          "a retained idle fill needs a linear tone outside the loop");
+    if (!user->isBeforeInBlock(loop))
+      break;
+    tone = nextIdleValue(*after);
+    after = nextIdleUse(tone);
+  }
+  auto extended = pulse::carryLoopValue(loop, tone);
+  if (!extended)
+    throw Unsupported(
+        "a retained idle fill could not carry its tone through the loop");
+  loop = extended;
+  if (after)
+    after->set(loop.getResults().back());
+  return loop.getRegionIterArgs().back();
+}
+
+// Candidate helper for Module.cpp. The caller owns a clone of the prepared
+// source, has resolved every insertion point on that clone, and will run its
+// original scheduler after splicing all the fills.
+
+struct IdleSourcePoint {
+  // A negative site names the function's end. Occurrences distinguish
+  // several copies of a source site present in the prepared program.
+  int64_t site;
+  size_t occurrence;
+  bool after;
+};
+
+mlir::Operation *idleSourceAnchor(mlir::func::FuncOp main,
+                                  IdleSourcePoint point) {
+  if (point.site < 0)
+    return main.getBody().front().getTerminator();
+  mlir::Operation *anchor = nullptr;
+  main.walk([&](mlir::Operation *op) {
+    auto loc = mlir::dyn_cast<mlir::FileLineColLoc>(op->getLoc());
+    if (!loc || loc.getFilename().getValue() != "pulse.site" ||
+        static_cast<int64_t>(loc.getLine()) != point.site ||
+        loc.getColumn() != 0)
+      return mlir::WalkResult::advance();
+    if (point.occurrence > 0) {
+      --point.occurrence;
+      return mlir::WalkResult::advance();
+    }
+    anchor = point.after ? op->getNextNode() : op;
+    return mlir::WalkResult::interrupt();
+  });
+  if (!anchor)
+    throw Unsupported(
+        "an idle tile has no matching point in the prepared source");
+  return anchor;
+}
+
+/// The linear line or tone from `root` that is current immediately before
+/// `anchor`. A retained loop must explicitly carry any resource used inside.
+mlir::Value idleInputAt(mlir::Operation *anchor, pulse::GetDriveLineOp root,
+                        mlir::Type type) {
+  auto matches = [&](mlir::Value value) {
+    return value.getType() == type && idleResourceRoot(value) == root;
+  };
+  for (auto *before = anchor->getPrevNode(); before;
+       before = before->getPrevNode()) {
+    auto found = llvm::find_if(before->getResults(), matches);
+    if (found != before->getResults().end())
+      return *found;
+  }
+  auto arguments = anchor->getBlock()->getArguments();
+  auto found = llvm::find_if(arguments, matches);
+  return found != arguments.end() ? *found : mlir::Value();
+}
+
+mlir::OpOperand *idleSuccessorAt(mlir::Operation *anchor, mlir::Value input) {
+  auto *use = nextIdleUse(input);
+  if (use && (use->getOwner()->getBlock() != anchor->getBlock() ||
+              use->getOwner()->isBeforeInBlock(anchor)))
+    throw Unsupported(
+        "an idle tile needs a linear successor at its source point");
+  return use;
+}
+
+struct IdleSourcePulse {
+  pulse::DriveOp drive;
+  int64_t start;
+  int64_t end;
+};
+
+struct IdleSourceDonor {
+  pulse::GetDriveLineOp root;
+  llvm::SmallVector<IdleSourcePulse> pulses;
+  int64_t duration = 0;
+};
+
+void spliceIdleDrive(mlir::Operation *anchor, pulse::GetDriveLineOp root,
+                     const IdleSourceDonor &donor, int64_t waitBefore,
+                     int64_t waitAfter, uint32_t marker) {
+  const auto padding = checkedAdd(waitBefore, waitAfter);
+  const auto span =
+      padding ? checkedAdd(*padding, donor.duration) : std::nullopt;
+  if (waitBefore < 0 || waitAfter < 0 || !span ||
+      *span > pulse::kScheduleCycleLimit ||
+      marker > uint32_t{std::numeric_limits<int32_t>::max()})
+    throw InvalidValue("an idle tile has an invalid wait or source number");
+  auto loop = mlir::dyn_cast<mlir::scf::ForOp>(anchor->getParentOp());
+  if (!mlir::isa<mlir::func::FuncOp>(anchor->getParentOp()) &&
+      (!loop || !mlir::isa<mlir::func::FuncOp>(loop->getParentOp())))
+    throw Unsupported(
+        "a source idle drive needs a fixed entry or top-level loop body");
+  const auto lineType = root.getLine().getType();
+  const auto toneType = root.getTone().getType();
+  auto line = idleInputAt(anchor, root, lineType);
+  if (!line)
+    throw Unsupported(
+        "an idle drive's line is unavailable at its source point");
+  auto tone = idleInputAt(anchor, root, toneType);
+  if (!tone && loop) {
+    tone = carryIdleTone(loop, root);
+    line = idleInputAt(anchor, root, lineType);
+  }
+  if (!tone || !line)
+    throw Unsupported(
+        "an idle drive's tone cannot be carried at its source point");
+  auto *lineUse = idleSuccessorAt(anchor, line);
+  auto *toneUse = idleSuccessorAt(anchor, tone);
+  mlir::OpBuilder builder(anchor);
+  auto loc =
+      mlir::FileLineColLoc::get(builder.getContext(), "pulse.site", marker, 1);
+  auto written = [&](mlir::Operation *op) {
+    pulse::setTiming(op, std::nullopt, std::nullopt, {});
+    op->setLoc(loc);
+    op->setAttr("pulse.written", builder.getUnitAttr());
+  };
+  auto wait = [&](mlir::Value input, int64_t cycles) {
+    if (!cycles)
+      return input;
+    auto result = idleWait(builder, input, 0, cycles);
+    written(result.getDefiningOp());
+    return result;
+  };
+  mlir::IRMapping map;
+  line = wait(line, waitBefore);
+  int64_t end = 0;
+  for (const auto &event : donor.pulses) {
+    auto input = event.drive;
+    cloneIdleWaveform(builder, map, input.getPulse());
+    map.map(input.getLine(), wait(line, event.start - end));
+    map.map(input.getTone(), tone);
+    auto drive = mlir::cast<pulse::DriveOp>(builder.clone(*input, map));
+    written(drive);
+    line = drive.getUpdatedLine();
+    tone = drive.getUpdatedTone();
+    end = event.end;
+  }
+  auto last = wait(line, donor.duration - end + waitAfter);
+  if (lineUse)
+    lineUse->set(last);
+  if (toneUse)
+    toneUse->set(tone);
+}
+
+/// A drive fill with the padding set by the planner. The donor stays live
+/// until its waveforms and drives have been cloned into the prepared source.
+struct IdleSourceDrive {
+  IdleSourcePoint point;
+  int64_t qudit;
+  IdleSourceDonor donor;
+  int64_t waitBefore;
+  int64_t waitAfter;
+  uint32_t marker;
+};
+
+void spliceIdleDrives(mlir::ModuleOp base,
+                      llvm::ArrayRef<IdleSourceDrive> drives) {
+  auto main = idleMain(base);
+  if (pulse::saysCouplingLines(base) ||
+      pulse::scheduleStateOf(main) != pulse::ScheduleState::Unscheduled)
+    throw Unsupported(
+        "source idle drives need ordinary lines in an unscheduled program");
+  auto verified = main.walk([](mlir::Operation *op) {
+    if (mlir::isa<mlir::scf::IfOp, pulse::CallOp, pulse::ScheduleBlockOp>(op))
+      return mlir::WalkResult::interrupt();
+    return mlir::WalkResult::advance();
+  });
+  if (verified.wasInterrupted())
+    throw Unsupported("source idle drives need a prepared program without "
+                      "retained calls or branches");
+
+  llvm::DenseMap<int64_t, pulse::GetDriveLineOp> roots;
+  for (auto root : main.getBody().front().getOps<pulse::GetDriveLineOp>()) {
+    auto qudit = idleCarrier(root.getQudit());
+    auto [found, unique] = roots.try_emplace(qudit, root);
+    if (!unique || !root.getOthers().empty())
+      found->second = {};
+  }
+
+  llvm::SmallVector<mlir::Operation *> anchors;
+  for (const IdleSourceDrive &drive : drives)
+    anchors.push_back(idleSourceAnchor(main, drive.point));
+  for (auto [drive, anchor] : llvm::zip(drives, anchors)) {
+    auto root = roots.lookup(drive.qudit);
+    if (!root ||
+        pulse::lineNumberOf(root) != pulse::lineNumberOf(drive.donor.root))
+      throw Unsupported(
+          "an idle tile needs an unshared drive line in the prepared source");
+    spliceIdleDrive(anchor, root, drive.donor, drive.waitBefore,
+                    drive.waitAfter, drive.marker);
+  }
+}
+
+/// Read a single ordinary drive line's scheduled drives and waits. The
+/// linear chain keeps its own tone and remains available through the donor.
+IdleSourceDonor idleSourceDonor(mlir::ModuleOp donor, double clockGHz,
+                                int64_t qudit) {
+  if (pulse::saysCouplingLines(donor) || pulse::clockGHz(donor) != clockGHz)
+    throw Unsupported("a source idle drive needs a donor at the program clock");
+  auto main = flatIdleMain(donor);
+  IdleSourceDonor result;
+  mlir::Value line, tone;
+  for (auto &op : main.getBody().front()) {
+    auto drive = mlir::dyn_cast<pulse::DriveOp>(op);
+    auto wait = mlir::dyn_cast<pulse::WaitOp>(op);
+    if (!drive && !wait) {
+      if (!mlir::isa<pulse::QuditAllocOp, pulse::GetDriveLineOp,
+                     mlir::func::ReturnOp>(&op) &&
+          !mlir::isPure(&op))
+        throw Unsupported("a source idle tile needs fixed drives and waits");
+      continue;
+    }
+    auto input = drive ? drive.getLine() : wait.getLine();
+    if (!result.root) {
+      result.root = input.getDefiningOp<pulse::GetDriveLineOp>();
+      if (!result.root || !result.root.getOthers().empty() ||
+          idleCarrier(result.root.getQudit()) != qudit)
+        throw Unsupported("a source idle tile needs its selected drive line");
+      line = result.root.getLine();
+      tone = result.root.getTone();
+    }
+    if (input != line)
+      throw Unsupported("a source idle tile needs a linear drive line");
+    const auto start = pulse::startCycles(&op);
+    const auto length = pulse::durationCycles(&op);
+    const auto end =
+        start && length ? checkedAdd(*start, *length) : std::nullopt;
+    if (!end || *start < result.duration || *length < 0 ||
+        op.hasAttr("pulse.variable_wait"))
+      throw Unsupported("a source idle tile needs fixed drives and waits");
+    result.duration = *end;
+    if (drive) {
+      if (*length == 0 || drive.getTone() != tone ||
+          op.hasAttr("phase_offset") || op.hasAttr("frame_phase_offset"))
+        throw Unsupported(
+            "a source idle tile needs the selected drive line's ordinary tone");
+      result.pulses.push_back({drive, *start, *end});
+      line = drive.getUpdatedLine();
+      tone = drive.getUpdatedTone();
+    } else {
+      line = wait.getUpdatedLine();
+    }
+  }
+  if (result.pulses.empty())
+    throw Unsupported("a source idle tile needs at least one drive");
+  return result;
+}
+
+void placeRetainedIdleDrive(mlir::ModuleOp base, mlir::scf::ForOp &loop,
+                            const cqp_idle_fill &fill) {
+  if (pulse::saysCouplingLines(base) ||
+      pulse::constantTripCount(loop).value_or(0) < 2)
+    throw Unsupported("a retained idle fill needs a fixed ordinary drive loop");
+  auto &body = *loop.getBody();
+  std::optional<int64_t> first, period;
+  int64_t last = 0;
+  for (auto &op : body) {
+    if (!mlir::isa<pulse::DriveOp, pulse::WaitOp>(&op)) {
+      if (!mlir::isa<pulse::SyncOp, mlir::scf::YieldOp>(&op) &&
+          !mlir::isPure(&op))
+        throw Unsupported("a retained idle fill needs a plain drive loop");
+      continue;
+    }
+    const auto start = pulse::startCycles(&op),
+               length = pulse::durationCycles(&op);
+    const auto end =
+        start && length ? checkedAdd(*start, *length) : std::nullopt;
+    auto periods = pulse::periodCycles(&op);
+    if (!end || periods.size() != 1 || periods[0] <= 0 ||
+        (period && *period != periods[0]))
+      throw Unsupported("a retained idle fill needs one fixed loop period");
+    first = std::min(first.value_or(*start), *start);
+    period = periods[0];
+    last = std::max(last, *end);
+  }
+  const auto roundEnd =
+      first && period ? checkedAdd(*first, *period) : std::nullopt;
+  if (!roundEnd || last > *roundEnd || fill.qudit < 0 || !fill.bytecode ||
+      !fill.bytecode_size || fill.start_cycles < *first ||
+      fill.end_cycles <= fill.start_cycles || fill.end_cycles > *roundEnd)
+    throw Unsupported(
+        "a retained idle fill must fit within the first loop round");
+
+  mlir::Value line, tone;
+  pulse::GetDriveLineOp host;
+  for (auto argument : loop.getRegionIterArgs()) {
+    if (!mlir::isa<pulse::DriveLineType, pulse::ToneType>(argument.getType()))
+      continue;
+    auto root = mlir::dyn_cast_or_null<pulse::GetDriveLineOp>(
+        idleResourceRoot(argument));
+    if (!root || idleCarrier(root.getQudit()) != fill.qudit)
+      continue;
+    if ((host && host != root) || !root.getOthers().empty())
+      throw Unsupported("a retained idle fill needs one unshared drive line");
+    host = root;
+    if (mlir::isa<pulse::DriveLineType>(argument.getType()))
+      line = argument;
+    else if (mlir::isa<pulse::ToneType>(argument.getType()))
+      tone = argument;
+  }
+  if (!line || !host)
+    throw Unsupported(
+        "a retained idle fill needs a drive line carried by the loop");
+
+  auto donor = loader::read(base.getContext(),
+                            {fill.bytecode, fill.bytecode_size}, true);
+  const auto pattern =
+      idleSourceDonor(*donor, pulse::clockGHz(base), fill.qudit);
+  if (pulse::lineNumberOf(pattern.root) != pulse::lineNumberOf(host))
+    throw Unsupported(
+        "a retained idle fill must use its selected line's ordinary tone");
+  const auto end = checkedAdd(fill.start_cycles, pattern.duration);
+  if (!end || *end > fill.end_cycles)
+    throw InvalidValue("a retained idle drive is outside its available window");
+  if (!tone) {
+    const auto argument = mlir::cast<mlir::BlockArgument>(line).getArgNumber();
+    tone = carryIdleTone(loop, host);
+    line = loop.getBody()->getArgument(argument);
+  }
+  const auto stride = *period;
+  for (const auto &event : pattern.pulses)
+    insertIdleDrive(*loop.getBody(), line, tone, event.drive,
+                    fill.start_cycles + event.start,
+                    fill.start_cycles + event.end, roundEnd,
+                    llvm::ArrayRef<int64_t>(stride));
+}
+
 bool placeIdleFill(mlir::ModuleOp base, mlir::func::FuncOp main,
                    const cqp_idle_fill &fill, bool authoredBranches,
-                   bool &sends) {
-  if (fill.size != sizeof(fill))
-    throw capi::AbiError("unsupported idle fill input layout");
+                   bool &sends, bool &pumps) {
   if (!fill.bytecode || !fill.bytecode_size || fill.start_cycles < 0 ||
       fill.end_cycles <= fill.start_cycles)
     throw InvalidValue(
@@ -996,7 +1625,9 @@ bool placeIdleFill(mlir::ModuleOp base, mlir::func::FuncOp main,
   auto readouts = source.getOps<pulse::ReadoutOp>();
   if (!readouts.empty()) {
     const bool submits = !source.getOps<classical::SubmitOp>().empty();
-    if (authoredBranches || submits || !llvm::hasSingleElement(readouts) ||
+    const bool conditional = !source.getOps<mlir::scf::IfOp>().empty();
+    if (authoredBranches || submits || !conditional ||
+        !llvm::hasSingleElement(readouts) ||
         !llvm::hasSingleElement(source.getOps<pulse::GetDriveLineOp>()) ||
         !llvm::hasSingleElement(source.getOps<pulse::GetReadoutLineOp>()))
       placeAnchoredReadingFill(base, main, from, fill);
@@ -1010,6 +1641,11 @@ bool placeIdleFill(mlir::ModuleOp base, mlir::func::FuncOp main,
         "a drive-only idle fill needs a schedule without branches");
   flatIdleMain(*donor);
   auto &block = main.getBody().front();
+  if (pulse::saysCouplingLines(*donor)) {
+    placeIdlePump(base, block, source, fill);
+    pumps = true;
+    return false;
+  }
   auto carrier = [](pulse::GetDriveLineOp line) -> int64_t {
     auto allocated = line.getQudit().getDefiningOp<pulse::QuditAllocOp>();
     return allocated ? allocated.getQuditAttr().getInt() : -1;
@@ -1071,7 +1707,8 @@ bool placeIdleFill(mlir::ModuleOp base, mlir::func::FuncOp main,
         insertIdleWait(block, root, wait, *start, *end);
       lines[wait.getUpdatedLine()] = fetch;
     } else {
-      insertIdleDrive(block, root, drive, *start, *end);
+      insertIdleDrive(block, root.getLine(), root.getTone(), drive, *start,
+                      *end);
       lines[drive.getUpdatedLine()] = fetch;
       tones[drive.getUpdatedTone()] = fetch;
     }
@@ -1145,12 +1782,13 @@ bool canShareAmplitudeVerification(mlir::ModuleOp module) {
 
 void scheduleDefinitions(cqp_module_s &handle,
                          const cqp_schedule_options &options,
-                         cqp_module *placed) {
+                         cqp_module *placed, bool owned) {
   const auto &pending = handle.pendingDefinitions;
   if (handle.decoded.kernelCalls && !pending)
     throw Unsupported("definition calls require their resolved native callees");
   auto candidate =
-      mlir::OwningOpRef<mlir::ModuleOp>(handle.decoded.module->clone());
+      owned ? std::move(handle.decoded.module)
+            : mlir::OwningOpRef<mlir::ModuleOp>(handle.decoded.module->clone());
   // The loader has already resolved its references. Retiming places their
   // callees for the lengths in the loaded program.
   if (!pending || resolveDefinitionsIn(*candidate, pending->definitions, "main",
@@ -1202,6 +1840,15 @@ cqp_status cqp_context_acquire(cqp_context *out) {
   });
 }
 
+cqp_status cqp_context_acquire_private(cqp_context *out) {
+  return capi::protect([&] {
+    auto &result = require(out, "out");
+    result = nullptr;
+    registerContextForkHandlers();
+    result = new cqp_context_s(true);
+  });
+}
+
 void cqp_context_release(cqp_context context) {
   capi::resetError();
   delete context;
@@ -1216,7 +1863,7 @@ cqp_status cqp_module_build_packed(cqp_context context, const int64_t *words,
     result = nullptr;
     auto &lease = require(context, "context");
     auto &input = require(inputs, "inputs");
-    if (input.size < sizeof(input))
+    if (input.size < CQP_ABI_SIZE_THROUGH(cqp_build_inputs, lost_line_count))
       throw capi::AbiError(
           "cqp_build_inputs is smaller than this ABI requires");
     if (input.schema_major != CQP_PACKED_SCHEMA_MAJOR ||
@@ -1251,25 +1898,35 @@ cqp_status cqp_module_build_packed(cqp_context context, const int64_t *words,
                         input.readout_freqs ? std::optional{readout}
                                             : std::nullopt,
                         lost,
-                        (input.flags & CQP_BUILD_DEFINITION_CALLS) != 0};
+                        (input.flags & CQP_BUILD_DEFINITION_CALLS) != 0,
+                        true};
     std::lock_guard guard(lease.mutex);
     auto count = static_cast<int64_t>(word_count);
-    SharedContextPool::charge(lease.context.get(), count);
+    if (!lease.isPrivate)
+      SharedContextPool::charge(lease.context.get(), count);
     auto decoded = decodePacked(*lease.builder, stream, packed);
-    if (decoded.retry == PackedRetry::Simulation) {
-      auto simulation = SimulationContextPool::acquire(count);
-      auto builder = std::make_unique<mlir::OpBuilder>(simulation.get());
-      lease.builder = std::move(builder);
-      lease.context = std::move(simulation);
-      decoded = decodePacked(*lease.builder, stream, packed);
-    }
     auto moduleContext = lease.context;
+    if (decoded.retry == PackedRetry::Simulation) {
+      if (lease.isPrivate) {
+        moduleContext = lease.privateVariant(true);
+        mlir::OpBuilder builder(moduleContext.get());
+        decoded = decodePacked(builder, stream, packed);
+      } else {
+        moduleContext = SimulationContextPool::acquire(count);
+        auto builder = std::make_unique<mlir::OpBuilder>(moduleContext.get());
+        lease.builder = std::move(builder);
+        lease.context = moduleContext;
+        decoded = decodePacked(*lease.builder, stream, packed);
+      }
+    }
     if (decoded.retry == PackedRetry::Coupling) {
       if (!pulse::holdsCouplingLines(*moduleContext))
-        moduleContext = SharedContextPool::acquireCoupled();
+        moduleContext = lease.isPrivate ? lease.privateVariant(false)
+                                        : SharedContextPool::acquireCoupled();
       if (!moduleContext->getLoadedDialect<simulation::SimulationDialect>() &&
           packedHasExpectation(stream))
-        moduleContext = SimulationContextPool::acquire(count);
+        moduleContext = lease.isPrivate ? lease.privateVariant(true)
+                                        : SimulationContextPool::acquire(count);
       mlir::OpBuilder builder(moduleContext.get());
       decoded = decodePackedCoupled(builder, stream, packed);
     }
@@ -1301,8 +1958,7 @@ cqp_status cqp_module_without_coupling_lines(cqp_module module,
     auto ir = *handle.decoded.module;
     if (!pulse::holdsCouplingLine(ir))
       return;
-    if (auto main = ir.lookupSymbol<mlir::func::FuncOp>("main");
-        !main || main.getNumArguments())
+    if (auto main = mainFunction(ir); !main || main.getNumArguments())
       throw InvalidValue("the coupling projection takes a concrete program");
     std::string why;
     auto copy = withoutCouplingLines(ir, why);
@@ -1412,51 +2068,69 @@ cqp_status cqp_module_lower_selects(cqp_module module, const char *const *kinds,
   });
 }
 
-static cqp_status scheduleModule(cqp_module module,
-                                 const cqp_schedule_options *options,
-                                 cqp_module *placed, bool keepPlaced) {
-  return capi::protect([&] {
-    if (keepPlaced)
-      require(placed, "placed") = nullptr;
-    auto &handle = require(module, "module");
-    auto &opts = require(options, "options");
-    if (opts.size < sizeof(opts))
-      throw capi::AbiError(
-          "cqp_schedule_options is smaller than this ABI requires");
-    require(opts.policy, "policy");
-    std::lock_guard guard(handle.mutex);
-    handle.clearCachedModuleState();
-    auto ir = *handle.decoded.module;
-    auto main = ir.lookupSymbol<mlir::func::FuncOp>("main");
-    if (handle.decoded.kernelCalls ||
-        (main && main->hasAttr("pulse.loaded_entry"))) {
-      scheduleDefinitions(handle, opts, placed);
-      return;
-    }
-    auto settings = schedulePipelineOptions(
-        ir, opts.policy, opts.max_drives, opts.max_readouts,
-        opts.readout_latency, opts.switch_penalty, true);
-    auto passes = ContextStore::take(handle.context.get(), settings);
-    if (!passes) {
-      passes = std::make_unique<mlir::PassManager>(handle.context.get());
-      addSchedulePasses(*passes, settings);
-    }
-    runPipelineVerifyingOnce(*passes, ir, "pulse scheduling failed", true);
-    handle.scheduledIrVerified = true;
-    ContextStore::keep(handle.context.get(), std::move(settings),
-                       std::move(passes));
-  });
+static void scheduleModule(cqp_module module,
+                           const cqp_schedule_options *options,
+                           cqp_module *placed, bool keepPlaced,
+                           bool foldBoundValues = false, bool owned = false) {
+  if (keepPlaced)
+    require(placed, "placed") = nullptr;
+  auto &handle = require(module, "module");
+  auto &opts = require(options, "options");
+  if (opts.size < CQP_ABI_SIZE_THROUGH(cqp_schedule_options, switch_penalty))
+    throw capi::AbiError(
+        "cqp_schedule_options is smaller than this ABI requires");
+  require(opts.policy, "policy");
+  std::lock_guard guard(handle.mutex);
+  handle.clearCachedModuleState();
+  auto ir = *handle.decoded.module;
+  auto hasLoadedEntry = [&] {
+    auto main = mainFunction(ir);
+    return main && main->hasAttr("pulse.loaded_entry");
+  };
+  if (handle.decoded.kernelCalls || hasLoadedEntry()) {
+    if (foldBoundValues)
+      throw InvalidValue("bind and schedule requires a packed entry");
+    scheduleDefinitions(handle, opts, placed, owned);
+    return;
+  }
+  auto settings = schedulePipelineOptions(
+      ir, opts.policy, opts.max_drives, opts.max_readouts, opts.readout_latency,
+      opts.switch_penalty, true, std::nullopt, foldBoundValues);
+  auto passes = ContextStore::take(handle.context.get(), settings);
+  if (!passes) {
+    passes = std::make_unique<mlir::PassManager>(handle.context.get());
+    addSchedulePasses(*passes, settings);
+  }
+  runPipelineVerifyingOnce(*passes, ir, "pulse scheduling failed", true);
+  handle.scheduledIrVerified = true;
+  ContextStore::keep(handle.context.get(), std::move(settings),
+                     std::move(passes));
 }
 
 cqp_status cqp_module_schedule(cqp_module module,
                                const cqp_schedule_options *options) {
-  return scheduleModule(module, options, nullptr, false);
+  return capi::protect(
+      [&] { scheduleModule(module, options, nullptr, false); });
 }
 
 cqp_status cqp_module_schedule_with_placed(cqp_module module,
                                            const cqp_schedule_options *options,
                                            cqp_module *placed) {
-  return scheduleModule(module, options, placed, true);
+  return capi::protect([&] { scheduleModule(module, options, placed, true); });
+}
+
+cqp_status cqp_module_schedule_owned(cqp_module *module,
+                                     const cqp_schedule_options *options,
+                                     cqp_module *placed) {
+  return capi::protect([&] {
+    auto &result = require(module, "module");
+    auto owned = std::unique_ptr<cqp_module_s>(std::exchange(result, nullptr));
+    if (placed == module)
+      throw InvalidValue("placed must be a separate output slot");
+    scheduleModule(owned.get(), options, placed, placed != nullptr,
+                   /*foldBoundValues=*/false, /*owned=*/true);
+    result = owned.release();
+  });
 }
 
 cqp_status cqp_module_with_result_waits(cqp_module module,
@@ -1468,6 +2142,7 @@ cqp_status cqp_module_with_result_waits(cqp_module module,
     auto &handle = require(module, "module");
     std::map<int64_t, std::vector<int64_t>> byReadout;
     for (const auto &wait : inputSpan(waits, wait_count, "waits")) {
+      capi::checkFixedLayout(wait, "result wait");
       if (wait.readout_operation < 0 || wait.qudit < -1 || wait.cycles < 0 ||
           wait.cycles > pulse::kScheduleCycleLimit ||
           (wait.line_kind != CQP_RESULT_WAIT_DRIVE &&
@@ -1533,11 +2208,13 @@ cqp_status cqp_module_program_window(cqp_module module, int64_t start_cycles,
           "a program window restart must be finite and nonnegative");
     std::map<int64_t, double> phases;
     for (const auto &phase :
-         inputSpan(gap_phases, gap_phase_count, "gap_phases"))
+         inputSpan(gap_phases, gap_phase_count, "gap_phases")) {
+      capi::checkFixedLayout(phase, "program window gap phase");
       if (phase.tone < 0 || !std::isfinite(phase.phase_rad) ||
           !phases.try_emplace(phase.tone, phase.phase_rad).second)
         throw InvalidValue("program window gap phases need distinct tone "
                            "indices and finite phases");
+    }
     std::lock_guard guard(handle.mutex);
     auto ir = *handle.decoded.module;
     std::string error;
@@ -1583,7 +2260,7 @@ public:
       concreteGuard.lock();
       return;
     }
-    if (role->size < sizeof(*role))
+    if (role->size < CQP_ABI_SIZE_THROUGH(cqp_export_role, symbol_count))
       throw capi::AbiError("cqp_export_role is too small");
     auto &symbolic = require(role->symbolic_module, "symbolic module");
     if (&handle == &symbolic)
@@ -1591,8 +2268,7 @@ public:
     symbolicGuard = std::unique_lock(symbolic.mutex, std::defer_lock);
     std::lock(concreteGuard, symbolicGuard);
     const char *id = &require(role->program_id, "program ID");
-    auto carriers = inputSpan(role->slot_carriers.data,
-                              role->slot_carriers.size, "slot carriers");
+    auto carriers = inputSpan(role->slot_carriers, "slot carriers");
     if (!*id ||
         llvm::any_of(carriers, [](int64_t carrier) { return carrier < 0; }))
       throw InvalidValue(
@@ -1601,6 +2277,7 @@ public:
     std::set<int64_t> slots;
     for (const auto &symbol :
          inputSpan(role->symbols, role->symbol_count, "symbols")) {
+      capi::checkFixedLayout(symbol, "controller export symbol");
       const char *name = &require(symbol.name, "symbol name");
       const char *parameter = &require(symbol.parameter, "symbol parameter");
       if (!*name || !*parameter || symbol.position < -1 ||
@@ -1660,21 +2337,18 @@ static cqp_status exportControllerV1(cqp_module module,
     result = {};
     auto &handle = require(module, "module");
     const auto &input = require(options, "options");
-    if (input.size < sizeof(input))
+    if (input.size <
+        CQP_ABI_SIZE_THROUGH(cqp_export_options, refused_tone_capabilities))
       throw capi::AbiError(
           "cqp_export_options is smaller than this ABI requires");
     const auto *systemName = &require(input.quantum_system, "quantum_system");
     const auto *schedule = &require(input.schedule, "schedule");
-    auto qudits = inputSpan(input.qudits.data, input.qudits.size, "qudits");
-    auto drive =
-        inputSpan(input.drive_frequencies_hz.data,
-                  input.drive_frequencies_hz.size, "drive_frequencies_hz");
+    auto qudits = inputSpan(input.qudits, "qudits");
+    auto drive = inputSpan(input.drive_frequencies_hz, "drive_frequencies_hz");
     auto readout =
-        inputSpan(input.readout_frequencies_hz.data,
-                  input.readout_frequencies_hz.size, "readout_frequencies_hz");
+        inputSpan(input.readout_frequencies_hz, "readout_frequencies_hz");
     auto depletion =
-        inputSpan(input.readout_depletion_ns.data,
-                  input.readout_depletion_ns.size, "readout_depletion_ns");
+        inputSpan(input.readout_depletion_ns, "readout_depletion_ns");
     ControllerExportSource source(handle, role, drive, readout);
     const auto *provenance = source.role();
     auto ir = *handle.decoded.module;
@@ -1808,12 +2482,12 @@ cqp_status cqp_export_emulator(cqp_module module,
     result = {};
     auto &handle = require(module, "module");
     const auto &input = require(options, "options");
-    if (input.size < sizeof(input))
+    if (input.size <
+        CQP_ABI_SIZE_THROUGH(cqp_export_options, refused_tone_capabilities))
       throw capi::AbiError(
           "cqp_export_options is smaller than this ABI requires");
     auto depletion =
-        inputSpan(input.readout_depletion_ns.data,
-                  input.readout_depletion_ns.size, "readout_depletion_ns");
+        inputSpan(input.readout_depletion_ns, "readout_depletion_ns");
     std::lock_guard guard(handle.mutex);
     auto ir = *handle.decoded.module;
     if (auto fn = ir.lookupSymbol<mlir::func::FuncOp>("main");
@@ -1840,6 +2514,21 @@ cqp_status cqp_export_emulator(cqp_module module,
                        /*emulator=*/true);
     selectFlatController(ir, program, controller_index);
     giveBuffer(canonicalJson(emulatorArtifact(std::move(program))), result);
+  });
+}
+
+cqp_status cqp_module_controller_detail(cqp_module module,
+                                        int64_t controller_index,
+                                        cqp_buffer *out) {
+  return capi::protect([&] {
+    auto &result = require(out, "out");
+    result = {};
+    auto &handle = require(module, "module");
+    std::lock_guard guard(handle.mutex);
+    using namespace controller_export;
+    auto part = detailPartFromModule(*handle.decoded.module,
+                                     handle.decoded.runTime, controller_index);
+    giveBuffer(canonicalJson(part), result);
   });
 }
 
@@ -1879,21 +2568,18 @@ static cqp_status exportControllerV2(cqp_module module,
       *line_places = {};
     auto &handle = require(module, "module");
     const auto &input = require(options, "options");
-    if (input.size < sizeof(input))
+    if (input.size <
+        CQP_ABI_SIZE_THROUGH(cqp_export_options, refused_tone_capabilities))
       throw capi::AbiError(
           "cqp_export_options is smaller than this ABI requires");
     const auto *systemName = &require(input.quantum_system, "quantum_system");
     const auto *schedule = &require(input.schedule, "schedule");
-    auto qudits = inputSpan(input.qudits.data, input.qudits.size, "qudits");
-    auto drive =
-        inputSpan(input.drive_frequencies_hz.data,
-                  input.drive_frequencies_hz.size, "drive_frequencies_hz");
+    auto qudits = inputSpan(input.qudits, "qudits");
+    auto drive = inputSpan(input.drive_frequencies_hz, "drive_frequencies_hz");
     auto readout =
-        inputSpan(input.readout_frequencies_hz.data,
-                  input.readout_frequencies_hz.size, "readout_frequencies_hz");
+        inputSpan(input.readout_frequencies_hz, "readout_frequencies_hz");
     auto depletion =
-        inputSpan(input.readout_depletion_ns.data,
-                  input.readout_depletion_ns.size, "readout_depletion_ns");
+        inputSpan(input.readout_depletion_ns, "readout_depletion_ns");
     ControllerExportSource source(handle, role, drive, readout);
     const auto *provenance = source.role();
     auto ir = *handle.decoded.module;
@@ -2002,6 +2688,14 @@ cqp_status cqp_sample_waveform(const cqp_waveform_input_node *nodes,
                                size_t node_count, int64_t duration,
                                int64_t rate_num, int64_t rate_den,
                                cqp_buffer *out) {
+  return cqp_sample_waveform_at(nodes, node_count, duration, rate_num, rate_den,
+                                0.0, out);
+}
+
+cqp_status cqp_sample_waveform_at(const cqp_waveform_input_node *nodes,
+                                  size_t node_count, int64_t duration,
+                                  int64_t rate_num, int64_t rate_den, double at,
+                                  cqp_buffer *out) {
   using namespace controller_export;
   return capi::protect([&] {
     auto &result = require(out, "out");
@@ -2011,32 +2705,35 @@ cqp_status cqp_sample_waveform(const cqp_waveform_input_node *nodes,
       throw InvalidValue("waveform tree is empty");
     std::vector<Value> trees;
     trees.reserve(source.size());
-    auto array = [](cqp_span_f64 slice, const char *name) {
+    auto array = [](std::span<const double> data) {
       Value::Array values;
-      for (double value : inputSpan(slice.data, slice.size, name))
+      for (double value : data)
         values.emplace_back(value);
       return values;
     };
     for (const auto &node : source) {
+      capi::checkFixedLayout(node, "waveform node");
       Value item = Value::Object{{"shape", &require(node.shape, "shape")}};
       if (node.name)
         item.set("name", Value(node.name));
       if (node.parameter_count) {
         Value::Object parameters;
         for (const auto &parameter :
-             inputSpan(node.parameters, node.parameter_count, "parameters"))
+             inputSpan(node.parameters, node.parameter_count, "parameters")) {
+          capi::checkFixedLayout(parameter, "waveform parameter");
           parameters.emplace_back(&require(parameter.name, "parameter name"),
                                   Value(parameter.value));
+        }
         item.set("params", std::move(parameters));
       }
-      if (node.values.size)
-        item.set("values", array(node.values, "values"));
-      if (node.samples.size)
-        item.set("samples", array(node.samples, "samples"));
-      if (node.children.size) {
+      if (auto values = inputSpan(node.values, "values"); !values.empty())
+        item.set("values", array(values));
+      if (auto samples = inputSpan(node.samples, "samples"); !samples.empty())
+        item.set("samples", array(samples));
+      const auto childIndices = inputSpan(node.children, "children");
+      if (!childIndices.empty()) {
         Value::Array children;
-        for (int64_t child :
-             inputSpan(node.children.data, node.children.size, "children")) {
+        for (int64_t child : childIndices) {
           if (child < 0 || static_cast<size_t>(child) >= trees.size())
             throw InvalidValue("waveform child is not earlier than its parent");
           if (std::holds_alternative<std::monostate>(trees[child].data))
@@ -2052,7 +2749,7 @@ cqp_status cqp_sample_waveform(const cqp_waveform_input_node *nodes,
       if (!std::holds_alternative<std::monostate>(unused.data))
         throw InvalidValue("waveform tree has an unreferenced node");
     Value sampled =
-        sampleWaveform(trees.back(), duration, {rate_num, rate_den});
+        sampleWaveform(trees.back(), duration, {rate_num, rate_den}, at);
     const auto &re = std::get<Value::Array>(sampled.find("re")->data);
     const auto &im = std::get<Value::Array>(sampled.find("im")->data);
     const auto bytes = checkedMul(re.size(), 2 * sizeof(double));
@@ -2080,35 +2777,66 @@ cqp_status cqp_module_insert_idle_fills(cqp_module module,
     auto &result = require(out, "out");
     result = nullptr;
     auto &handle = require(module, "module");
-    auto inputs = inputSpan(fills, fill_count, "idle fills");
+    llvm::SmallVector<const cqp_idle_fill *> ordered;
+    for (const auto &fill : inputSpan(fills, fill_count, "idle fills")) {
+      if (fill.size != sizeof(fill))
+        throw capi::AbiError("unsupported idle fill input layout");
+      ordered.push_back(&fill);
+    }
     std::lock_guard guard(handle.mutex);
+    auto context = handle.context;
+    if (!pulse::holdsCouplingLines(*context) &&
+        llvm::any_of(ordered, [](const cqp_idle_fill *fill) {
+          return fill->bytecode && writtenWithCouplingLines(
+                                       {fill->bytecode, fill->bytecode_size});
+        })) {
+      context = context->getLoadedDialect<simulation::SimulationDialect>()
+                    ? SimulationContextPool::acquire(0)
+                    : SharedContextPool::acquireCoupled();
+    }
     auto candidate =
-        mlir::OwningOpRef<mlir::ModuleOp>(handle.decoded.module->clone());
+        context == handle.context
+            ? mlir::OwningOpRef<mlir::ModuleOp>(handle.decoded.module->clone())
+            : loader::read(context.get(),
+                           writeModuleBytecode(*handle.decoded.module,
+                                               kBytecodeProducer),
+                           false);
     auto main = idleMain(*candidate);
     bool authoredBranches = false;
+    mlir::scf::ForOp retained;
     main.walk([&](mlir::Operation *op) {
       if (mlir::isa<mlir::scf::IfOp>(op))
         authoredBranches = true;
+      else if (auto loop = mlir::dyn_cast<mlir::scf::ForOp>(op);
+               loop && !retained && op->getBlock() == &main.getBody().front())
+        retained = loop;
       else if (op != main.getOperation() &&
                (op->getNumRegions() || mlir::isa<pulse::CallOp>(op)))
         throw Unsupported(
             "idle fills need fixed operations without retained calls or loops");
     });
+    if (retained && authoredBranches)
+      throw Unsupported(
+          "a retained idle fill needs a schedule without branches");
     // Place from the end first so a reset never has to trace linear values
     // across a conditional introduced by an earlier fill.
-    llvm::SmallVector<const cqp_idle_fill *> ordered;
-    for (const auto &fill : inputs)
-      ordered.push_back(&fill);
     std::stable_sort(ordered.begin(), ordered.end(),
                      [](const auto *a, const auto *b) {
                        return a->start_cycles > b->start_cycles;
                      });
-    bool reads = false, sends = false;
-    for (const auto *fill : ordered)
-      reads |= placeIdleFill(*candidate, main, *fill, authoredBranches, sends);
+    bool reads = false, sends = false, pumps = false;
+    for (const auto *fill : ordered) {
+      if (retained)
+        placeRetainedIdleDrive(*candidate, retained, *fill);
+      else
+        reads |= placeIdleFill(*candidate, main, *fill, authoredBranches, sends,
+                               pumps);
+    }
+    if (pumps)
+      followCouplingTones(*candidate);
     if (reads)
       numberIdleReadouts(main);
-    mlir::PassManager verify(handle.context.get());
+    mlir::PassManager verify(context.get());
     verify.addPass(pulse::createPulseVerifyPass());
     if (sends)
       verify.addPass(
@@ -2125,8 +2853,48 @@ cqp_status cqp_module_insert_idle_fills(cqp_module module,
         throw InvalidValue(
             "an idle fill changed an authored classical request");
     }
-    result = derivedModule(handle, std::move(candidate));
+    result = derivedModule(handle, std::move(candidate), std::move(context));
     result->decoded.runTime |= sends;
+  });
+}
+
+cqp_status cqp_module_splice_idle_drives(cqp_module module,
+                                         const cqp_idle_source_drive *drives,
+                                         size_t count, cqp_module *out) {
+  return capi::protect([&] {
+    auto &result = require(out, "out");
+    result = nullptr;
+    auto &handle = require(module, "module");
+    const auto inputs = inputSpan(drives, count, "source idle drives");
+    for (const auto &drive : inputs) {
+      capi::checkFixedLayout(drive, "source idle drive");
+      if (!drive.bytecode || !drive.bytecode_size || drive.qudit < 0 ||
+          drive.site < -1 || drive.after > 1 ||
+          (drive.site == -1 && (drive.occurrence || drive.after)))
+        throw InvalidValue("invalid source idle drive");
+    }
+    std::lock_guard guard(handle.mutex);
+    auto candidate =
+        mlir::OwningOpRef<mlir::ModuleOp>(handle.decoded.module->clone());
+    llvm::SmallVector<mlir::OwningOpRef<mlir::ModuleOp>> donors;
+    llvm::SmallVector<IdleSourceDrive> tiles;
+    for (const auto &input : inputs) {
+      auto &donor = donors.emplace_back(loader::read(
+          handle.context.get(), {input.bytecode, input.bytecode_size}, true));
+      tiles.push_back(
+          {{input.site, input.occurrence, input.after != 0},
+           input.qudit,
+           idleSourceDonor(*donor, pulse::clockGHz(*candidate), input.qudit),
+           input.wait_before_cycles,
+           input.wait_after_cycles,
+           input.marker});
+    }
+    spliceIdleDrives(*candidate, tiles);
+    mlir::PassManager verify(handle.context.get());
+    verify.addPass(pulse::createPulseVerifyPass());
+    runPipelineVerifyingOnce(verify, *candidate,
+                             "source idle drive verification failed", false);
+    result = derivedModule(handle, std::move(candidate));
   });
 }
 
@@ -2178,6 +2946,27 @@ cqp_status cqp_module_bind(cqp_module module, const double *values,
   });
 }
 
+cqp_status cqp_module_bind_and_schedule(cqp_module module, cqp_span_f64 values,
+                                        const cqp_schedule_options *options,
+                                        cqp_module *out) {
+  return capi::protect([&] {
+    auto &result = require(out, "out");
+    result = nullptr;
+    auto &source = require(module, "module");
+    auto span = inputSpan(values, "values");
+    auto bound = [&] {
+      std::lock_guard guard(source.mutex);
+      if (source.readBytes || source.decoded.kernelCalls)
+        throw InvalidValue("bind and schedule requires a packed entry");
+      return std::unique_ptr<cqp_module_s>(
+          derivedModule(source, bindModuleValues(*source.decoded.module,
+                                                 {span.data(), span.size()})));
+    }();
+    scheduleModule(bound.get(), options, nullptr, false, true);
+    result = bound.release();
+  });
+}
+
 static cqp_status bindClassicalCall(cqp_module module, int64_t index,
                                     cqp_span_f64 values,
                                     std::optional<double> lateNs,
@@ -2186,8 +2975,7 @@ static cqp_status bindClassicalCall(cqp_module module, int64_t index,
     auto &result = require(out, "out");
     result = nullptr;
     auto &handle = require(module, "module");
-    const auto numbers =
-        inputSpan(values.data, values.size, "classical answers");
+    const auto numbers = inputSpan(values, "classical answers");
     std::lock_guard guard(handle.mutex);
     result = derivedModule(
         handle,
@@ -2214,9 +3002,8 @@ cqp_status cqp_module_specialize(cqp_module module, cqp_span_f64 floats,
     auto &result = require(out, "out");
     result = nullptr;
     auto &handle = require(module, "module");
-    const auto real = inputSpan(floats.data, floats.size, "floating values");
-    const auto integer =
-        inputSpan(integers.data, integers.size, "integer values");
+    const auto real = inputSpan(floats, "floating values");
+    const auto integer = inputSpan(integers, "integer values");
     std::lock_guard guard(handle.mutex);
     result = derivedModule(
         handle, specializeModuleArguments(*handle.decoded.module,
@@ -2229,20 +3016,33 @@ cqp_status cqp_module_specialize(cqp_module module, cqp_span_f64 floats,
 static RuntimeQuditPlacement
 quditPlacement(const cqp_qudit_placement *placement) {
   const auto &input = require(placement, "placement");
-  if (input.size < sizeof(input))
+  if (input.size <
+      CQP_ABI_SIZE_THROUGH(cqp_qudit_placement, readout_frequencies_hz))
     throw capi::AbiError(
         "cqp_qudit_placement is smaller than the ABI requires");
-  const auto carriers =
-      inputSpan(input.carriers.data, input.carriers.size, "carriers");
-  const auto drive =
-      inputSpan(input.drive_frequencies_hz.data,
-                input.drive_frequencies_hz.size, "drive frequencies");
+  const auto carriers = inputSpan(input.carriers, "carriers");
+  const auto drive = inputSpan(input.drive_frequencies_hz, "drive frequencies");
   const auto readout =
-      inputSpan(input.readout_frequencies_hz.data,
-                input.readout_frequencies_hz.size, "readout frequencies");
+      inputSpan(input.readout_frequencies_hz, "readout frequencies");
   return {{carriers.data(), carriers.size()},
           {drive.data(), drive.size()},
           {readout.data(), readout.size()}};
+}
+
+static void placeModuleQudits(mlir::ModuleOp module,
+                              const RuntimeQuditPlacement &slots) {
+  bindRuntimeQudits(module, slots);
+  auto main = module.lookupSymbol<mlir::func::FuncOp>("main");
+  llvm::BitVector qudits(main.getNumArguments());
+  for (auto [index, arg] : llvm::enumerate(main.getArguments())) {
+    if (!mlir::isa<pulse::QuditType>(arg.getType()))
+      continue;
+    if (!arg.use_empty())
+      throw std::invalid_argument("place: a qudit argument has no carrier");
+    qudits.set(index);
+  }
+  if (mlir::failed(main.eraseArguments(qudits)))
+    throw std::runtime_error("place: could not remove bound qudit arguments");
 }
 
 cqp_status cqp_module_place_qudits(cqp_module module,
@@ -2256,19 +3056,22 @@ cqp_status cqp_module_place_qudits(cqp_module module,
     std::lock_guard guard(handle.mutex);
     auto placed =
         mlir::OwningOpRef<mlir::ModuleOp>(handle.decoded.module->clone());
-    bindRuntimeQudits(*placed, slots);
-    auto main = placed->lookupSymbol<mlir::func::FuncOp>("main");
-    llvm::BitVector qudits(main.getNumArguments());
-    for (auto [index, arg] : llvm::enumerate(main.getArguments())) {
-      if (!mlir::isa<pulse::QuditType>(arg.getType()))
-        continue;
-      if (!arg.use_empty())
-        throw std::invalid_argument("place: a qudit argument has no carrier");
-      qudits.set(index);
-    }
-    if (mlir::failed(main.eraseArguments(qudits)))
-      throw std::runtime_error("place: could not remove bound qudit arguments");
+    placeModuleQudits(*placed, slots);
     result = derivedModule(handle, std::move(placed));
+  });
+}
+
+cqp_status cqp_module_place_qudits_owned(cqp_module *module,
+                                         const cqp_qudit_placement *placement) {
+  return capi::protect([&] {
+    auto &result = require(module, "module");
+    auto owned = std::unique_ptr<cqp_module_s>(std::exchange(result, nullptr));
+    auto &handle = require(owned.get(), "owned module");
+    auto slots = quditPlacement(placement);
+    std::lock_guard guard(handle.mutex);
+    handle.clearCachedModuleState();
+    placeModuleQudits(*handle.decoded.module, slots);
+    result = owned.release();
   });
 }
 
@@ -2280,9 +3083,8 @@ cqp_status cqp_module_specialize_placed(cqp_module module, cqp_span_f64 floats,
     auto &result = require(out, "out");
     result = nullptr;
     auto &handle = require(module, "module");
-    const auto real = inputSpan(floats.data, floats.size, "floating values");
-    const auto integer =
-        inputSpan(integers.data, integers.size, "integer values");
+    const auto real = inputSpan(floats, "floating values");
+    const auto integer = inputSpan(integers, "integer values");
     const auto slots = quditPlacement(placement);
     std::lock_guard guard(handle.mutex);
     result = derivedModule(
@@ -2323,7 +3125,7 @@ cqp_status cqp_module_amplitude_argument(cqp_module module, int64_t *out_index,
     auto &handle = require(module, "module");
     std::lock_guard guard(handle.mutex);
     auto ir = *handle.decoded.module;
-    auto main = ir.lookupSymbol<mlir::func::FuncOp>("main");
+    auto main = mainFunction(ir);
     if (!main || !main.getBody().hasOneBlock() ||
         !llvm::hasSingleElement(ir.getBody()->getOperations()) ||
         pulse::saysCouplingLines(ir))
@@ -2361,7 +3163,7 @@ cqp_status cqp_module_rebind_amplitude(cqp_module module, double previous,
       return;
     std::lock_guard guard(handle.mutex);
     auto ir = *handle.decoded.module;
-    auto main = ir.lookupSymbol<mlir::func::FuncOp>("main");
+    auto main = mainFunction(ir);
     if (!handle.scheduledIrVerified || !main || !main.getBody().hasOneBlock() ||
         main.getNumArguments() ||
         !llvm::hasSingleElement(ir.getBody()->getOperations()) ||
@@ -2371,9 +3173,11 @@ cqp_status cqp_module_rebind_amplitude(cqp_module module, double previous,
     const llvm::APFloat oldValue(previous);
     const llvm::APFloat newValue(replacement);
     mlir::arith::ConstantOp amplitude;
+    bool hasSuccessors = false;
     for (mlir::Operation &op : main.getBody().front()) {
       if (op.getNumRegions() || mlir::isa<pulse::CallOp>(&op))
         return;
+      hasSuccessors |= op.getNumSuccessors() != 0;
       auto constant = mlir::dyn_cast<mlir::arith::ConstantOp>(&op);
       if (!constant || !constant.getType().isF64())
         continue;
@@ -2394,10 +3198,39 @@ cqp_status cqp_module_rebind_amplitude(cqp_module module, double previous,
     if (!amplitude)
       return;
     mlir::IRMapping mapping;
-    auto copy = mlir::OwningOpRef<mlir::ModuleOp>(
-        mlir::cast<mlir::ModuleOp>(ir->clone(mapping)));
-    auto constant = mapping.lookup(amplitude.getResult())
-                        .getDefiningOp<mlir::arith::ConstantOp>();
+    auto copy = [&] {
+      auto genericClone = [&] {
+        return mlir::OwningOpRef<mlir::ModuleOp>(
+            mlir::cast<mlir::ModuleOp>(ir->clone(mapping)));
+      };
+      if (hasSuccessors || !ir.getBody()->args_empty() ||
+          !main.getBody().front().args_empty())
+        return genericClone();
+
+      // The verified entry is one flat SSA block with no arguments. Each
+      // operand is available as its operation is cloned in block order.
+      mlir::IRMapping flatMapping;
+      auto cloned = mlir::OwningOpRef<mlir::ModuleOp>(
+          mlir::cast<mlir::ModuleOp>(ir->cloneWithoutRegions(flatMapping)));
+      auto *body = new mlir::Block;
+      (*cloned)->getRegion(0).push_back(body);
+      auto function = mlir::cast<mlir::func::FuncOp>(
+          main->cloneWithoutRegions(flatMapping));
+      body->push_back(function.getOperation());
+      auto *entry = new mlir::Block;
+      function.getBody().push_back(entry);
+      for (mlir::Operation &op : main.getBody().front()) {
+        if (llvm::any_of(op.getOperands(), [&](mlir::Value operand) {
+              return !flatMapping.contains(operand);
+            }))
+          return genericClone();
+        entry->push_back(op.clone(flatMapping));
+      }
+      mapping = std::move(flatMapping);
+      return cloned;
+    }();
+    auto constant = mlir::cast<mlir::arith::ConstantOp>(
+        mapping.lookup(amplitude.getOperation()));
     constant.setValueAttr(mlir::FloatAttr::get(constant.getType(), newValue));
     result = derivedModule(handle, std::move(copy));
     result->scheduledIrVerified = true;
@@ -2413,10 +3246,12 @@ cqp_definition_from_kernel(cqp_module module,
     result = {};
     auto &source = require(module, "module");
     const auto &input = require(options, "definition options");
-    if (input.size < sizeof(input))
+    if (input.size <
+        CQP_ABI_SIZE_THROUGH(cqp_kernel_definition_options, schedule))
       throw capi::AbiError("cqp_kernel_definition_options is too small");
     const auto &schedule = require(input.schedule, "schedule");
-    if (schedule.size < sizeof(schedule))
+    if (schedule.size <
+        CQP_ABI_SIZE_THROUGH(cqp_schedule_options, switch_penalty))
       throw capi::AbiError("cqp_schedule_options is too small");
     const auto *name = &require(input.name, "definition name");
     require(schedule.policy, "schedule policy");
@@ -2425,6 +3260,7 @@ cqp_definition_from_kernel(cqp_module module,
     for (const auto &row :
          inputSpan(input.length_defaults, input.length_default_count,
                    "length defaults")) {
+      capi::checkFixedLayout(row, "calibration length default");
       if (row.cycles <= 0)
         throw std::invalid_argument("a calibration default must be positive");
       const auto *argument = &require(row.name, "length argument name");
@@ -2433,8 +3269,7 @@ cqp_definition_from_kernel(cqp_module module,
     }
     std::vector<int64_t> returned;
     for (int64_t readout :
-         inputSpan(input.returned_readouts.data, input.returned_readouts.size,
-                   "returned readouts"))
+         inputSpan(input.returned_readouts, "returned readouts"))
       returned.push_back(readout);
 
     std::lock_guard guard(source.mutex);

@@ -1,0 +1,122 @@
+{
+  "system": {
+    "format": "cudaq-pulse.system/1",
+    "name": "detail_display",
+    "clock_ghz": 2.0,
+    "model": {
+      "kind": "transmon"
+    },
+    "qudits": [
+      {
+        "index": 0,
+        "frequency_hz": 5000000000.0,
+        "anharmonicity_hz": -300000000.0,
+        "t1_us": 0.0,
+        "t2_star_us": 0.0
+      }
+    ]
+  },
+  "detail": "Detail(clock_ghz=2.0, lines=({'line': 0, 'role': 'drive', 'qudit': 0, 'native_frequency_hz': 5000000000.0}, {'line': 1, 'role': 'readout', 'qudit': 0, 'native_frequency_hz': 5000000000.0}), events=(Pulse(index=0, kind='drive', line=0, qudit=0, start_cycles=0, duration_cycles=32, waveform={'shape': 'gaussian', 'params': {'duration': 32.0, 'amplitude': 0.1, 'sigma': 8.0}}, frequency_hz=5000000000.0, phase_rad=0.0, iteration=(), conditions=()), ToneChange(index=1, line=0, start_cycles=32, change='shift_phase', value=0.5, frequency_hz=5000000000.0, phase_rad=0.5, iteration=(), conditions=()), Wait(index=2, line=0, start_cycles=32, duration_cycles=12, iteration=(), conditions=()), Pulse(index=4, kind='probe', line=1, qudit=0, start_cycles=44, duration_cycles=40, waveform={'shape': 'square', 'params': {'duration': 40.0, 'amplitude': 0.05, 'amplitude_imag': 0.0}}, frequency_hz=5000000000.0, phase_rad=0.0, iteration=(), conditions=())), acquisitions=(Acquisition(probe=Pulse(index=4, kind='probe', line=1, qudit=0, start_cycles=44, duration_cycles=40, waveform={'shape': 'square', 'params': {'duration': 40.0, 'amplitude': 0.05, 'amplitude_imag': 0.0}}, frequency_hz=5000000000.0, phase_rad=0.0, iteration=(), conditions=()), index=0, offset_cycles=4, window_start_cycles=48, window_cycles=8, weights={'shape': 'square', 'params': {'duration': 8.0, 'amplitude': 1.0, 'amplitude_imag': 0.0}}, levels=((0.0, 0.0, 0.002), (1.0, 0.0, 0.0)), detector=None),))",
+  "events": [
+    "Pulse(index=0, kind='drive', line=0, qudit=0, start_cycles=0, duration_cycles=32, waveform={'shape': 'gaussian', 'params': {'duration': 32.0, 'amplitude': 0.1, 'sigma': 8.0}}, frequency_hz=5000000000.0, phase_rad=0.0, iteration=(), conditions=())",
+    "ToneChange(index=1, line=0, start_cycles=32, change='shift_phase', value=0.5, frequency_hz=5000000000.0, phase_rad=0.5, iteration=(), conditions=())",
+    "Wait(index=2, line=0, start_cycles=32, duration_cycles=12, iteration=(), conditions=())",
+    "Pulse(index=4, kind='probe', line=1, qudit=0, start_cycles=44, duration_cycles=40, waveform={'shape': 'square', 'params': {'duration': 40.0, 'amplitude': 0.05, 'amplitude_imag': 0.0}}, frequency_hz=5000000000.0, phase_rad=0.0, iteration=(), conditions=())"
+  ],
+  "acquisitions": [
+    "Acquisition(probe=Pulse(index=4, kind='probe', line=1, qudit=0, start_cycles=44, duration_cycles=40, waveform={'shape': 'square', 'params': {'duration': 40.0, 'amplitude': 0.05, 'amplitude_imag': 0.0}}, frequency_hz=5000000000.0, phase_rad=0.0, iteration=(), conditions=()), index=0, offset_cycles=4, window_start_cycles=48, window_cycles=8, weights={'shape': 'square', 'params': {'duration': 8.0, 'amplitude': 1.0, 'amplitude_imag': 0.0}}, levels=((0.0, 0.0, 0.002), (1.0, 0.0, 0.0)), detector=None)"
+  ],
+  "symbolic": {
+    "detail": "Detail(clock_ghz=2.0, lines=({'line': 0, 'role': 'drive', 'qudit': 0, 'native_frequency_hz': 5000000000.0},), events=(Pulse(index=2, kind='drive', line=0, qudit=0, start_cycles=41, duration_cycles=40, waveform={'shape': 'square', 'params': {'duration': 40.0, 'amplitude': None, 'amplitude_imag': 0.0}, 'runtime': {'amplitude': {'op': 'mul', 'type': 'float', 'of': [{'op': 'add', 'type': 'float', 'of': [{'answer': 1, 'result': 0}, {'const': 0.125}]}, {'const': 0.25}]}}}, frequency_hz=5000000000.0, phase_rad=None, iteration=(), conditions=()), Pulse(index=3, kind='drive', line=0, qudit=0, start_cycles=81, duration_cycles=40, waveform={'shape': 'square', 'params': {'duration': 40.0, 'amplitude': None, 'amplitude_imag': 0.0}, 'runtime': {'amplitude': {'terms': [{'op': 'add', 'type': 'float', 'of': [{'answer': 1, 'result': 0}, {'const': 0.125}]}], 'op': 'add', 'type': 'float', 'of': [{'op': 'mul', 'type': 'float', 'of': [{'term': 0}, {'term': 0}]}, {'const': 0.25}]}}}, frequency_hz=5000000000.0, phase_rad=None, iteration=(), conditions=()), Pulse(index=4, kind='drive', line=0, qudit=0, start_cycles=121, duration_cycles=40, waveform={'shape': 'add', 'of': [{'shape': 'gaussian', 'params': {'duration': 40.0, 'amplitude': None, 'sigma': 8.0}, 'runtime': {'amplitude': {'op': 'mul', 'type': 'float', 'of': [{'op': 'add', 'type': 'float', 'of': [{'answer': 1, 'result': 0}, {'const': 0.125}]}, {'const': 0.125}]}}}, {'shape': 'square', 'params': {'duration': 40.0, 'amplitude': 0.05, 'amplitude_imag': 0.0}}]}, frequency_hz=5000000000.0, phase_rad=None, iteration=(), conditions=())), acquisitions=())",
+    "events": [
+      "Pulse(index=2, kind='drive', line=0, qudit=0, start_cycles=41, duration_cycles=40, waveform={'shape': 'square', 'params': {'duration': 40.0, 'amplitude': None, 'amplitude_imag': 0.0}, 'runtime': {'amplitude': {'op': 'mul', 'type': 'float', 'of': [{'op': 'add', 'type': 'float', 'of': [{'answer': 1, 'result': 0}, {'const': 0.125}]}, {'const': 0.25}]}}}, frequency_hz=5000000000.0, phase_rad=None, iteration=(), conditions=())",
+      "Pulse(index=3, kind='drive', line=0, qudit=0, start_cycles=81, duration_cycles=40, waveform={'shape': 'square', 'params': {'duration': 40.0, 'amplitude': None, 'amplitude_imag': 0.0}, 'runtime': {'amplitude': {'terms': [{'op': 'add', 'type': 'float', 'of': [{'answer': 1, 'result': 0}, {'const': 0.125}]}], 'op': 'add', 'type': 'float', 'of': [{'op': 'mul', 'type': 'float', 'of': [{'term': 0}, {'term': 0}]}, {'const': 0.25}]}}}, frequency_hz=5000000000.0, phase_rad=None, iteration=(), conditions=())",
+      "Pulse(index=4, kind='drive', line=0, qudit=0, start_cycles=121, duration_cycles=40, waveform={'shape': 'add', 'of': [{'shape': 'gaussian', 'params': {'duration': 40.0, 'amplitude': None, 'sigma': 8.0}, 'runtime': {'amplitude': {'op': 'mul', 'type': 'float', 'of': [{'op': 'add', 'type': 'float', 'of': [{'answer': 1, 'result': 0}, {'const': 0.125}]}, {'const': 0.125}]}}}, {'shape': 'square', 'params': {'duration': 40.0, 'amplitude': 0.05, 'amplitude_imag': 0.0}}]}, frequency_hz=5000000000.0, phase_rad=None, iteration=(), conditions=())"
+    ],
+    "acquisitions": []
+  },
+  "fine_delay": {
+    "control_system": {
+      "controllers": [
+        {
+          "clock_ghz": 2.0,
+          "max_fine_delay_ns": 0.375,
+          "fine_delay_step_ns": 0.125,
+          "drive_lines": [
+            {
+              "qudit": 0,
+              "delay_ns": 0.125
+            }
+          ],
+          "readout_lines": [
+            0
+          ]
+        }
+      ]
+    },
+    "detail": "Detail(clock_ghz=2.0, lines=({'line': 0, 'role': 'drive', 'qudit': 0, 'fine_delay_ns': 0.125, 'native_frequency_hz': 5000000000.0}, {'line': 1, 'role': 'readout', 'qudit': 0, 'fine_delay_ns': 0.0, 'native_frequency_hz': 5000000000.0}), events=(Pulse(index=0, kind='drive', line=0, qudit=0, start_cycles=0, duration_cycles=32, waveform={'shape': 'gaussian', 'params': {'duration': 32.0, 'amplitude': 0.1, 'sigma': 8.0}}, frequency_hz=5000000000.0, phase_rad=0.0, iteration=(), conditions=()), ToneChange(index=1, line=0, start_cycles=32, change='shift_phase', value=0.5, frequency_hz=5000000000.0, phase_rad=0.5, iteration=(), conditions=()), Wait(index=2, line=0, start_cycles=32, duration_cycles=12, iteration=(), conditions=()), Pulse(index=4, kind='probe', line=1, qudit=0, start_cycles=44, duration_cycles=40, waveform={'shape': 'square', 'params': {'duration': 40.0, 'amplitude': 0.05, 'amplitude_imag': 0.0}}, frequency_hz=5000000000.0, phase_rad=0.0, iteration=(), conditions=())), acquisitions=(Acquisition(probe=Pulse(index=4, kind='probe', line=1, qudit=0, start_cycles=44, duration_cycles=40, waveform={'shape': 'square', 'params': {'duration': 40.0, 'amplitude': 0.05, 'amplitude_imag': 0.0}}, frequency_hz=5000000000.0, phase_rad=0.0, iteration=(), conditions=()), index=0, offset_cycles=4, window_start_cycles=48, window_cycles=8, weights={'shape': 'square', 'params': {'duration': 8.0, 'amplitude': 1.0, 'amplitude_imag': 0.0}}, levels=((0.0, 0.0, 0.002), (1.0, 0.0, 0.0)), detector=None),))"
+  },
+  "broadcast": {
+    "system": {
+      "format": "cudaq-pulse.system/1",
+      "name": "detail_display",
+      "clock_ghz": 2.0,
+      "model": {
+        "kind": "transmon"
+      },
+      "qudits": [
+        {
+          "index": 0,
+          "frequency_hz": 5000000000.0,
+          "anharmonicity_hz": -300000000.0,
+          "t1_us": 0.0,
+          "t2_star_us": 0.0
+        },
+        {
+          "index": 1,
+          "frequency_hz": 5000000000.0,
+          "anharmonicity_hz": -300000000.0,
+          "t1_us": 0.0,
+          "t2_star_us": 0.0
+        }
+      ],
+      "control_system": {
+        "controllers": [
+          {
+            "clock_ghz": 2.0,
+            "drive_lines": [
+              {
+                "qudits": [
+                  0
+                ],
+                "name": "spot"
+              },
+              {
+                "qudits": [
+                  0,
+                  1
+                ],
+                "name": "beam",
+                "broadcast": true
+              }
+            ],
+            "readout_lines": [
+              0,
+              1
+            ]
+          }
+        ]
+      }
+    },
+    "schedule_lines": [
+      "Line(index=0, role='drive', qudits=(0,), controller=0, output_qudits=(0,), delay_ns=0.0)",
+      "Line(index=1, role='drive', qudits=(0,), controller=0, output_qudits=(0, 1), delay_ns=0.0)"
+    ],
+    "detail": "Detail(clock_ghz=2.0, lines=({'line': 0, 'role': 'drive', 'qudit': 0, 'native_frequency_hz': 5000000000.0}, {'line': 1, 'role': 'drive', 'qudit': 0, 'qudits': [0, 1], 'broadcast': True, 'native_frequency_hz': 5000000000.0}), events=(Pulse(index=0, kind='drive', line=0, qudit=0, start_cycles=0, duration_cycles=12, waveform={'shape': 'square', 'params': {'duration': 12.0, 'amplitude': 0.1, 'amplitude_imag': 0.0}}, frequency_hz=5000000000.0, phase_rad=0.0, iteration=(), conditions=()), Pulse(index=2, kind='drive', line=1, qudit=0, start_cycles=12, duration_cycles=20, waveform={'shape': 'square', 'params': {'duration': 20.0, 'amplitude': 0.05, 'amplitude_imag': 0.0}}, frequency_hz=5000000000.0, phase_rad=0.0, iteration=(), conditions=())), acquisitions=())",
+    "events": [
+      "Pulse(index=0, kind='drive', line=0, qudit=0, start_cycles=0, duration_cycles=12, waveform={'shape': 'square', 'params': {'duration': 12.0, 'amplitude': 0.1, 'amplitude_imag': 0.0}}, frequency_hz=5000000000.0, phase_rad=0.0, iteration=(), conditions=())",
+      "Pulse(index=2, kind='drive', line=1, qudit=0, start_cycles=12, duration_cycles=20, waveform={'shape': 'square', 'params': {'duration': 20.0, 'amplitude': 0.05, 'amplitude_imag': 0.0}}, frequency_hz=5000000000.0, phase_rad=0.0, iteration=(), conditions=())"
+    ],
+    "acquisitions": []
+  }
+}

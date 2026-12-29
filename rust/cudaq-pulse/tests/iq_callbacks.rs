@@ -113,13 +113,14 @@ fn sampled_iq_callback_retimes_the_following_readout() {
         };
         Ok(vec![Value::F64(vec![f64::from(bits[0])])])
     };
+    let initial_state_vector = [Complex64::new(FRAC_1_SQRT_2, 0.0); 2];
     let options = SimOptions {
         program: CpuProgramOptions {
             modes: &[0],
             level_counts: &[2],
             ..Default::default()
         },
-        initial_state_vector: Some(&[Complex64::new(FRAC_1_SQRT_2, 0.0); 2]),
+        initial_state_vector: Some(&initial_state_vector),
         shots_count: Some(reference.shots),
         seed: Some(23),
         branches: BranchCoverage::Sampled,

@@ -237,6 +237,7 @@ fn problem(path: &str, message: String) -> SystemError {
         path: path.into(),
         kind: ProblemKind::Invalid,
         message,
+        value: None,
         fix: None,
     }])
 }

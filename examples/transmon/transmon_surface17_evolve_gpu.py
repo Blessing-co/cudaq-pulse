@@ -44,8 +44,8 @@ def evolve_pair(qudit_aux, qudit_data):
 
 
 scheduled = evolve_pair.lower(qudit_aux, qudit_data)
-# The coupling turns at the 2.1 GHz detuning of the two frames: the step
-# resolves it with 24 steps per period.
+# The populated levels exchange at about 2.29 GHz. The step resolves that
+# frequency with about 22 steps per period.
 result = pulse.simulate(scheduled, backend="gpu", dt_ns=0.02, integrator="rk4")
 
 state = result.density_matrix

@@ -1743,10 +1743,6 @@ struct PulseToQOpPass
           continue;
         append(first, second, strength * 2.0 * M_PI * 1.0e-9);
       }
-      // Couplings that state their own operator, beside the exchange.
-      if (auto terms =
-              module->getAttrOfType<DenseF64ArrayAttr>("pulse.operator_terms"))
-        return appendOperatorTerms(module, terms, ops, allProducts);
       return success();
     };
     // An exchange coupling g (a^dagger b + a b^dagger) between qudits whose
@@ -1789,6 +1785,12 @@ struct PulseToQOpPass
     if (failed(appendInteractions("pulse.coupling_pairs",
                                   "pulse.coupling_strength_hz", exchange)))
       return signalPassFailure();
+
+    // Custom coupling operators are independent of the model's exchange.
+    if (auto terms =
+            module->getAttrOfType<DenseF64ArrayAttr>("pulse.operator_terms"))
+      if (failed(appendOperatorTerms(module, terms, ops, allProducts)))
+        return signalPassFailure();
 
     // The static terms of the quantum system, each between simulated
     // qudits. A zz term of rate zeta, E11 - E10 - E01 + E00 = zeta, is

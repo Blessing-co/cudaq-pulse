@@ -6,12 +6,14 @@
       {
         "path": "layout[1]",
         "line": 2,
-        "column": 17
+        "column": 17,
+        "value": 4
       },
       {
         "path": "layout[2]",
         "line": 2,
-        "column": 20
+        "column": 20,
+        "value": 99
       }
     ]
   },
@@ -33,7 +35,8 @@
       {
         "path": "name",
         "line": 2,
-        "column": 3
+        "column": 3,
+        "value_is_unset": true
       }
     ]
   },
@@ -57,7 +60,20 @@
         "path": "",
         "line": 1,
         "column": 1,
-        "message": "the file must hold a JSON object, got list"
+        "message": "the file must hold a JSON object, got list",
+        "value": [1, 2]
+      }
+    ]
+  },
+  "null layout entry": {
+    "filename": "lab.json",
+    "text": "{\"name\":\"transmon_surface17\",\n\"layout\":[0,null]}\n",
+    "problems": [
+      {
+        "path": "layout[1]",
+        "line": 2,
+        "column": 13,
+        "value": null
       }
     ]
   },

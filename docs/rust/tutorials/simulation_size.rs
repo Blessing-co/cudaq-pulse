@@ -1,14 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::{collections::BTreeSet, f64::consts::TAU, time::Instant};
+use std::{collections::BTreeSet, time::Instant};
 
 use cudaq_pulse::{
     CompileOptions, Gate, LoopMode, NS, Scheduled, Target, US, compile, kernel,
-    simulation::{
-        CollapseEntry, CollapseOperator, CpuProgramOptions, SimOptions, SimulationResult, simulate,
-    },
-    system::ResidualZZ,
+    simulation::{CpuProgramOptions, SimOptions, SimulationResult, simulate},
+    system::{QuantumSystem, ResidualZZ},
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -78,12 +76,10 @@ struct Cats {
 #[derive(Deserialize)]
 struct Pump {
     buffer_amplitude: f64,
-    buffer_drive_scale: f64,
-    buffer_t1_ns: f64,
     modes: [i64; 2],
     dims: [i64; 2],
     duration: f64,
-    g2_hz: f64,
+    eliminated_system: Value,
     eliminated: EliminatedBuffer,
 }
 
@@ -469,48 +465,15 @@ fn cats(reference: &Cats) -> Result {
     // [docs:cat_buffer_eliminated]
     docs_snippets::region("cat_buffer_eliminated"); // docs:hide
     let pump = &reference.pump;
-    let storage_levels = pump.dims[0];
-    let g2 = TAU * pump.g2_hz * 1e-9;
-    let drive = pump.buffer_amplitude * pump.buffer_drive_scale / 2.0;
-    let scale = 2.0 * pump.buffer_t1_ns.sqrt();
-    // The resonant, constant hold gives one jump proportional to g2*a^2 + drive*I.
-    let mut jump: Vec<_> = (0..storage_levels)
-        .map(|n| CollapseEntry {
-            row: n,
-            column: n,
-            amplitude: scale * drive,
-        })
-        .collect();
-    jump.extend((2..storage_levels).map(|n| CollapseEntry {
-        row: n - 2,
-        column: n,
-        amplitude: scale * g2 * ((n * (n - 1)) as f64).sqrt(),
-    }));
-
-    #[kernel]
-    fn hold_storage(storage: i64, duration_ns: f64) {
-        let c0 = qudit(storage)?;
-        let mut line = drive_line(&c0)?;
-        wait(&mut line, NS.checked_scale(duration_ns)?)?;
-    }
-    let hold_storage = hold_storage(&target, storage, pump.duration)?;
-    let reduced = compile(&hold_storage, &CompileOptions::default())?.lower(&[])?;
+    let reduced = QuantumSystem::from_dict(&pump.eliminated_system)?;
     let eliminated = simulate(
-        &reduced,
+        &held,
         &SimOptions {
             program: CpuProgramOptions {
-                modes: &[storage],
-                level_counts: &[storage_levels],
-                anharmonicity_hz: &[reference.anharmonicity_hz[0]],
-                t1_ns: &[reference.t1_ns[0]],
-                t2_ns: &[reference.t2_ns[0]],
-                thermal_populations: &[reference.thermal[0]],
-                collapse_operators: &[CollapseOperator {
-                    carrier: storage,
-                    entries: &jump,
-                }],
-                ..Default::default()
+                modes: &pump.modes,
+                ..CpuProgramOptions::default()
             },
+            quantum_system: Some(&reduced),
             dt_ns: Some(DEFAULT_STEP_NS),
             ..Default::default()
         },
@@ -605,6 +568,36 @@ fn cats(reference: &Cats) -> Result {
     docs_snippets::region("cat_vector"); // docs:hide
     println!("{} bytes", 16 * d);
     // [/docs:cat_vector]
+
+    // [docs:cat_trajectories]
+    docs_snippets::region("cat_trajectories"); // docs:hide
+    let mut definition = pump.eliminated_system.clone();
+    definition["model"]["buffer"] = "modeled".into();
+    definition["model"]["dense_up_to"] = 1.into();
+    let trajectory_model = QuantumSystem::from_dict(&definition)?;
+    let trajectory_result = simulate(
+        &displaced,
+        &SimOptions {
+            quantum_system: Some(&trajectory_model),
+            program: CpuProgramOptions {
+                modes: &[0],
+                window_ns: Some([0.0, 40.0]),
+                ..Default::default()
+            },
+            dt_ns: Some(0.05),
+            shots_count: Some(16),
+            seed: Some(301),
+            ..Default::default()
+        },
+    )?;
+    println!(
+        "{} trajectories, {} levels",
+        trajectory_result
+            .trajectory_count()
+            .ok_or("the model did not select trajectories")?,
+        trajectory_result.density.dimension()
+    );
+    // [/docs:cat_trajectories]
     Ok(())
 }
 
@@ -744,8 +737,8 @@ fn atoms(reference: &Atoms) -> Result {
 
     // [docs:atom_gpu_refusal]
     docs_snippets::region("atom_gpu_refusal"); // docs:hide
-    let error = check.check_gpu_support().unwrap_err();
-    println!("{error}");
+    let error = check.check_gpu_support().unwrap_err().to_string();
+    println!("{}", error.split(';').next().unwrap_or(&error));
     // [/docs:atom_gpu_refusal]
 
     // [docs:atom_vector]

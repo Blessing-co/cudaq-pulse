@@ -7,6 +7,7 @@ use cudaq_pulse::{
     BuildError, BuildResult, ClassicalAnswer, ClassicalArgument, ClassicalFunction, ClassicalType,
     Comparison, CompileOptions, Expr, IrLevel, MS, NS, NumericType, S,
     classical::{
+        Bits, HostFunction, Length,
         calibration::{GoldenSection, golden_section_step, t1_update, t1_wait},
         calibration_loop::ParameterStore,
         emulation::{EmulationOptions, LinkSelector, ServiceTime, Transport},
@@ -25,6 +26,9 @@ use cudaq_pulse::{
 };
 use serde::Deserialize;
 use serde_json::json;
+
+#[path = "../../../examples/rust/src/native_wire_handler.rs"]
+mod native_wire_handler;
 
 #[derive(Deserialize)]
 struct TimeoutReference {
@@ -159,9 +163,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     docs_snippets::region("fixed_signature"); // docs:hide
     let mut frozen = ClassicalFunction::new("frozen", 4500.0);
     frozen.link = 0; // gpu
-    frozen.args = vec![ClassicalType::Bits(24), ClassicalType::I32Array(4)];
-    frozen.results = vec![ClassicalType::Bits(4)];
-    declarations.push(frozen); // docs:hide
+    let frozen = HostFunction::fixed(
+        frozen,
+        |(syndromes, _counts): (Bits<24>, Length<i32, 4>)| -> Length<bool, 4> {
+            std::array::from_fn(|index| syndromes[index] ^ syndromes[index + 1])
+        },
+    )?;
+    declarations.push(frozen.declaration().clone()); // docs:hide
+    let answer = frozen.submit(([false; 24], [0; 4])); // docs:hide
+    assert_eq!(answer.into_result(), [false; 4]); // docs:hide
     // [/docs:fixed_signature]
 
     // [docs:external]
@@ -208,6 +218,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!((request.request_id, request.timestamp), (7, 0));
     assert_eq!(arguments, [Value::F64(vec![0.5])]);
     // [/docs:wire_request]
+
+    docs_snippets::region("native_handler");
+    let _native_parity = native_wire_handler::native_parity;
 
     // [docs:links]
     docs_snippets::region("links"); // docs:hide

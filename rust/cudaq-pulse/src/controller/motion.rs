@@ -3,6 +3,8 @@
 
 use std::{collections::BTreeMap, fmt, sync::Arc};
 
+use cudaq_pulse_electronics::controller::line_error;
+
 use super::LineError;
 use crate::{Error, formatting::PythonString};
 
@@ -37,7 +39,7 @@ impl MoveLine {
         + 'static,
     ) -> Result<Self, LineError> {
         if name == Some("") {
-            return Err(LineError("MoveLine name must not be empty".into()));
+            return Err(line_error("MoveLine name must not be empty".into()));
         }
         Ok(Self {
             name: name.map(str::to_owned),
@@ -50,6 +52,15 @@ impl MoveLine {
     #[doc = include_str!("../python_links/controller/MoveLine/name.md")]
     pub fn name(&self) -> Option<&str> {
         self.name.as_deref()
+    }
+
+    pub(crate) fn same_rules(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.timing, &other.timing)
+            && match (&self.trajectory, &other.trajectory) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
     }
 
     /// Give a trajectory for moves on this line, replacing linear interpolation.
@@ -79,7 +90,7 @@ impl MoveLine {
     #[doc = include_str!("../python_links/controller/MoveLine/path.md")]
     pub fn path(&self, start: &[f64], end: &[f64], s: f64) -> Result<Vec<f64>, LineError> {
         if start.len() != end.len() {
-            return Err(LineError(
+            return Err(line_error(
                 "move path endpoints must have the same dimension".into(),
             ));
         }
@@ -93,7 +104,7 @@ impl MoveLine {
                 .collect()
         };
         if point.len() != start.len() || point.iter().any(|value| !value.is_finite()) {
-            return Err(LineError(
+            return Err(line_error(
                 "move path must return a finite coordinate for every dimension".into(),
             ));
         }

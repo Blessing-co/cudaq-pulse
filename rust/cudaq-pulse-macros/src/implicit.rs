@@ -12,7 +12,12 @@ use syn::{
     visit_mut::{self, VisitMut},
 };
 
-pub(super) fn wrap(function: &mut ItemFn, builder: &Ident) {
+pub(super) fn wrap(
+    function: &mut ItemFn,
+    builder: &Ident,
+    arguments: proc_macro2::TokenStream,
+    runtime: Option<&super::runtime_arguments::RuntimeArguments>,
+) {
     let target = Ident::new("__pulse_target", Span::mixed_site());
     let lifetime = (0..)
         .map(|index| Lifetime::new(&format!("'__pulse_target_{index}"), Span::mixed_site()))
@@ -44,9 +49,22 @@ pub(super) fn wrap(function: &mut ItemFn, builder: &Ident) {
         ),
     };
     let span = name.span();
-    function.block = parse_quote_spanned! {span=> {
-        #record(::core::stringify!(#name), #target, move |#builder| -> #output #recorded)
-    }};
+    function.block = if let Some(runtime) = runtime {
+        let (declarations, numeric, carrier_count) = runtime.recording(builder);
+        let kernel = Ident::new("__pulse_recorded_kernel", Span::mixed_site());
+        parse_quote_spanned! {span=> {
+            let #kernel = #record(::core::stringify!(#name), #arguments, #target, move |#builder| -> #output {
+                #(#declarations)*
+                #recorded
+            })?;
+            ::cudaq_pulse::__rt::validate_runtime_arguments(&#kernel, &[#(#numeric),*], #carrier_count)?;
+            ::core::result::Result::Ok(#kernel)
+        }}
+    } else {
+        parse_quote_spanned! {span=> {
+            #record(::core::stringify!(#name), #arguments, #target, move |#builder| -> #output #recorded)
+        }}
+    };
     function
         .sig
         .generics
@@ -225,7 +243,7 @@ impl Operations<'_> {
         let builder = self.builder;
         let args = &mac.tokens;
         Some(parse_quote_spanned! {mac.path.span()=> #(#attrs)* {
-            ::cudaq_pulse::ensure!(#builder, #args)?;
+            ::cudaq_pulse::__kernel_assert!(#builder, #args)?;
         }})
     }
 }
@@ -312,6 +330,7 @@ impl VisitMut for Operations<'_> {
             "get_drive_line" => Ident::new("drive_line", span),
             "get_readout_line" => Ident::new("readout_line", span),
             "get_coupling_line" => Ident::new("coupling_line", span),
+            "coupling_tone" if args.len() == 1 => Ident::new("inferred_coupling_tone", span),
             "drive_calibration" if args.len() == 2 => Ident::new("drive_calibration", span),
             "drive_calibration" | "readout_calibration" => {
                 let Some(receiver) = args.first() else { return };
@@ -354,6 +373,7 @@ impl VisitMut for Operations<'_> {
             | "broadcast_drive_line"
             | "broadcast_drive_line_named"
             | "call"
+            | "call_gate"
             | "compare_classical"
             | "cosine"
             | "coupling_line"

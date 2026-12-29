@@ -56,7 +56,7 @@ def capture(clocks):
     }
 
 
-def main():
+def fixture():
     first = pulse.Controller(
         model="fast", clock_ghz=1.0, drive_lines=[0], readout_lines=[1], feedback_latency_cycles=3
     )
@@ -107,10 +107,10 @@ def main():
             "line_grids": target["line_grids"],
             "clocks": capture(clocks),
         }
-    Path(__file__).with_name("scheduled_clocks.json").write_text(
-        json.dumps(result, indent=2) + "\n", encoding="utf-8"
-    )
+    return result
 
 
 if __name__ == "__main__":
-    main()
+    Path(__file__).with_name("scheduled_clocks.json").write_text(
+        json.dumps(fixture(), indent=2) + "\n", encoding="utf-8"
+    )

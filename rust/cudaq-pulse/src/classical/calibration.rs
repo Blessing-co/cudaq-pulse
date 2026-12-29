@@ -14,8 +14,10 @@ use crate::{ErrorKind, formatting::PythonFloat};
 #[cfg(feature = "macros")]
 use cudaq_pulse_macros::operation_profile;
 
-mod search;
-pub use search::{GoldenSection, NelderMead, SearchError, golden_section_step, nelder_mead_step};
+#[doc(inline)]
+pub use cudaq_pulse_electronics::calibration_search::{
+    GoldenSection, NelderMead, SearchError, golden_section_step, nelder_mead_step,
+};
 
 /// An invalid prior for a calibration update.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -19,12 +19,14 @@ extern "C" {
 #define CQP_LIMIT_MAX_AMPLITUDE 64U
 
 typedef struct {
+  size_t size;
   int64_t qudit;
   /* Zero for a drive line, one for a readout line. */
   uint8_t readout;
 } cqp_pulse_memory_line;
 
 typedef struct {
+  size_t size;
   int64_t qudit;
   int64_t value;
 } cqp_qudit_limit;
@@ -73,14 +75,16 @@ typedef struct {
   cqp_buffer messages;
 } cqp_controller_limit_result;
 
-/* Initialize both size fields. Points on the schedule that exceed the
- * limits are returned as data. A mixed-period loop may require a summary
- * pass, reported by needs_summary. */
+/* Set size to sizeof(record) for the request, result, and each supplied
+ * detector or memory line row. Points on the schedule that exceed the limits
+ * are returned as data. A mixed-period loop may require a summary pass,
+ * reported by needs_summary. */
 CQP_API cqp_status cqp_module_controller_check(
     cqp_module module, const cqp_controller_limits *limits,
     cqp_controller_limit_result *out);
 
 typedef struct {
+  size_t size;
   int64_t qudit;
   int64_t place;
   /* Records that reach the same physical output share an output index.
@@ -106,12 +110,13 @@ typedef struct {
 } cqp_drive_slew_limits;
 
 /* Check the drive lines and the summed steps of tones on shared physical
- * outputs. Initialize both size fields. */
+ * outputs. Set size to sizeof(record) for the request, result and each line. */
 CQP_API cqp_status cqp_module_check_drive_slew(
     cqp_module module, const cqp_drive_slew_limits *limits,
     cqp_controller_limit_result *out);
 
 typedef struct {
+  size_t size;
   int64_t qudit;
   int64_t place;
   double max_frequency_offset_hz;
@@ -134,13 +139,15 @@ typedef struct {
   size_t line_count;
 } cqp_drive_frequency_offset_limits;
 
-/* Check the drive frequencies of a concrete schedule. Initialize both size
- * fields. Each drive is checked against its own line's reference. */
+/* Check each drive of a concrete schedule against its own line's frequency
+ * reference. Set size to sizeof(record) for the request, result and each
+ * line. */
 CQP_API cqp_status cqp_module_check_drive_frequency_offset(
     cqp_module module, const cqp_drive_frequency_offset_limits *limits,
     cqp_controller_limit_result *out);
 
 typedef struct {
+  size_t size;
   cqp_span_i64 qudits;
   double amplitude_per_volt;
   /* Positive, or infinity to disable the limit. */
@@ -162,7 +169,8 @@ typedef struct {
 } cqp_coupling_voltage_limits;
 
 /* Check voltage and slew on the selected coupling outputs of a concrete
- * schedule. Initialize both size fields. */
+ * schedule. Set size to sizeof(record) for the request, result and each
+ * line. */
 CQP_API cqp_status cqp_module_check_coupling_voltage(
     cqp_module module, const cqp_coupling_voltage_limits *limits,
     cqp_controller_limit_result *out);
@@ -180,8 +188,9 @@ typedef struct {
 } cqp_pulse_memory_limits;
 
 /* Count timed drives and readouts. A loop-capable controller counts its
- * first body occurrence. Otherwise every execution counts. Initialize
- * both size fields. The result contains at most one violation. */
+ * first body occurrence. Otherwise every execution counts. Set size to
+ * sizeof(record) for the request, result and each line. The result contains
+ * at most one violation. */
 CQP_API cqp_status cqp_module_check_pulse_memory(
     cqp_module module, const cqp_pulse_memory_limits *limits,
     cqp_controller_limit_result *out);

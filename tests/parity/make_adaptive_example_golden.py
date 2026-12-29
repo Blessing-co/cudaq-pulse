@@ -31,7 +31,7 @@ def model(system, qudit, drive_scale):
     }
 
 
-def payload():
+def fixture():
     source = ROOT / "examples/20_adaptive_calibration.py"
     with contextlib.redirect_stdout(io.StringIO()):
         scope = runpy.run_path(str(source), run_name="__main__")
@@ -71,4 +71,4 @@ def payload():
 if __name__ == "__main__":
     if os.environ.get(UPDATE_VAR) != "1":
         raise SystemExit(f"Set {UPDATE_VAR}=1 to record the Python adaptive calibration example.")
-    GOLDEN.write_text(json.dumps(payload(), indent=2, sort_keys=True, allow_nan=False) + "\n")
+    GOLDEN.write_text(json.dumps(fixture(), indent=2, sort_keys=True, allow_nan=False) + "\n")

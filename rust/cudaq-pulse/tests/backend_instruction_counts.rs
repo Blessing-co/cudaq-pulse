@@ -99,7 +99,7 @@ fn backend_native_instruction_count_checks_match_python() {
         error.error_code().map(ErrorCode::as_str),
         expected["code"].as_str()
     );
-    assert_eq!(error.to_string(), expected["line_diagnostic"]);
+    assert_eq!(error.to_string(), expected["diagnostic"]);
     assert_eq!(backend.asked.get(), 2);
     compiled.lower(&[]).unwrap();
     assert_eq!(backend.asked.get(), 2);
