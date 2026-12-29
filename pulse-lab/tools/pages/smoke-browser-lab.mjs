@@ -1647,6 +1647,7 @@ try {
     }
 
     async function linkScheduleBar(event, source, output) {
+      await until(() => withCodeLine(outputPane, output, () => true), "the scheduled instruction in the loaded MLIR model");
       const selector = `#compiler-output button[aria-label="Instruction ${event.index} ${event.operation} on ${event.channel} at ${event.start_ns} ns for ${event.duration_ns} ns"]`;
       await clickPointer(await pointer(`document.querySelector(${JSON.stringify(selector)})`, "the exact Python scheduled instruction"));
       await leavePanes();

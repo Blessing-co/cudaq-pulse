@@ -25,8 +25,9 @@ export async function smokePythonFeedback({ url, navigate, evaluate, until, rpc,
 
   compiler.hash = "/?" + new URLSearchParams({ run: preview.id, source: path });
   await navigate(compiler.href);
-  await until(() => evaluate(`Boolean(document.querySelector('#compiler-output select option[value="scheduled_mlir"]'))`),
-    "Scheduled MLIR in the reopened Python recording");
+  await until(() => evaluate(`document.querySelector(".compiler-source-toolbar")?.textContent.includes(${JSON.stringify(`Recorded ${preview.id.slice(0, 8)}`)})
+    && Boolean(document.querySelector('#compiler-output select option[value="scheduled_mlir"]'))`),
+    "the pinned Python snapshot and its Scheduled MLIR output");
   await evaluate(`(() => {
     const format = document.querySelector('#compiler-output select[aria-label="Compiler output"]');
     format.value = 'scheduled_mlir';
