@@ -19,6 +19,7 @@ linked-backends = []
 
 [dependencies]
 blake2 = "0.10.6"
+cudaq-pulse-electronics = { path = "../cudaq-pulse-electronics", version = "=0.0.0" }
 cudaq-pulse-macros = { path = "../cudaq-pulse-macros", version = "=0.0.0", optional = true }
 cudaq-pulse-sys = { path = "../cudaq-pulse-sys", version = "=0.0.0" }
 libc = "0.2"

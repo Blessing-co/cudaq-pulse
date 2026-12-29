@@ -109,6 +109,7 @@ name = "cudaq-pulse"
 version = "0.0.0"
 dependencies = [
  "blake2",
+ "cudaq-pulse-electronics",
  "cudaq-pulse-macros",
  "cudaq-pulse-sys",
  "libc",
@@ -142,6 +143,16 @@ dependencies = [
  "cudaq-pulse-examples",
  "cudaq-pulse-sys",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cudaq-pulse-electronics"
+version = "0.0.0"
+dependencies = [
+ "num-bigint",
+ "num-rational",
+ "num-traits",
  "serde_json",
 ]
 

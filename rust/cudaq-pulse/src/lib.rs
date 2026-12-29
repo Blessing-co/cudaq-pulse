@@ -330,7 +330,7 @@ pub mod doctor;
 pub mod electronics;
 pub mod export;
 pub mod exposure;
-mod formatting;
+pub(crate) use cudaq_pulse_electronics::formatting;
 #[doc = include_str!("python_links/gates.md")]
 pub mod gates;
 pub mod gpu;
