@@ -6,8 +6,11 @@ and neutral atoms. The archive contains 28 inspected intervals from 11
 runnable cases. The catalog also links the related simulation, scheduling,
 and decoder code that does not produce cuDensityMat input.
 
-The [Surface-17 pair cuDensityMat MLIR](surface17-pair.cudm.mlir) is available
-in the branch for inspection before downloading the full archive.
+Follow the calibrated Surface-17 pair from its
+[Hamiltonian and collapse terms](surface17-pair.hamiltonian-qop.mlir) through
+[cuDensityMat operator construction](surface17-pair.cudm.mlir) to the
+[emitted `cudm_*` ABI calls](surface17-pair.runtime-llvm.mlir).
+All three files come from the same interval in the archive.
 
 ## Start here
 
