@@ -713,9 +713,8 @@ fn shared_discriminator_uses_the_slowest_connected_input_for_each_sequencer() {
             let system = System::from_parts(parts, lines, vec![wire]).unwrap();
             let configuration = system.control_system().as_dict();
             let controllers = configuration["controllers"].as_array().unwrap();
-            let has_lines = |controller: &Value, role: &str| {
-                !controller[role].as_array().unwrap().is_empty()
-            };
+            let has_lines =
+                |controller: &Value, role: &str| !controller[role].as_array().unwrap().is_empty();
             let destination = controllers
                 .iter()
                 .position(|controller| has_lines(controller, "drive_lines"))
