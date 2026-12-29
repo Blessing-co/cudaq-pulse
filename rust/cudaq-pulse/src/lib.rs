@@ -141,6 +141,23 @@ pub mod __rt;
 /// }
 /// ```
 ///
+/// Use a measurement as the branch condition. Comparing the measurement to
+/// an integer is rejected during type checking.
+///
+/// ```compile_fail,E0369
+/// use cudaq_pulse::{BuildResult, kernel};
+///
+/// #[kernel]
+/// fn compare_measurement() -> BuildResult<()> {
+///     let mut acquisition = readout_line(&qudit(0)?)?;
+///     let measured = readout(&mut acquisition, square(10, 0.2)?)?;
+///     if measured == 1 {
+///         wait(&mut acquisition, 10)?;
+///     }
+///     Ok(())
+/// }
+/// ```
+///
 /// Pulse lengths take integer cycles or an explicit [`Time`]. A bare floating-point
 /// duration is rejected during type checking.
 ///
