@@ -4,8 +4,8 @@
 use std::{cmp::Reverse, collections::BTreeSet, mem, ops::Range};
 
 use super::{
-    DetailCondition, DetailLine, copy_condition, copy_lines, independent_timelines, invalid,
-    optional_index, section,
+    DetailCondition, DetailLine, copy_condition, independent_timelines, invalid, optional_index,
+    section,
 };
 use crate::{
     Detail, Error, Segment,
@@ -225,7 +225,16 @@ fn copy_timed_detail(
             )?,
         )
     };
-    let lines = copy_lines(lines, &strings)?;
+    let lines = lines
+        .iter()
+        .map(|line| {
+            Ok(DetailLine {
+                role: strings.get(line.role)?.to_owned(),
+                qudit: optional_index(line.qudit),
+                slot: optional_index(line.slot),
+            })
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
     // SAFETY: The ABI supplies one row per original event in each column.
     let (
         kinds,
