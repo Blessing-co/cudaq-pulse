@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+name: Verify staging frontend follow-ups on ABI 0.61
+
+on:
+  push:
+    branches: [verify/rust-staging-061-frontends]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    concurrency:
+      group: rust-abi061-frontend-followups
+      queue: max
+    env:
+      CANDIDATE: 7ca59a4d360537e521689bcc3f7409518dd1cb53
+      NATIVE_COMMIT: f44d5c1ebee32df0dbcc8c2233d3f7b3cd74c8df
+      CUDAQ_PULSE_BUILD_DIR: ${{ github.workspace }}/build/dev
+      CARGO_BUILD_JOBS: '4'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Authenticate the product and native build revisions
+        run: |
+          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
+          git checkout --detach "$CANDIDATE"
+          git diff --exit-code "$NATIVE_COMMIT" HEAD -- core cmake CMakeLists.txt CMakePresets.json ':(exclude)core/frontend'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cqp-abi-061-replay
+          path: ${{ runner.temp }}/cqp-archive
+          run-id: 52400520780
+          github-token: ${{ github.token }}
+      - name: Restore the archived native library and SONAME
+        id: unpack
+        run: |
+          test "$(cat "$RUNNER_TEMP/cqp-archive/cqp-cabi-commit")" = "$NATIVE_COMMIT"
+          tar -xf "$RUNNER_TEMP/cqp-archive/cqp-cabi-replay.tar"
+          library=build/dev/core/capi/libcudaq_pulse_c.so
+          soname=$(readelf -d "$library" | sed -n 's/.*(SONAME).*\[\([^]]*\)\].*/\1/p')
+          test "$soname" = libcudaq_pulse_c.so.0.61
+          ln -s libcudaq_pulse_c.so "$(dirname "$library")/$soname"
+      - name: Check Rust formatting
+        working-directory: rust
+        run: cargo fmt --all --check
+      - name: Run the controller, electronics and schedule regressions
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
+        working-directory: rust
+        run: |
+          cargo test --locked -p cudaq-pulse --no-fail-fast \
+            --test electronics --test controller_description --test control_configuration \
+            --test schedule_usage --test idle_branch_probe --test system_corpus
