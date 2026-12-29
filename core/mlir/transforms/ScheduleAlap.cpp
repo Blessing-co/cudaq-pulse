@@ -17539,7 +17539,9 @@ static bool takeRoundBack(mlir::scf::ForOp loop, size_t level) {
   std::optional<int64_t> trips = pulse::constantTripCount(loop);
   std::optional<int64_t> lb = pulse::constantIndex(loop.getLowerBound());
   std::optional<int64_t> step = pulse::constantIndex(loop.getStep());
-  if (!trips || *trips < 1 || !lb || !step || *lb - *step < 0)
+  // Only take back a round with a nonnegative index. Compare before
+  // subtracting so a lower bound near INT64_MIN cannot underflow.
+  if (!trips || *trips < 1 || !lb || !step || *lb < *step)
     return false;
   llvm::SmallVector<mlir::Operation *, 8> body;
   for (mlir::Operation &op : loop.getBody()->without_terminator()) {
