@@ -89,6 +89,7 @@ const Heatmap = ({ heatmapData, selectedIndex, onSelect, transposed, onTranspose
   const [interpolate, setInterpolate] = useState(false);
   const [regionMode, setRegionMode] = useState(false);
   const [region, setRegion] = useState<Region>();
+  const [regionAnchor, setRegionAnchor] = useState<Cell>();
   const [hover, setHover] = useState<Cell>();
   const [pointer, setPointer] = useState<{ x: number; y: number }>();
   const gesture = useRef<{ pointer: number; start: Cell; moved: boolean }>();
@@ -158,7 +159,11 @@ const Heatmap = ({ heatmapData, selectedIndex, onSelect, transposed, onTranspose
     return { count, mean: total / count, minimum, maximum, peak };
   }, [data, pointIndices, region]);
 
-  useEffect(() => { setRegion(undefined); setHover(undefined); }, [rows, cols, xName, yName, sliceKey]);
+  useEffect(() => {
+    setRegion(undefined);
+    setRegionAnchor(undefined);
+    setHover(undefined);
+  }, [rows, cols, xName, yName, sliceKey]);
 
   const contrastWidth = Math.max(Number.EPSILON, contrastMax - contrastMin);
   const scale = useMemo(() => colorScale(colormap, contrastMin, contrastMax), [colormap, contrastMin, contrastMax]);
@@ -373,9 +378,20 @@ const Heatmap = ({ heatmapData, selectedIndex, onSelect, transposed, onTranspose
     if (index != null && index !== selectedIndex) onSelect(index);
   };
 
+  const clearRegion = () => {
+    setRegion(undefined);
+    setRegionAnchor(undefined);
+  };
+
+  const selectCorner = (cell: Cell) => {
+    setRegion({ start: regionAnchor ?? cell, end: cell });
+    setRegionAnchor(regionAnchor ? undefined : cell);
+    crosshair(cell);
+  };
+
   const keyboard = (event: React.KeyboardEvent<HTMLCanvasElement>) => {
     if (event.key === "Escape") {
-      setRegion(undefined); setRegionMode(false);
+      clearRegion(); setRegionMode(false);
       return;
     }
     const delta = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }[event.key];
@@ -387,6 +403,7 @@ const Heatmap = ({ heatmapData, selectedIndex, onSelect, transposed, onTranspose
     setHover(undefined);
     setPointer(undefined);
     if (event.shiftKey || regionMode) {
+      setRegionAnchor(undefined);
       setRegion({ start: region?.start ?? previous, end: next });
       crosshair(next);
     } else choose(next);
@@ -431,10 +448,13 @@ const Heatmap = ({ heatmapData, selectedIndex, onSelect, transposed, onTranspose
           <button type="button" aria-pressed={interpolate} onClick={() => setInterpolate(!interpolate)} className={toggle}>
             Smooth
           </button>
-          <button type="button" aria-pressed={regionMode} onClick={() => setRegionMode(current => !current)} className={toggle}>
+          <button type="button" aria-pressed={regionMode} onClick={() => { setRegionMode(!regionMode); setRegionAnchor(undefined); }} className={toggle}>
             Inspect region
           </button>
         </div>
+        {regionMode ? <p className="text-[var(--muted)]">
+          {regionAnchor ? "Select the opposite corner." : "Select two opposite corners or drag across the points."}
+        </p> : <p className="heatmap-touch-hint text-[var(--muted)]">Tap a cell to inspect its recorded point.</p>}
 
         <div className="space-y-1">
           <p className="break-words text-[0.6875rem] text-[var(--muted)]">Y: {yLabel} <span aria-hidden="true">↑</span></p>
@@ -474,7 +494,7 @@ const Heatmap = ({ heatmapData, selectedIndex, onSelect, transposed, onTranspose
                   onClick={event => {
                     if (suppressClick.current) { suppressClick.current = false; return; }
                     const cell = cellAt(event);
-                    if (regionMode) { setRegion({ start: cell, end: cell }); crosshair(cell); }
+                    if (regionMode) selectCorner(cell);
                     else choose(cell);
                   }}
                   onPointerDown={event => {
@@ -483,16 +503,18 @@ const Heatmap = ({ heatmapData, selectedIndex, onSelect, transposed, onTranspose
                     const start = cellAt(event);
                     gesture.current = { pointer: event.pointerId, start, moved: false };
                     event.currentTarget.setPointerCapture(event.pointerId);
-                    if (regionMode) setRegion({ start, end: start });
                   }}
                   onPointerMove={event => {
                     const cell = cellAt(event);
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    setPointer({ x: event.clientX - rect.left, y: event.clientY - rect.top });
-                    setHover(previous => previous?.row === cell.row && previous.column === cell.column ? previous : cell);
+                    if (event.pointerType !== "touch") {
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      setPointer({ x: event.clientX - rect.left, y: event.clientY - rect.top });
+                      setHover(previous => previous?.row === cell.row && previous.column === cell.column ? previous : cell);
+                    }
                     const active = gesture.current;
                     if (active?.pointer !== event.pointerId) return;
                     active.moved ||= cell.row !== active.start.row || cell.column !== active.start.column;
+                    if (!active.moved) return;
                     if (regionMode) setRegion({ start: active.start, end: cell });
                     else crosshair(cell);
                   }}
@@ -502,7 +524,10 @@ const Heatmap = ({ heatmapData, selectedIndex, onSelect, transposed, onTranspose
                     if (active?.pointer !== event.pointerId || !active.moved) return;
                     const cell = cellAt(event);
                     suppressClick.current = true;
-                    if (regionMode) setRegion({ start: active.start, end: cell });
+                    if (regionMode) {
+                      setRegionAnchor(undefined);
+                      setRegion({ start: active.start, end: cell });
+                    }
                     else choose(cell);
                   }}
                   onPointerCancel={() => { gesture.current = undefined; }}
@@ -625,7 +650,7 @@ const Heatmap = ({ heatmapData, selectedIndex, onSelect, transposed, onTranspose
           </span>}
           {summary.peak !== null && <button type="button" className="pl-button pl-button--sm"
             onClick={() => { if (summary.peak !== null) onSelect(summary.peak); }}>Open peak point</button>}
-          <button type="button" className="pl-button pl-button--sm" onClick={() => setRegion(undefined)}>Clear region</button>
+          <button type="button" className="pl-button pl-button--sm" onClick={clearRegion}>Clear region</button>
         </div>}
       </div>
     </Panel>

@@ -370,9 +370,9 @@ const AppShell = () => {
   );
 
   const brand = <div className="pl-brand">
-    <img src={import.meta.env.BASE_URL + (theme === "nvidia-retro" ? "nvidia-retro-logo.jpg" : "nvidia-modern-logo.jpg")} alt="" aria-hidden="true"
+    <img src={import.meta.env.BASE_URL + (theme === "nvidia-retro" ? "nvidia-retro-logo.jpg" : "nvidia-modern-logo.jpg")} alt="NVIDIA"
       className="pl-brand__logo" />
-    <h1 className="pl-brand__name"><span className="pl-brand__accent">Pulse</span> Lab</h1>
+    <span className="pl-brand__name"><span className="pl-brand__accent">Pulse</span> Lab</span>
   </div>;
 
   const settingsButton = <button ref={settingsToggle}
@@ -393,7 +393,10 @@ const AppShell = () => {
     <Icon name={theme === "nvidia" ? "sun" : "moon"} size={17} />
   </button>;
 
-  const searchButton = <button type="button" className="pl-search" onClick={() => setPaletteOpen(true)} aria-haspopup="dialog"
+  const searchButton = <button type="button" className="pl-search" onClick={event => {
+    event.currentTarget.focus({ preventScroll: true });
+    setPaletteOpen(true);
+  }} aria-haspopup="dialog"
     aria-label="Search or run a command" aria-keyshortcuts="Meta+K Control+K">
     <Icon name="search" size={15} />
     <span className="pl-search__text">Search workspace</span>
@@ -403,18 +406,20 @@ const AppShell = () => {
   const topbar = <header className="pl-topbar">
     {brand}
     {workspace && <button type="button" aria-haspopup="dialog" onClick={() => setWorkspaceDialogOpen(true)} className="pl-context"
-      aria-label={`Switch workspace (current: ${workspace.name})`}>
+      aria-label={`Switch workspace (current: ${workspace.name})`}
+      aria-description={starter ? "Simulated workspace" : undefined}>
       <Icon name="folder" size={15} />
       <span className="pl-context__text"><span className="pl-context__name">{workspace.name}</span>
         {starter && <span className="pl-badge">Simulated</span>}</span>
       <Icon name="chevronDown" size={14} />
     </button>}
-    <div className="pl-topbar__spacer" />
-    {searchButton}
-    {browserRuntime && workspace && <Suspense><BrowserShare path={currentRecipe || undefined} /></Suspense>}
-    {workspace && assistantControl}
-    {themeToggle}
-    {settingsButton}
+    <div className="pl-topbar__actions">
+      {searchButton}
+      {browserRuntime && workspace && <Suspense><BrowserShare path={currentRecipe || undefined} /></Suspense>}
+      {workspace && assistantControl}
+      {themeToggle}
+      {settingsButton}
+    </div>
   </header>;
 
   const railUtilities = <>
@@ -489,7 +494,7 @@ const AppShell = () => {
           <div className="pl-shell__head pl-hub__head">{topbar}</div>
           <main id="main-content" tabIndex={-1} className="pl-hub__main">
             <div className="pl-hub__intro">
-              <h2 className="pl-hub__title">Choose a workspace</h2>
+              <h1 className="pl-hub__title">Choose a workspace</h1>
               {loading ? <p role="status" className="text-sm text-[var(--muted)]">Connecting to Pulse Lab…</p> : (
                 <p className="pl-hub__lede">Start with a simulated QPU and a ready-to-run experiment, or open a project folder you already have.</p>
               )}
@@ -551,6 +556,7 @@ const AppShell = () => {
           </section>
           <section className="pl-setting text-xs">
             <h2 className="pl-setting__title">Pulse Lab workspace</h2>
+            <p className="text-[var(--muted)]">Use a laptop or desktop for more room to edit code, wire controllers, and compare plots.</p>
             <p style={{ color: `var(--pl-${statusTone}-fg)` }}>{connectionLabel}</p>
             {workspace && <><strong className="text-sm">{workspace.name}</strong><p className="break-all font-mono text-[var(--muted)]">{workspace.root}</p></>}
             {error && <p role="alert" className="text-rose-400">{error}</p>}

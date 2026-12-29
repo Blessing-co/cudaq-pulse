@@ -88,7 +88,9 @@ export default function CommandPalette({ open, onClose, items, loading }: {
             else if (event.key === "End") { event.preventDefault(); setActive(results.length - 1); }
             else if (event.key === "Enter") { event.preventDefault(); choose(results[activeIndex]); }
           }} />
-        <kbd>Esc</kbd>
+        <button type="button" className="pl-icon-button" aria-label="Close command palette" onClick={onClose}>
+          <Icon name="close" size={16} />
+        </button>
       </div>
       <ul ref={list} id={listId} role="listbox" aria-label="Search results" className="pl-palette__list" aria-busy={Boolean(loading)}>
         {results.length === 0 && <li className="pl-palette__empty" role="presentation">

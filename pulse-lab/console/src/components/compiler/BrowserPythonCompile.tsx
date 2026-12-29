@@ -21,10 +21,11 @@ type BrowserPythonProps = {
   visible: boolean;
   toolsHost: HTMLElement | null;
   reportHost: HTMLElement | null;
+  onRunScript?: () => void;
 };
 
 const BrowserPythonCompile = forwardRef<PythonCompiler, BrowserPythonProps>(function BrowserPythonCompile({
-  path, paths, source, loading, compiling, visible, toolsHost, reportHost,
+  path, paths, source, loading, compiling, visible, toolsHost, reportHost, onRunScript,
 }, ref) {
   const navigate = useNavigate();
   const [latestCapture, setLatestCapture] = useState<{ path: string; draft: string; inputs: PythonCapture }>();
@@ -110,7 +111,10 @@ const BrowserPythonCompile = forwardRef<PythonCompiler, BrowserPythonProps>(func
   const isBusy = loading || compiling || runningScript;
   return <>
     <BrowserPythonRun path={path} source={source} loading={loading || compiling} reportHost={reportHost}
-      onRunning={setRunningScript} />
+      onRunning={running => {
+        setRunningScript(running);
+        if (running) onRunScript?.();
+      }} />
     {reportHost && current && !compiling && createPortal(<div className="flex flex-wrap items-center gap-2 border-b border-[var(--pl-line)] p-2">
       <button type="button" className="pl-button" disabled={opening} onClick={() => void openExperiment()}>Open Python experiment</button>
       {error && <p className="text-xs text-[var(--pl-danger-fg)]" role="alert">{error}</p>}

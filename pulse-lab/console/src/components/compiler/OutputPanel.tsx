@@ -47,6 +47,7 @@ type OutputPanelProps = {
   saved: boolean;
   sourceText: string;
   fontSize: number;
+  compact?: boolean;
   snapshot: string;
   onJump: (path: string, line: number, runId: string, openSnapshot: boolean, point?: number) => void;
   onMappedLines: (lines: number[]) => void;
@@ -158,7 +159,7 @@ function compileTime(run?: Run) {
   return Number.isFinite(duration) && duration >= 0 ? `${(duration / 1000).toFixed(2)} s` : "";
 }
 
-const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, selectedPoint, saved, sourceText, fontSize, snapshot, onJump, onMappedLines, highlight, onLineFocus, onController, onSaveMlir }: OutputPanelProps) => {
+const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, selectedPoint, saved, sourceText, fontSize, compact, snapshot, onJump, onMappedLines, highlight, onLineFocus, onController, onSaveMlir }: OutputPanelProps) => {
   const filters = useCompilerStore((state) => state.filters);
   const setFilter = useCompilerStore((state) => state.setFilter);
   const theme = useExperimentStore((state) => state.theme);
@@ -371,34 +372,39 @@ const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, se
       : selected && !selected.local && !artifact ? "Loading recorded output…" :
         actualLines.length ? "" : "Choose an experiment and compile its Pulse source.");
   const downloadHref = artifact?.downloadUrl.startsWith("/artifact?") ? scopedUrl(artifact.downloadUrl) : "";
+  const outputFilters = <div className="compiler-output-filters flex flex-wrap items-center gap-1.5">
+    {!compact && <span className="text-[10px] uppercase tracking-wide text-[var(--muted)]">Filter:</span>}
+    {FILTER_KEYS.map(({ key, label }) => (
+      <label key={key} className="flex cursor-pointer items-center gap-1 text-[10px] text-[var(--muted)] hover:text-[var(--text)]">
+        <input type="checkbox" checked={filters[key]} disabled={!actualLines.length || (selected?.language === "json" && key !== "blankLines")}
+          onChange={(event) => setFilter(key, event.target.checked)} className="h-3 w-3 rounded border-[var(--border)] accent-[var(--accent)]" />
+        {label}
+      </label>
+    ))}
+  </div>;
+  const sourceLineAction = visible[selectedLine - 1]?.source &&
+    <button className={action} onClick={() => onOpen(selectedLine)}>Source line</button>;
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
       {notice && <span className="sr-only" role="alert">{notice}</span>}
-      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--panel)] px-3 py-2">
+      <div className="compiler-output-bar flex flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--panel)] px-3 py-2">
         <select value={selected?.name ?? ""} onChange={(event) => {
           setFormat(event.target.value);
           setHoveredEvent(null);
           setSelectedEvent(null);
           setPendingEvent(undefined);
         }}
-          className="max-w-full rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-xs font-medium text-[var(--text)]"
+          className="compiler-output-format max-w-full rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-xs font-medium text-[var(--text)]"
           aria-label="Compiler output" disabled={!choices.length}>
           {!choices.length && <option value="">Compiler output</option>}
           {choices.map((choice) => <option key={choice.name} value={choice.name}>{choice.label}</option>)}
         </select>
-        <div className="ml-2 flex flex-wrap items-center gap-1.5">
-          <span className="text-[10px] uppercase tracking-wide text-[var(--muted)]">Filter:</span>
-          {FILTER_KEYS.map(({ key, label }) => (
-            <label key={key} className="flex cursor-pointer items-center gap-1 text-[10px] text-[var(--muted)] hover:text-[var(--text)]">
-              <input type="checkbox" checked={filters[key]} disabled={!actualLines.length || (selected?.language === "json" && key !== "blankLines")}
-                onChange={(event) => setFilter(key, event.target.checked)} className="h-3 w-3 rounded border-[var(--border)] accent-[var(--accent)]" />
-              {label}
-            </label>
-          ))}
-        </div>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          {status && <span role="status" className={`text-[10px] ${notice && !differentPoint ? "text-rose-400" : busy || differentPoint ? "text-amber-400" : "text-[var(--accent)]"}`}>{status}</span>}
+        {compact
+          ? <details className="compiler-filter-menu"><summary>Filters</summary>{outputFilters}</details>
+          : <div className="ml-2">{outputFilters}</div>}
+        <div className="compiler-output-status ml-auto flex flex-wrap items-center gap-2">
+          {status && <span role="status" className={`text-[10px] ${notice && !differentPoint ? "text-rose-400" : busy || differentPoint ? "text-amber-400" : "text-[var(--pl-accent-fg)]"}`}>{status}</span>}
           {!busy && compileTime(run) && <span className="text-[10px] text-[var(--muted)]">{compileTime(run)}</span>}
           {!!diagnostics.length && (
             <button type="button" aria-expanded={showDiagnostics} onClick={() => setShowDiagnostics(!showDiagnostics)}
@@ -406,6 +412,7 @@ const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, se
               Diagnostics ({diagnostics.length})
             </button>
           )}
+          {compact && sourceLineAction}
         </div>
       </div>
       {differentPoint && <p className="border-b border-[var(--border)] px-3 py-2 text-xs text-[var(--muted)]">
@@ -416,8 +423,8 @@ const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, se
           {diagnostics.map((message, index) => <pre key={index} className="whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-amber-500">{describeError(message)}</pre>)}
         </div>
       )}
-      {run && !notice && <ScheduleGantt events={events} linked={linked} onLink={hoverEvent} onPick={inspectEvent} />}
-      <div className="min-h-0 flex-1">
+      {run && !notice && <ScheduleGantt events={events} linked={linked} onLink={hoverEvent} onPick={inspectEvent} compact={compact} />}
+      <div className="compiler-editor-body min-h-0 flex-1">
         <Editor
           height="100%"
           value={message || display}
@@ -437,12 +444,16 @@ const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, se
             renderLineHighlight: "none",
             automaticLayout: true,
             padding: { top: 8, bottom: 8 },
-            wordWrap: "off",
+            wordWrap: compact ? "on" : "off",
+            wrappingIndent: compact ? "none" : "same",
+            lineNumbersMinChars: compact ? 2 : 5,
+            lineDecorationsWidth: compact ? 8 : 10,
+            folding: !compact,
             domReadOnly: true,
           }}
         />
       </div>
-      {run && <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border)] px-3 py-2 text-[10px] text-[var(--muted)]">
+      {run && <div className="compiler-output-actions flex flex-wrap items-center gap-2 border-t border-[var(--border)] px-3 py-2 text-[10px] text-[var(--muted)]">
         <span className="break-all">{run.id.slice(0, 8)}{run.editor_draft ? " · Editor draft" : ""}{!currentSource ? " · Recorded source" : ""}{recipeRevision && run.recipe_revision !== recipeRevision ? " · Earlier experiment revision" : ""}</span>
         {plain && <button type="button" className={action} onClick={() => {
           navigator.clipboard.writeText(plain).then(() => setCopyState("Copied")).catch(() => setCopyState("Copy unavailable"));
@@ -458,7 +469,7 @@ const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, se
           <BrowserPythonPoint key={`${run.id}:${recordedPoint}`} runId={run.id} inputRevision={run.input_revision} index={recordedPoint}
             sweepAvailable={Boolean(run.artifacts.python_symbolic_sweep)} />
         )}
-        {visible[selectedLine - 1]?.source && <button className={action} onClick={() => onOpen(selectedLine)}>Source line</button>}
+        {!compact && sourceLineAction}
         {run.schedule && <button type="button" className={action} onClick={() => onController(run, recordedPoint)}>
           {differentPoint ? `Inspect recorded point ${recordedPoint + 1}` : "Inspect recorded run"}
         </button>}

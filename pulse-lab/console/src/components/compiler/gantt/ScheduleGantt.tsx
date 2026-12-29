@@ -17,8 +17,8 @@ function tone(kind: string) {
   return "drive";
 }
 
-export default function ScheduleGantt({ events, linked, onLink, onPick }: {
-  events: ScheduleEvent[]; linked: number | null; onLink: (index: number | null) => void; onPick: (index: number) => void;
+export default function ScheduleGantt({ events, linked, onLink, onPick, compact }: {
+  events: ScheduleEvent[]; linked: number | null; onLink: (index: number | null) => void; onPick: (index: number) => void; compact?: boolean;
 }) {
   const [open, setOpen] = useState(true);
   const { lanes, count, end } = useMemo(() => {
@@ -38,6 +38,7 @@ export default function ScheduleGantt({ events, linked, onLink, onPick }: {
   }, [events]);
   if (!count) return null;
   const linkedEvent = linked === null ? undefined : events[linked];
+  const instructionPicker = compact && count <= 256;
 
   return <section className="pl-gantt" aria-label="Schedule Gantt">
     <header className="pl-gantt__bar">
@@ -45,7 +46,7 @@ export default function ScheduleGantt({ events, linked, onLink, onPick }: {
       <span className="pl-gantt__meta">{count} timed {count === 1 ? "instruction" : "instructions"} · {lanes.length} {lanes.length === 1 ? "channel" : "channels"} · {Number(end.toPrecision(6))} ns</span>
       <span className="pl-gantt__hint" role="status">{linkedEvent
         ? `${eventLabel(linkedEvent)} · ${linkedEvent.channel ?? "program"} · ${linkedEvent.start_ns} ns${linkedEvent.duration_ns ? ` + ${linkedEvent.duration_ns} ns` : ""}`
-        : "Inspect a scheduled instruction"}</span>
+        : instructionPicker ? "" : "Inspect a scheduled instruction"}</span>
     </header>
     {open && <div className="pl-gantt__body" onPointerLeave={() => onLink(null)}>
       {lanes.map(([lane, instructions]) => <div key={lane} className="pl-gantt__lane">
@@ -64,6 +65,14 @@ export default function ScheduleGantt({ events, linked, onLink, onPick }: {
           })}
         </div>
       </div>)}
+    </div>}
+    {open && instructionPicker && <div className="pl-gantt__picker">
+      <select aria-label="Scheduled instruction" value={linked ?? ""} onChange={event => onPick(Number(event.currentTarget.value))}>
+        <option value="" disabled>Inspect an instruction</option>
+        {lanes.flatMap(([lane, instructions]) => instructions.map(({ event, index }) =>
+          <option key={index} value={index}>{eventLabel(event)} · {lane} · {event.start_ns} ns</option>,
+        ))}
+      </select>
     </div>}
   </section>;
 }

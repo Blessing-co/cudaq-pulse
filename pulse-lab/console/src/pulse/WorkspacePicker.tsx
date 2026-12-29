@@ -226,13 +226,18 @@ interface WorkspaceDialogProps extends WorkspacePickerProps {
 export function WorkspaceDialog({ entries, currentRoot, onChanged, onClose }: WorkspaceDialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    const element = dialog.current;
-    element?.showModal();
-    return () => { element?.close(); };
+    const panel = dialog.current;
+    if (!panel) return;
+    const opener = document.activeElement;
+    panel.showModal();
+    return () => {
+      panel.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+    };
   }, []);
 
   return (
-    <dialog ref={dialog} onCancel={onClose} aria-labelledby="workspace-dialog-title"
+    <dialog ref={dialog} onCancel={event => { event.preventDefault(); onClose(); }} aria-labelledby="workspace-dialog-title"
       className="fixed m-auto max-h-[90vh] w-[calc(100%_-_2rem)] max-w-5xl overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--bg)] p-4 text-[var(--text)] shadow-2xl backdrop:bg-black/60 sm:p-6">
       <header className="mb-4 flex items-center justify-between gap-2">
         <h2 id="workspace-dialog-title" className="text-lg font-semibold">Switch workspace</h2>

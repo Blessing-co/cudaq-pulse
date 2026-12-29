@@ -19,19 +19,27 @@ const primary = "rounded-md bg-[var(--accent)] px-3 py-2 text-xs font-bold text-
 
 function Modal({ title, children, busy, close }: { title: string; children: ReactNode; busy: boolean; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const opener = useRef<HTMLElement>();
   const heading = useId();
   useEffect(() => {
     const dialog = ref.current;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && !dialog?.contains(active)) opener.current = active;
     dialog?.showModal();
     return () => dialog?.close();
   }, []);
+  function dismiss() {
+    ref.current?.close();
+    if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
+    close();
+  }
   return (
     <dialog ref={ref} aria-labelledby={heading}
-      onCancel={(event) => { event.preventDefault(); if (!busy) close(); }}
+      onCancel={(event) => { event.preventDefault(); if (!busy) dismiss(); }}
       className="fixed max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-2xl overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--panel)] text-[var(--text)] backdrop:bg-black/60">
       <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-3">
         <h2 id={heading} className="text-sm font-bold">{title}</h2>
-        <button type="button" className={secondary} onClick={close} disabled={busy}>Close</button>
+        <button type="button" className={secondary} onClick={dismiss} disabled={busy}>Close</button>
       </div>
       {children}
     </dialog>

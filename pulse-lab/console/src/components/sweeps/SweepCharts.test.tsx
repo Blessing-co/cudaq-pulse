@@ -81,6 +81,22 @@ it("repaints the selection overlay without rasterizing the sweep again", () => {
   }
 });
 
+it("selects a heatmap region from two corner clicks without dragging", () => {
+  const select = vi.fn();
+  render(<Heatmap {...projection} heatmapData={heatmap} selectedIndex={null} onSelect={select} controls={null} />);
+  const canvas = screen.getByRole("img", { name: "2D sweep heatmap" });
+  vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+    x: 0, y: 0, top: 0, left: 0, right: 100, bottom: 120, width: 100, height: 120, toJSON() {},
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Inspect region" }));
+  fireEvent.click(canvas, { clientX: 10, clientY: 10 });
+  expect(screen.getByText("Select the opposite corner.")).toBeVisible();
+  fireEvent.click(canvas, { clientX: 90, clientY: 110 });
+  expect(screen.getByRole("status")).toHaveTextContent("Selected region: 6 points.");
+  fireEvent.click(screen.getByRole("button", { name: "Open peak point" }));
+  expect(select).toHaveBeenCalledWith(5);
+});
+
 function lightness([r, g, b]: readonly [number, number, number]) {
   const linear = (channel: number) => {
     const value = channel / 255;

@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { smokeBrowserWorkspaceEntry, smokeCompilerLayout, smokeSourceInputs } from "./smoke-browser-source-inputs.mjs";
+import { smokePhoneLayout } from "./smoke-browser-phone.mjs";
 import { smokePythonScript } from "./smoke-browser-python-script.mjs";
 import { smokePythonFlux } from "./smoke-browser-python-flux.mjs";
 import { smokePythonEnvelopes } from "./smoke-browser-python-envelopes.mjs";
@@ -236,6 +237,13 @@ try {
     button.click();
     return true;
   })()`), `the ${label} button`);
+  const showWorkspaceFiles = () => until(() => evaluate(`(() => {
+    if (document.querySelector("#compiler-workspace-files")?.getClientRects().length) return true;
+    const buttons = [...document.querySelectorAll(".pulse-compiler button")];
+    buttons.find(button => button.getClientRects().length && (button.textContent.trim() === "Show workspace files" ||
+      button.getAttribute("aria-controls") === "compiler-workspace-files"))?.click();
+    return false;
+  })()`), "the workspace files pane");
   const startRun = () => clickButton("Run experiment");
   const noProgramPanels = `!document.querySelector('#recorded-run :is(#pulse-timeline, #program, #board, #registers, #instructions)') &&
     ![...document.querySelectorAll('#recorded-run h2, #recorded-run h3')].some(node => node.textContent.trim() === "Recorded runs")`;
@@ -333,11 +341,19 @@ try {
     new KeyboardEvent("keydown", { key: "Home", bubbles: true }))`);
   await until(async () => await sidebarWidth() === 160, "the workspace sidebar keyboard resize");
   await page("Emulation.setDeviceMetricsOverride", { width: 390, height: 840, deviceScaleFactor: 1, mobile: false });
+  await until(() => evaluate(`(() => {
+    const files = document.querySelector('[aria-label="Compiler workspace view"] [aria-controls="compiler-workspace-files"]');
+    if (!files) return false;
+    files.click();
+    return true;
+  })()`), "the compact workspace file picker");
   await until(() => evaluate(`innerWidth === 390 && document.documentElement.scrollWidth <= document.documentElement.clientWidth &&
-    !document.querySelector(${JSON.stringify(sidebarGrip)}).getClientRects().length &&
-    document.querySelector("#compiler-workspace-files").getBoundingClientRect().width > 300`),
-  "the workspace sidebar stacks on a narrow screen");
+    !document.querySelector(${JSON.stringify(sidebarGrip)})?.getClientRects().length &&
+    document.querySelector("#compiler-workspace-files")?.getBoundingClientRect().width > 300`),
+  "the workspace files use a full-width pane on a narrow screen");
   await page("Emulation.setDeviceMetricsOverride", { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false });
+  await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(sidebarGrip)})?.getClientRects().length)`),
+    "the workspace resize handle after restoring the desktop viewport");
   await evaluate(`document.querySelector(${JSON.stringify(sidebarGrip)}).dispatchEvent(
     new MouseEvent("dblclick", { bubbles: true }))`);
   await until(async () => await sidebarWidth() === initialSidebarWidth, "the workspace sidebar restores its default width");
@@ -1359,7 +1375,7 @@ try {
       await until(() => evaluate(`window.innerWidth === 390 && document.documentElement.scrollWidth <= window.innerWidth &&
         Boolean(document.querySelector('#calibration-database [aria-label="Calibration qudit graph"]')?.getClientRects().length)`),
       "the Calibration workspace at a 390px viewport without page overflow");
-      await page("Emulation.clearDeviceMetricsOverride");
+      await page("Emulation.setDeviceMetricsOverride", { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false });
     }
 
     if (family === "neutral-atoms") {
@@ -1440,9 +1456,7 @@ try {
   await until(() => evaluate(`location.href === ${JSON.stringify(recordingRoute.href)} &&
     document.querySelector('.pulse-compiler-source button[aria-pressed=true][title]')?.title === "routines/rabi.mlir"`),
   "the working transmon source before opening the example");
-  if (!await evaluate('Boolean(document.querySelector("#compiler-workspace-files")?.getClientRects().length)')) {
-    await clickButton("Show workspace files");
-  }
+  await showWorkspaceFiles();
   await clickButton("Simulated I/Q recording");
   await waitIqDialog();
   assert.equal(await evaluate("location.href"), recordingRoute.href, "The I/Q example stays on the current Compiler source");
@@ -1508,9 +1522,7 @@ try {
       await navigate(pythonRoute.href);
     }
     async function openPythonSettings() {
-      if (!await evaluate('Boolean(document.querySelector("#compiler-workspace-files")?.getClientRects().length)')) {
-        await clickButton("Show workspace files");
-      }
+      await showWorkspaceFiles();
       await until(() => evaluate(`(() => {
         const settings = document.querySelector('select[aria-label="Python device profile"]')?.closest("details");
         if (!settings) return false;
@@ -2116,6 +2128,7 @@ def independent_register(
   await smokeCompilerLayout({ url, openWorkspace, navigate, rpc, evaluate, until, clickButton, page, python });
   await cdp("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: profile });
   await smokeBrowserWorkspaceEntry({ url, openWorkspace, navigate, rpc, evaluate, until, clickButton, downloadDirectory: profile });
+  await smokePhoneLayout({ url, openWorkspace, evaluate, until, page });
   for (const family of ["transmons", "neutral-atoms", "cat-qubits"]) {
     assert(served.has(`${base}starter/packs/${family}.json`), `Chrome did not load the ${family} starter pack`);
   }
