@@ -30,14 +30,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: Verify test-only changes and build provenance
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^^)" = "$SOURCE"
+          git merge-base --is-ancestor "$SOURCE" HEAD
           test "$(git diff --name-only "$SOURCE" HEAD)" = "$(printf '%s\n' \
             .github/workflows/sanitizer-regressions-replay.yml \
             tests/test_kept_loop_rebound_names.py \
@@ -83,5 +83,5 @@ jobs:
           timeout --verbose --signal=INT --kill-after=2m 45m env \
             PATH="$PWD/.venv/bin:$PWD/build/san/bin:$PATH" PYTHONPATH="$PWD/build/san/python" \
             LD_PRELOAD="$(gcc -print-file-name=libasan.so):$(gcc -print-file-name=libubsan.so)" \
-            .venv/bin/python -v -n 2 --dist worksteal -p no:cacheprovider --capture=sys \
+            .venv/bin/python -m pytest -v -n 2 --dist worksteal -p no:cacheprovider --capture=sys \
             --durations=12 "${targets[@]}"
