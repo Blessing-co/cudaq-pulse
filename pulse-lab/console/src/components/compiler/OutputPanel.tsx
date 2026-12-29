@@ -232,8 +232,7 @@ const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, se
   const selected = choices.find((choice) => choice.name === format) ?? choices[0];
   const key = `${run?.id ?? ""}:${result?.pointIndex ?? ""}:${selected?.name ?? ""}`;
   const artifact = asset?.key === key ? asset.data : null;
-  const capturedKey = run?.artifacts?.captured_mlir && selected?.name === "scheduled_mlir" &&
-    /\.py$/i.test(result?.draftSource ?? routine?.source ?? "") ? key : "";
+  const capturedKey = run?.artifacts?.captured_mlir && selected?.name === "scheduled_mlir" ? key : "";
   const capturedText = capturedKey && capture?.key === capturedKey ? capture.text : "";
   const awaitingCapture = Boolean(capturedKey && capture?.key !== capturedKey);
 

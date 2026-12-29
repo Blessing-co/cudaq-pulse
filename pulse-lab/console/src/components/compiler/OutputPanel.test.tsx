@@ -71,6 +71,36 @@ it("waits for Scheduled MLIR when an instruction is selected while output loads"
   expect(screen.getByRole("combobox", { name: "Compiler output" })).toHaveValue("scheduled_mlir");
 });
 
+it("maps a pinned Python run whose recipe points to generated MLIR", async () => {
+  const source = "routines/authored.py";
+  const run: Run = {
+    id: "pinned", action: "compile", status: "succeeded", recipe_path: "experiments/drive.lab.json",
+    recipe: { version: 1, name: "Recorded pulse", target: "Transmon", axes: [],
+      routine: { source: "routines/captured.mlir", kind: "mlir", entry: "main" } },
+    artifacts: { captured_mlir: {}, scheduled_mlir: {} },
+    source_inputs: [{ path: source, revision: "capture" }],
+    schedule: { events: [{ operation: "wait", channel: "q0", start_ns: 0, duration_ns: 16, start_cycles: 0, duration_cycles: 16 }] },
+  };
+  const captured = [
+    "func.func @main() {",
+    "  %n = arith.constant 16 : i64",
+    `  pulse.wait %n : i64 loc("${source}":8:5)`,
+    "}",
+  ].join("\n");
+  const scheduled = captured.replace(` : i64 loc("${source}":8:5)`, " <{start_cycles = 0 : i64, duration_cycles = 16 : i64}> : i64");
+  for (const text of [captured, scheduled, captured]) {
+    vi.mocked(rpc).mockResolvedValueOnce({ text, encoding: "utf-8", downloadUrl: "" });
+  }
+  const onJump = vi.fn();
+  render(<OutputPanel result={{ run }} busy={false} error="" source={source} sourceText="" saved
+    fontSize={12} snapshot={run.id} onJump={onJump} onMappedLines={vi.fn()}
+    onController={vi.fn()} onSaveMlir={vi.fn()} />);
+  fireEvent.change(screen.getByRole("combobox", { name: "Compiler output" }), { target: { value: "scheduled_mlir" } });
+  fireEvent.click(screen.getByRole("button", { name: /Instruction 0 wait on q0/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Source line" }));
+  expect(onJump).toHaveBeenCalledWith(source, 8, run.id, false, undefined, true);
+});
+
 it("hides Schedule JSON and lets users turn off mapped code highlights", async () => {
   const run: Run = {
     id: "linked", action: "compile", status: "succeeded", recipe_path: "experiments/drive.lab.json",
