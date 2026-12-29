@@ -5,13 +5,13 @@ use super::{
     BLOCK, COARSE, DriftError, DriftParameter, GRID, Generator, bridge, interval, key,
     positive_seconds, read_age, validate_sigma,
 };
-use crate::Time;
+use crate::units::Time;
 
 const RATE: u64 = 4;
 
 /// A Brownian offset with standard deviation `sigma` at age `per`.
 #[derive(Clone, Debug)]
-#[doc = include_str!("../../python_links/system/drift/RandomWalk.md")]
+#[doc = include_str!("../python_links/system/drift/RandomWalk.md")]
 pub struct RandomWalk {
     key: [u64; 2],
     sigma: f64,
@@ -46,13 +46,13 @@ impl RandomWalk {
     }
 
     /// Standard deviation of the offset after [`Self::per`].
-    #[doc = include_str!("../../python_links/system/drift/RandomWalk/sigma.md")]
+    #[doc = include_str!("../python_links/system/drift/RandomWalk/sigma.md")]
     pub fn sigma(&self) -> f64 {
         self.sigma
     }
 
     /// Time over which the standard deviation is specified.
-    #[doc = include_str!("../../python_links/system/drift/RandomWalk/per.md")]
+    #[doc = include_str!("../python_links/system/drift/RandomWalk/per.md")]
     pub fn per(&self) -> &Time {
         &self.per
     }
@@ -85,7 +85,7 @@ impl RandomWalk {
 
 /// A Brownian walk of a parameter's logarithm.
 #[derive(Clone, Debug)]
-#[doc = include_str!("../../python_links/system/drift/LogWalk.md")]
+#[doc = include_str!("../python_links/system/drift/LogWalk.md")]
 pub struct LogWalk(RandomWalk);
 
 impl LogWalk {
@@ -100,13 +100,13 @@ impl LogWalk {
     }
 
     /// Standard deviation of the logarithm after [`Self::per`].
-    #[doc = include_str!("../../python_links/system/drift/LogWalk/sigma.md")]
+    #[doc = include_str!("../python_links/system/drift/LogWalk/sigma.md")]
     pub fn sigma(&self) -> f64 {
         self.0.sigma()
     }
 
     /// Time over which the logarithmic standard deviation is specified.
-    #[doc = include_str!("../../python_links/system/drift/LogWalk/per.md")]
+    #[doc = include_str!("../python_links/system/drift/LogWalk/per.md")]
     pub fn per(&self) -> &Time {
         self.0.per()
     }
@@ -121,7 +121,7 @@ impl LogWalk {
 
 /// A drift at one seeded rate, sampled with standard deviation `sigma` per `per`.
 #[derive(Clone, Debug)]
-#[doc = include_str!("../../python_links/system/drift/ConstantRate.md")]
+#[doc = include_str!("../python_links/system/drift/ConstantRate.md")]
 pub struct ConstantRate {
     rate: f64,
     sigma: f64,
@@ -149,13 +149,13 @@ impl ConstantRate {
     }
 
     /// Standard deviation of the sampled offset per [`Self::per`].
-    #[doc = include_str!("../../python_links/system/drift/ConstantRate/sigma.md")]
+    #[doc = include_str!("../python_links/system/drift/ConstantRate/sigma.md")]
     pub fn sigma(&self) -> f64 {
         self.sigma
     }
 
     /// Time over which the rate's standard deviation is specified.
-    #[doc = include_str!("../../python_links/system/drift/ConstantRate/per.md")]
+    #[doc = include_str!("../python_links/system/drift/ConstantRate/per.md")]
     pub fn per(&self) -> &Time {
         &self.per
     }

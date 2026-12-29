@@ -4,17 +4,11 @@
 //! Controller configuration and resource reports.
 
 pub(crate) mod acquisition;
-mod coupling;
 mod description;
-pub(crate) mod file;
 mod function_cost;
-mod line_display;
-mod lines;
 mod motion;
 mod operation_cost;
 mod processor;
-mod settings;
-mod update_bus;
 mod usage;
 
 use std::fmt;
@@ -24,22 +18,23 @@ use serde_json::Value;
 
 use crate::{ControllerLimits, Error, Scheduled, compiler::ConfiguredControllerLimitReport};
 
-pub use coupling::{CouplingLine, CouplingLineOptions};
+#[doc(inline)]
+pub use cudaq_pulse_electronics::controller::{
+    Capability, ControllerSettings, CouplingLine, CouplingLineOptions, DriveLine, DriveLineOptions,
+    LineError, LineOptions, OpClass, PeerLatency, ReadoutLine, ReadoutReturnDelay, ReadoutSource,
+    UpdateBus, UpdateBusError, WaveformMemoryScope,
+};
+pub(crate) use cudaq_pulse_electronics::controller::{
+    file, is_zero, nonnegative_count, readout_drive_field_default, waveform_memory_scope,
+};
 pub use description::{
     ControllerDescription, ControllerDescriptionError, ControllerDescriptionProblem,
     ControllerWiring, installed_descriptions, load_controller,
 };
 pub use function_cost::FunctionCost;
-pub(crate) use lines::readout_drive_field_default;
-pub use lines::{
-    DriveLine, DriveLineOptions, LineError, LineOptions, ReadoutLine, ReadoutReturnDelay,
-    ReadoutSource,
-};
 pub use motion::MoveLine;
-pub use operation_cost::{OpClass, OpCounts, OpCycles};
+pub use operation_cost::{OpCounts, OpCycles};
 pub use processor::{Processor, ProcessorError, ProcessorLink, StandaloneFunctionUsage};
-pub use settings::{Capability, ControllerSettings, PeerLatency};
-pub use update_bus::{UpdateBus, UpdateBusError};
 pub(crate) use usage::report_usage;
 pub use usage::{
     ControllerProcessors, ControllerUsage, FunctionUsage, LimitExceeded, LinkUsage,
@@ -126,41 +121,6 @@ pub fn check(
     Ok(report)
 }
 
-pub(crate) fn nonnegative_count(value: &Value) -> Option<u64> {
-    value.as_u64().or_else(|| {
-        let cycles = value.as_f64()?;
-        (cycles >= 0.0 && cycles < u64::MAX as f64 && cycles.fract() == 0.0)
-            .then_some(cycles as u64)
-    })
-}
-
-/// Which lines share a controller's waveform storage.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-#[doc = include_str!("python_links/controller/WaveformMemoryScope.md")]
-pub enum WaveformMemoryScope {
-    /// Each line has its own waveform memory.
-    #[default]
-    PerLine,
-    /// One memory serves all lines and stores each shared waveform once.
-    Shared,
-}
-
-impl WaveformMemoryScope {
-    pub(crate) fn from_value(value: &Value) -> Option<Self> {
-        Self::deserialize(value).ok()
-    }
-}
-
-impl fmt::Display for WaveformMemoryScope {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::PerLine => "per_line",
-            Self::Shared => "shared",
-        })
-    }
-}
-
 /// How a controller handles its oscillators between pieces of a shot.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -218,10 +178,6 @@ pub struct ShotOptions {
     #[serde(skip_serializing_if = "is_round")]
     #[doc = include_str!("python_links/controller/ShotOptions/cut_at.md")]
     pub cut_at: ProgramCut,
-}
-
-fn is_zero(value: &f64) -> bool {
-    *value == 0.0
 }
 
 fn is_round(value: &ProgramCut) -> bool {

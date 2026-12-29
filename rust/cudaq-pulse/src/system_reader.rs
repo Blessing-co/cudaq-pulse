@@ -1701,9 +1701,24 @@ impl Reader {
                             .invalid(&path, "a system file can only give an empty move-line list"),
                     }
                 }
-                if let Some(backend) = controller
-                    .get("backend")
-                    .filter(|value| !value.is_null() && !value.is_string())
+                let backend = controller.get("backend");
+                if let Some(value @ Value::String(name)) = backend
+                    && name.chars().all(|character| {
+                        // Python also strips the ASCII information separators.
+                        character.is_whitespace() || matches!(character, '\x1c'..='\x1f')
+                    })
+                {
+                    self.invalid_value(
+                        &format!("{base}.backend"),
+                        &format!(
+                            "Controller.backend names an installed backend, or is None for none, got {}",
+                            PythonString(name),
+                        ),
+                        value,
+                        None,
+                    );
+                } else if let Some(backend) =
+                    backend.filter(|value| !value.is_null() && !value.is_string())
                 {
                     let path = format!("{base}.backend");
                     let identity = backend
@@ -1751,8 +1766,8 @@ impl Reader {
                     );
                 }
                 if let Some(value) = controller.get("waveform_memory") {
-                    use crate::controller::WaveformMemoryScope;
-                    match WaveformMemoryScope::from_value(value) {
+                    use crate::controller::{WaveformMemoryScope, waveform_memory_scope};
+                    match waveform_memory_scope(value) {
                         Some(WaveformMemoryScope::PerLine) => {
                             if let Some(fields) = output.as_object_mut() {
                                 fields.remove("waveform_memory");
@@ -2161,14 +2176,7 @@ pub(super) fn check_definitions(
     }
     crate::check_abi().map_err(SystemError::Native)?;
     for (name, module) in definitions {
-        let slice = |text: &str| sys::cqp_load_text {
-            data: text.as_ptr().cast(),
-            size: text.len(),
-        };
-        let input = sys::cqp_load_definition {
-            name: slice(name),
-            module: slice(module),
-        };
+        let input = crate::module::load_definition(name, module);
         // SAFETY: Input and both byte slices are borrowed only for this call.
         let status = unsafe { sys::cqp_check_calibration_definition(&input, clock_ghz) };
         match crate::module::check_status(status) {

@@ -140,6 +140,22 @@ def test_estimate_log_from_json_says_which_estimate_is_malformed(text, message):
         EstimateLog.from_json(text)
 
 
+def test_estimate_log_from_json_converts_numbers_as_record_does():
+    log = EstimateLog.from_json(
+        '[{"iteration": 0, "name": "t1_us", "value": "18", "truth": "20", "time_s": null}]'
+    )
+    assert log.tracking_error("t1_us") == 2.0
+
+
+def test_estimate_log_from_json_names_the_entry_with_a_bad_value():
+    text = (
+        '[{"iteration": 0, "name": "t1_us", "value": 18},'
+        ' {"iteration": 1, "name": "t1_us", "value": 19, "truth": "unknown"}]'
+    )
+    with pytest.raises(pulse.InvalidValueError, match=r"estimate 1.*t1_us.*truth"):
+        EstimateLog.from_json(text)
+
+
 def test_parameter_store_reader_is_named_live_and_clamped():
     store = ParameterStore(x=2.0)
     reader = store.reader("x", bounds=(0.0, 3.0))
@@ -154,6 +170,16 @@ def test_parameter_store_reader_is_named_live_and_clamped():
 
     with pytest.raises(KeyError, match="no parameter 'missing'"):
         store.reader("missing")
+
+
+def test_parameter_store_reader_keeps_the_bounds_it_checked():
+    store = ParameterStore(wait=40.0)
+    bounds = [0.0, 30.0]
+    read = store.reader("wait", bounds=bounds)
+    bounds.clear()
+    assert read() == 30.0
+    store.set("wait", 20.0)
+    assert read() == 20.0
 
 
 @pytest.mark.parametrize(

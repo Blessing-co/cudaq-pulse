@@ -1021,3 +1021,26 @@ fn inline_system_problem_paths_match_python() {
         assert_eq!(actual, expected, "{name}");
     }
 }
+
+#[test]
+fn missing_measurement_labels_are_reported_before_calibration_math() {
+    let calibration = MeasurementCalibration::load(None, None).unwrap();
+    let expected_qudit = "calibration 'transmon_surface17' has no idle flux for qudit 'D40'";
+    let error = calibration.idle_flux("D40").unwrap_err();
+    assert_eq!(error.problems()[0].message, expected_qudit);
+
+    for pair in ["X2D4", "X2-D40"] {
+        let expected_pair =
+            format!("calibration 'transmon_surface17' has no coupling for pair '{pair}'");
+        for error in [
+            calibration
+                .pair(pair, None)
+                .expect_err("missing calibrated pair"),
+            calibration.charge_coupling_hz(pair).unwrap_err(),
+            calibration.exchange_hz(pair, None, None).unwrap_err(),
+            calibration.idle_zz_hz(pair).unwrap_err(),
+        ] {
+            assert_eq!(error.problems()[0].message, expected_pair);
+        }
+    }
+}

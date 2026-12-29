@@ -332,7 +332,8 @@ impl<'a> ControllerConfiguration<'a> {
     /// The controller's shared update buses in declaration order.
     #[doc = include_str!("../python_links/system/ControllerConfiguration/update_buses.md")]
     pub fn update_buses(&self) -> impl Iterator<Item = Result<UpdateBus, UpdateBusError>> + '_ {
-        records(self.record, "update_buses").map(UpdateBus::from_record)
+        records(self.record, "update_buses")
+            .map(cudaq_pulse_electronics::controller::update_bus_from_record)
     }
 
     /// Classical processors in controller declaration order.

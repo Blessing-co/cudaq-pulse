@@ -512,6 +512,18 @@ def test_link_validation():
             Link(**bad)
 
 
+@pytest.mark.parametrize(
+    ("value", "type_name"),
+    [(2.5, "float"), (True, "bool")],
+    ids=["a-number", "a-bool"],
+)
+def test_link_refuses_controllers_that_is_not_a_sequence(value, type_name):
+    with pytest.raises(pulse.InvalidTypeError) as raised:
+        pulse.Link(controllers=value)
+    assert "Link.controllers must be a sequence of pulse.Controller objects, " in str(raised.value)
+    assert f"got {type_name}" in str(raised.value)
+
+
 LINK_FIELDS = [
     {},
     {"fixed_ns": 4},
@@ -710,6 +722,15 @@ def test_an_answer_shows_its_value_in_its_repr():
 
     assert repr(double.submit(2.0)) == "<Answer 4.0>"
     assert repr(pair.submit(1.5)) == "<Answer (3.0, 1)>"
+
+
+def test_external_without_parentheses_names_the_function_and_the_fix():
+    hint = 'write @pulse.classical.external(max_latency_ns=500, link="feedback") above decode'
+    with pytest.raises(pulse.InvalidTypeError, match=re.escape(hint)):
+
+        @pulse.classical.external
+        def decode(syndrome: pulse.Bits) -> int:
+            return int()
 
 
 def test_external_function_has_no_body():

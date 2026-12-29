@@ -335,6 +335,7 @@ impl Module {
             .map(|wait| {
                 let (line_kind, qudit) = wait.line.native();
                 sys::cqp_result_wait {
+                    size: mem::size_of::<sys::cqp_result_wait>(),
                     readout_operation: wait.readout_operation,
                     line_kind,
                     qudit,
@@ -393,23 +394,31 @@ impl Module {
         replacement: &Module,
         names: &[&str],
     ) -> Result<Option<Self>, Error> {
-        let names = names
-            .iter()
-            .map(|name| c_string(name, "replacement definition name"))
-            .collect::<Result<Vec<_>, _>>()?;
-        let pointers = names.iter().map(|name| name.as_ptr()).collect::<Vec<_>>();
         let mut changed = ptr::null_mut();
-        // SAFETY: Both modules and every name remain live for the call.
-        // The optional output slot receives a new module when timing matches.
-        check_status(unsafe {
-            sys::cqp_module_swap_placed(
-                self.raw.as_ptr(),
-                replacement.raw.as_ptr(),
-                pointers.as_ptr(),
-                pointers.len(),
-                &mut changed,
-            )
-        })?;
+        let mut swap = |pointers: &[*const std::ffi::c_char]| {
+            // SAFETY: Both modules and every name remain live for the call.
+            // The optional output slot receives a new module when timing matches.
+            check_status(unsafe {
+                sys::cqp_module_swap_placed(
+                    self.raw.as_ptr(),
+                    replacement.raw.as_ptr(),
+                    pointers.as_ptr(),
+                    pointers.len(),
+                    &mut changed,
+                )
+            })
+        };
+        if let [name] = names {
+            let name = c_string(name, "replacement definition name")?;
+            swap(&[name.as_ptr()])?;
+        } else {
+            let names = names
+                .iter()
+                .map(|name| c_string(name, "replacement definition name"))
+                .collect::<Result<Vec<_>, _>>()?;
+            let pointers = names.iter().map(|name| name.as_ptr()).collect::<Vec<_>>();
+            swap(&pointers)?;
+        }
         if changed.is_null() {
             Ok(None)
         } else {
@@ -433,6 +442,7 @@ impl Module {
         let rows: Vec<_> = defaults
             .iter()
             .map(|(name, cycles)| sys::cqp_calibration_length {
+                size: mem::size_of::<sys::cqp_calibration_length>(),
                 name: name.as_ptr(),
                 cycles: *cycles,
             })
@@ -449,8 +459,9 @@ impl Module {
             size: mem::size_of::<sys::cqp_kernel_definition_options>(),
             name: name.as_ptr(),
             returned_readouts: sys::cqp_span_i64 {
+                size: mem::size_of::<sys::cqp_span_i64>(),
                 data: returned_readouts.as_ptr(),
-                size: returned_readouts.len(),
+                count: returned_readouts.len(),
             },
             length_defaults: rows.as_ptr(),
             length_default_count: rows.len(),
@@ -495,8 +506,9 @@ impl Module {
         options: &ScheduleOptions<'_>,
     ) -> Result<Self, Error> {
         let values = sys::cqp_span_f64 {
+            size: mem::size_of::<sys::cqp_span_f64>(),
             data: values.as_ptr(),
-            size: values.len(),
+            count: values.len(),
         };
         let mut out = ptr::null_mut();
         // SAFETY: The module, values and options borrow live inputs. On
@@ -511,12 +523,14 @@ impl Module {
     /// Bind numeric arguments and fold a copy before scheduling its durations.
     pub fn specialize(&self, floats: &[f64], integers: &[i64]) -> Result<Self, Error> {
         let real = sys::cqp_span_f64 {
+            size: mem::size_of::<sys::cqp_span_f64>(),
             data: floats.as_ptr(),
-            size: floats.len(),
+            count: floats.len(),
         };
         let integer = sys::cqp_span_i64 {
+            size: mem::size_of::<sys::cqp_span_i64>(),
             data: integers.as_ptr(),
-            size: integers.len(),
+            count: integers.len(),
         };
         let mut out = ptr::null_mut();
         // SAFETY: The module and both slices stay live through the call.
@@ -602,12 +616,14 @@ impl Module {
         readout_frequencies_hz: &[f64],
     ) -> Result<Self, Error> {
         let real = sys::cqp_span_f64 {
+            size: mem::size_of::<sys::cqp_span_f64>(),
             data: floats.as_ptr(),
-            size: floats.len(),
+            count: floats.len(),
         };
         let integer = sys::cqp_span_i64 {
+            size: mem::size_of::<sys::cqp_span_i64>(),
             data: integers.as_ptr(),
-            size: integers.len(),
+            count: integers.len(),
         };
         let placement = qudit_placement(carriers, drive_frequencies_hz, readout_frequencies_hz);
         let mut out = ptr::null_mut();
@@ -662,16 +678,19 @@ fn qudit_placement(
     sys::cqp_qudit_placement {
         size: mem::size_of::<sys::cqp_qudit_placement>(),
         carriers: sys::cqp_span_i64 {
+            size: mem::size_of::<sys::cqp_span_i64>(),
             data: carriers.as_ptr(),
-            size: carriers.len(),
+            count: carriers.len(),
         },
         drive_frequencies_hz: sys::cqp_span_f64 {
+            size: mem::size_of::<sys::cqp_span_f64>(),
             data: drive_frequencies_hz.as_ptr(),
-            size: drive_frequencies_hz.len(),
+            count: drive_frequencies_hz.len(),
         },
         readout_frequencies_hz: sys::cqp_span_f64 {
+            size: mem::size_of::<sys::cqp_span_f64>(),
             data: readout_frequencies_hz.as_ptr(),
-            size: readout_frequencies_hz.len(),
+            count: readout_frequencies_hz.len(),
         },
     }
 }
@@ -732,7 +751,7 @@ fn copy_event_table(raw: &sys::cqp_event_table, storage: &Buffer) -> Result<Even
             storage.column(raw.shift_offsets, offset_count, OPERATION)?,
             storage.column(raw.call_line_offsets, offset_count, OPERATION)?,
             storage.column(raw.definitions, raw.definition_count, OPERATION)?,
-            storage.column(raw.qudits_by_line.data, raw.qudits_by_line.size, OPERATION)?,
+            storage.column(raw.qudits_by_line.data, raw.qudits_by_line.count, OPERATION)?,
             storage.table_strings(raw.strings, OPERATION)?,
         )
     };

@@ -6,49 +6,12 @@ use std::{
     fmt::{self, Display},
 };
 
-use super::{
-    ConstantRate, Drift, DriftLaw, DriftParameter, DriftedSystem, LogWalk, OrnsteinUhlenbeck,
-    ParameterDrift, RandomWalk, Telegraph,
-};
-use crate::{
-    Time,
-    formatting::{PythonFloat, PythonOption, PythonString},
+use cudaq_pulse_electronics::drift::{
+    mean_reverting, periodic, qudit_parameter_field, readout_parameter_field, telegraph,
 };
 
-impl Display for Telegraph {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        telegraph(f, self.low_fraction(), self.dwell_time())
-    }
-}
-
-impl Display for OrnsteinUhlenbeck {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        mean_reverting(
-            f,
-            "OrnsteinUhlenbeck",
-            self.sigma(),
-            self.correlation_time(),
-        )
-    }
-}
-
-impl Display for RandomWalk {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        periodic(f, "RandomWalk", self.sigma(), self.per())
-    }
-}
-
-impl Display for LogWalk {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        periodic(f, "LogWalk", self.sigma(), self.per())
-    }
-}
-
-impl Display for ConstantRate {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        periodic(f, "ConstantRate", self.sigma(), self.per())
-    }
-}
+use super::{Drift, DriftLaw, DriftParameter, DriftedSystem, ParameterDrift};
+use crate::formatting::{PythonOption, PythonString};
 
 impl Display for DriftLaw {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -79,14 +42,16 @@ impl Display for Drift {
             use DriftKey::{Field, Pair, Qudit as QuditKey, Stage};
             use DriftParameter::*;
             let (mapping, name) = match parameter {
-                Qudit(carrier, field) => (laws.group(QuditKey(carrier)), field.field()),
+                Qudit(carrier, field) => {
+                    (laws.group(QuditKey(carrier)), qudit_parameter_field(field))
+                }
                 DriveAmplitudeScale(carrier) => (
                     laws.group(QuditKey(carrier)).group(Field("drive")),
                     "amplitude_scale_rad_per_ns",
                 ),
                 Readout(carrier, field) => (
                     laws.group(QuditKey(carrier)).group(Field("readout")),
-                    field.field(),
+                    readout_parameter_field(field),
                 ),
                 AmplifierGain(carrier, stage) | AmplifierNoiseTemperature(carrier, stage) => {
                     let name = if matches!(parameter, AmplifierGain(..)) {
@@ -195,24 +160,4 @@ impl Display for DriftedSystem<'_> {
             self.age()
         )
     }
-}
-
-fn mean_reverting(f: &mut fmt::Formatter<'_>, name: &str, sigma: f64, time: &Time) -> fmt::Result {
-    write!(
-        f,
-        "{name}(sigma={}, correlation_time={time})",
-        PythonFloat(sigma)
-    )
-}
-
-fn telegraph(f: &mut fmt::Formatter<'_>, fraction: f64, dwell: &Time) -> fmt::Result {
-    write!(
-        f,
-        "Telegraph(low_fraction={}, dwell_time={dwell})",
-        PythonFloat(fraction)
-    )
-}
-
-fn periodic(f: &mut fmt::Formatter<'_>, name: &str, sigma: f64, per: &Time) -> fmt::Result {
-    write!(f, "{name}(sigma={}, per={per})", PythonFloat(sigma))
 }

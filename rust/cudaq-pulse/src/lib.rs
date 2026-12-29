@@ -6,7 +6,7 @@
 //! The crate enables `serde_json/arbitrary_precision` to preserve controller
 //! integers during JSON parsing and round trips. Cargo unifies that feature
 //! with other uses of the same `serde_json` version in a dependency graph.
-#![doc = include_str!("python_links.rs")]
+#![cfg_attr(doc, doc = include_str!("python_links.rs"))]
 
 #[cfg(feature = "macros")]
 extern crate self as cudaq_pulse;
@@ -330,7 +330,7 @@ pub mod doctor;
 pub mod electronics;
 pub mod export;
 pub mod exposure;
-mod formatting;
+pub(crate) use cudaq_pulse_electronics::formatting;
 #[doc = include_str!("python_links/gates.md")]
 pub mod gates;
 pub mod gpu;

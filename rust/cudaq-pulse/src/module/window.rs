@@ -18,7 +18,11 @@ impl Module {
     ) -> Result<Self, Error> {
         let phases = phases
             .iter()
-            .map(|(&tone, &phase_rad)| sys::cqp_window_phase { tone, phase_rad })
+            .map(|(&tone, &phase_rad)| sys::cqp_window_phase {
+                size: mem::size_of::<sys::cqp_window_phase>(),
+                tone,
+                phase_rad,
+            })
             .collect::<Vec<_>>();
         let mut result = ptr::null_mut();
         // SAFETY: The input slice is alive for the call and the output slot is writable.

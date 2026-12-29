@@ -1189,9 +1189,9 @@ public:
   /// Refuses the call of `name`, a function whose lines' delays are applied:
   /// which delays its schedule holds is not known.
   [[noreturn, gnu::cold, gnu::noinline]] static void
-  refusePlaced(const std::string &caller, const std::string &name) {
+  refusePlaced(llvm::StringRef caller, llvm::StringRef name) {
     throw std::invalid_argument(
-        "load: " + caller + " calls " + name +
+        "load: " + caller.str() + " calls " + name.str() +
         ", which is placed (its lines' delays applied); a function a call "
         "runs is timed, and load applies the control system's delays");
   }
@@ -1201,12 +1201,12 @@ public:
   /// `copies`, for calls the schedule passes placed, it may be one of their
   /// copies for lines with a delay, which is placed.
   static mlir::func::FuncOp calledFunction(mlir::SymbolTable &source,
-                                           const std::string &caller,
-                                           const std::string &name,
-                                           bool copies) {
+                                           llvm::StringRef caller,
+                                           llvm::StringRef name, bool copies) {
     auto callee = source.lookup<mlir::func::FuncOp>(name);
     if (!callee || callee.isDeclaration())
-      throw std::invalid_argument("load: " + caller + " calls " + name +
+      throw std::invalid_argument("load: " + caller.str() + " calls " +
+                                  name.str() +
                                   ", which the module does not define");
     pulse::ScheduleState state = pulse::scheduleStateOf(callee);
     if (state == pulse::ScheduleState::Placed &&
@@ -1214,13 +1214,14 @@ public:
       refusePlaced(caller, name);
     if (state != pulse::ScheduleState::Timed &&
         state != pulse::ScheduleState::Placed)
-      throw std::invalid_argument("load: " + caller + " calls " + name +
-                                  ", which is not scheduled");
+      throw std::invalid_argument("load: " + caller.str() + " calls " +
+                                  name.str() + ", which is not scheduled");
     if (!llvm::hasSingleElement(callee.getBody()))
-      throw std::invalid_argument("load: " + name + " has more than one block");
+      throw std::invalid_argument("load: " + name.str() +
+                                  " has more than one block");
     if (callee.getBody().front().empty() ||
         !mlir::isa<mlir::func::ReturnOp>(callee.getBody().front().back()))
-      throw std::invalid_argument("load: " + name +
+      throw std::invalid_argument("load: " + name.str() +
                                   " does not end in a return");
     refuseUnsupported(callee, /*called=*/true);
     return callee;
@@ -1250,12 +1251,14 @@ public:
           std::to_string(length.getInt()) + " cycles long");
   }
 
-  static void refuseUnplaced(pulse::CallOp call, const std::string &caller,
+  static void refuseUnplaced(pulse::CallOp call, llvm::StringRef caller,
                              bool called) {
-    std::string callee = call.getCallee().str();
+    auto callName = [&] {
+      return "load: " + caller.str() + " calls " + call.getCallee().str();
+    };
     if (!call.getStartCycles())
       throw std::invalid_argument(
-          "load: " + caller + " calls " + callee +
+          callName() +
           " without stating when it starts; a call in a loaded function "
           "states its start in cycles");
     // The range every timed operation of a loaded function is held to.
@@ -1265,12 +1268,12 @@ public:
         outside(static_cast<int64_t>(call.getDurationCycles().value_or(0))) ||
         llvm::any_of(call.getPeriodCycles(), outside))
       throw std::invalid_argument(
-          "load: " + caller + " calls " + callee +
+          callName() +
           " with a start, duration or period outside 0 to 2^50 cycles");
     size_t periods = call.getPeriodCycles().size();
     if (called && periods)
       throw std::invalid_argument(
-          "load: " + caller + " calls " + callee +
+          callName() +
           " with a period_cycles; a called function has no loop, and its "
           "calls take the periods of the call it is written for");
     size_t loops = 0;
@@ -1280,9 +1283,8 @@ public:
       loops += mlir::isa<mlir::scf::ForOp>(parent);
     if (periods != loops)
       throw std::invalid_argument(
-          "load: " + caller + " calls " + callee + " inside " +
-          std::to_string(loops) + " scf.for loop(s) and states " +
-          std::to_string(periods) +
+          callName() + " inside " + std::to_string(loops) +
+          " scf.for loop(s) and states " + std::to_string(periods) +
           " period(s); give period_cycles one period per scf.for around the "
           "call, outermost first (array<i64: outer, ..., inner>), and none "
           "outside a loop");
@@ -1308,17 +1310,17 @@ public:
     return around;
   }
   /// The calls of `first` nest deeper than a load follows.
-  [[noreturn]] static void refuseCallDepth(const std::string &first) {
-    throw std::invalid_argument("load: the calls of " + first +
+  [[noreturn]] static void refuseCallDepth(llvm::StringRef first) {
+    throw std::invalid_argument("load: the calls of " + first.str() +
                                 " nest deeper than " +
                                 std::to_string(kMostCallDepth));
   }
   /// Written out, the calls of `first` nest regions deeper than a loaded
   /// module may: the bound parseForeign holds the module to, for the
   /// function its calls make.
-  [[noreturn]] static void refuseNesting(const std::string &first) {
+  [[noreturn]] static void refuseNesting(llvm::StringRef first) {
     throw std::invalid_argument("load: written in its place, the calls of " +
-                                first + " nest regions deeper than " +
+                                first.str() + " nest regions deeper than " +
                                 std::to_string(kMostNesting) +
                                 "; write them with less nesting");
   }
@@ -1326,10 +1328,10 @@ public:
   /// being counted: one met again calls itself. A function counted before
   /// is not counted again, and is held to the same bounds from what was
   /// kept of it: how deep its calls go below it, and how deep they nest.
-  static Written writtenBy(mlir::SymbolTable &source, const std::string &caller,
-                           const std::string &name,
+  static Written writtenBy(mlir::SymbolTable &source, llvm::StringRef caller,
+                           llvm::StringRef name,
                            llvm::StringMap<Written> &known,
-                           llvm::SmallVectorImpl<std::string> &open,
+                           llvm::SmallVectorImpl<llvm::StringRef> &open,
                            bool copies) {
     auto found = known.find(name);
     if (found != known.end()) {
@@ -1338,7 +1340,7 @@ public:
       return found->second;
     }
     if (llvm::is_contained(open, name))
-      throw std::invalid_argument("load: " + name +
+      throw std::invalid_argument("load: " + name.str() +
                                   " calls a function that calls itself");
     if (open.size() > kMostCallDepth)
       refuseCallDepth(open.front());
@@ -1359,8 +1361,8 @@ public:
     });
     for (pulse::CallOp nested : nestedCalls) {
       refuseUnplaced(nested, name, /*called=*/true);
-      Written below = writtenBy(source, name, nested.getCallee().str(), known,
-                                open, copies);
+      Written below =
+          writtenBy(source, name, nested.getCallee(), known, open, copies);
       written.operations =
           std::min(written.operations + below.operations, kMostWritten + 1);
       written.calls = std::max(written.calls, below.calls + 1);
@@ -1438,9 +1440,9 @@ public:
       // passes give a call its function's length).
       if (!present)
         refuseShorter(call, source, entry);
-      llvm::SmallVector<std::string> open{entry};
-      Written below = writtenBy(symbols, entry, call.getCallee().str(), counts,
-                                open, present);
+      llvm::SmallVector<llvm::StringRef> open{entry};
+      Written below =
+          writtenBy(symbols, entry, call.getCallee(), counts, open, present);
       if (regionsAround(call) + below.nesting > kMostNesting - 2)
         refuseNesting(entry);
       written += below.operations;

@@ -1369,6 +1369,25 @@ release version. Minor ABI updates add to the stable surface. Keep the
 checked-in `core/capi/abi/cqp-<major>.symbols` lock and the generated Rust
 bindings synchronized with the header when that surface changes.
 
+#### C ABI record layouts
+
+For stable ABI versions, initialize each caller-supplied record's leading
+`size` to `sizeof(record)` where the header defines that field. A text
+record's `length` counts bytes. A span's `count` counts elements. An
+optional text record or span can be omitted with an all-zero record.
+
+An extensible record passed by pointer accepts its released required
+prefix. A minor update can add optional fields after that prefix's tail
+padding. Access new fields only when the caller's size includes them.
+
+Records passed or embedded by value or stored in arrays have fixed layouts
+throughout the ABI major. This includes `cqp_site_table` in
+`cqp_site_tone_table` and `cqp_classical_call_stop` and
+`cqp_classical_call_timing` in `cqp_classical_call_iq_stop`. A sized input
+row must match the record size exactly. To extend a row or embedded record,
+introduce a new type and entry point. Keep the old layouts and entry points
+available for the rest of the major version.
+
 ### GPU verification
 
 No release is published without GPU verification of the tagged commit; the

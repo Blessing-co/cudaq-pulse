@@ -1382,14 +1382,14 @@ swapPlacedCallCallees(mlir::ModuleOp placed, mlir::ModuleOp replacement,
     }
     return found;
   };
-  llvm::SmallVector<std::pair<std::string, mlir::func::FuncOp>> swaps;
+  llvm::SmallVector<std::pair<mlir::StringAttr, mlir::func::FuncOp>> swaps;
   for (const std::string &name : names) {
     mlir::func::FuncOp was = calleeIn(placed, name, true);
     mlir::func::FuncOp now = calleeIn(replacement, name, false);
     if (!was || !now || !sameTiming(was, now))
       return {};
     if (was.getSymName() != now.getSymName())
-      swaps.push_back({was.getSymName().str(), now});
+      swaps.push_back({was.getSymNameAttr(), now});
   }
   mlir::OwningOpRef<mlir::ModuleOp> module(placed.clone());
   mlir::SymbolTable symbols(*module);
@@ -1404,7 +1404,7 @@ swapPlacedCallCallees(mlir::ModuleOp placed, mlir::ModuleOp replacement,
     auto name =
         mlir::FlatSymbolRefAttr::get(placed.getContext(), fresh.getSymName());
     module->walk([&](pulse::CallOp call) {
-      if (call.getCallee() == was)
+      if (call.getCallee() == was.getValue())
         call.setCalleeAttr(name);
     });
     symbols.erase(old);

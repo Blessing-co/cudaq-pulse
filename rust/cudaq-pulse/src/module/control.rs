@@ -76,12 +76,19 @@ impl ControlAttributes {
     pub(crate) fn has_line_delays(&self) -> bool {
         self.line_fine_delays().next().is_some()
     }
+
+    pub(crate) fn per_controller_links(&self) -> impl Iterator<Item = i64> + '_ {
+        self.links
+            .iter()
+            .filter_map(|&(id, _, _, _, _, _, _, per_controller, _)| per_controller.then_some(id))
+    }
 }
 
 fn control_text(name: &str) -> sys::cqp_control_text {
     sys::cqp_control_text {
+        size: mem::size_of::<sys::cqp_control_text>(),
         data: name.as_ptr().cast(),
-        size: name.len(),
+        length: name.len(),
     }
 }
 
@@ -171,6 +178,7 @@ impl Module {
             .iter()
             .map(|&(readout, qudit, owner, delay_cycles, fine_delay_ns)| {
                 sys::cqp_control_line_input {
+                    size: mem::size_of::<sys::cqp_control_line_input>(),
                     kind: if readout {
                         sys::CQP_CONTROL_LINE_READOUT
                     } else {
@@ -191,6 +199,7 @@ impl Module {
                     .iter()
                     .map(
                         |&(controller, latency_cycles)| sys::cqp_control_peer_input {
+                            size: mem::size_of::<sys::cqp_control_peer_input>(),
                             controller,
                             latency_cycles,
                         },
@@ -219,6 +228,7 @@ impl Module {
                 let persistent = u32::from(persistent) * sys::CQP_CONTROL_PERSISTENT_FRAMES;
                 let blocks = u32::from(blocks) * sys::CQP_CONTROL_BLOCKS_ON_CALLS;
                 sys::cqp_control_controller_input {
+                    size: mem::size_of::<sys::cqp_control_controller_input>(),
                     grid_cycles,
                     clock_ratio_numerator,
                     clock_ratio_denominator,
@@ -236,6 +246,7 @@ impl Module {
             .iter()
             .map(
                 |(controller, duration_ns, name)| sys::cqp_control_program_limit_input {
+                    size: mem::size_of::<sys::cqp_control_program_limit_input>(),
                     controller: *controller,
                     duration_ns: *duration_ns,
                     name: control_text(name),
@@ -258,6 +269,7 @@ impl Module {
                     name,
                 ) = row;
                 sys::cqp_control_link_input {
+                    size: mem::size_of::<sys::cqp_control_link_input>(),
                     id: *id,
                     fixed_ns: *fixed_ns,
                     bytes_per_ns: *bytes_per_ns,
@@ -299,6 +311,7 @@ impl Module {
                 let supports = row["limits"]["supports"].as_array()?;
                 (!supports.iter().any(|word| word == "forward_outcome")).then(|| {
                     sys::cqp_control_outcome_forwarding_refusal_input {
+                        size: mem::size_of::<sys::cqp_control_outcome_forwarding_refusal_input>(),
                         controller: index as i64,
                         name: control_text(row["name"].as_str().unwrap_or_default()),
                     }
@@ -321,8 +334,9 @@ impl Module {
             links: links.as_ptr(),
             link_count: links.len(),
             unclocked_alignment_tolerances: sys::cqp_span_i64 {
+                size: mem::size_of::<sys::cqp_span_i64>(),
                 data: unclocked_alignment_tolerances.as_ptr(),
-                size: unclocked_alignment_tolerances.len(),
+                count: unclocked_alignment_tolerances.len(),
             },
         };
         let capabilities = sys::cqp_control_capabilities_input {

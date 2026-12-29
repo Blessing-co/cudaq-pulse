@@ -122,12 +122,15 @@ unsafe extern "C" fn evaluate(
     rates: *mut sys::cqp_complex_f64,
     idle: *mut sys::cqp_complex_f64,
 ) -> sys::cqp_status {
+    if samples.size != mem::size_of_val(&samples) {
+        return sys::CQP_ERR_ABI;
+    }
     if context.is_null()
         || rates.is_null()
         || idle.is_null()
         || samples.data.is_null()
-        || samples.size == 0
-        || samples.size > isize::MAX as usize / mem::size_of::<sys::cqp_complex_f64>()
+        || samples.count == 0
+        || samples.count > isize::MAX as usize / mem::size_of::<sys::cqp_complex_f64>()
     {
         return sys::CQP_ERR_INVALID_VALUE;
     }
@@ -135,13 +138,13 @@ unsafe extern "C" fn evaluate(
     // The descriptor's mutable context is used synchronously by one native call.
     let context = unsafe { &mut *context.cast::<Context<'_>>() };
     let result = catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: The native caller owns samples.size initialized entries.
-        let incoming = unsafe { slice::from_raw_parts(samples.data, samples.size) };
+        // SAFETY: The native caller owns samples.count initialized entries.
+        let incoming = unsafe { slice::from_raw_parts(samples.data, samples.count) };
         let result = context
             .prepared
             .rates(context.control, pumped != 0, incoming)?;
         for (index, rate) in result.0.iter().enumerate() {
-            // SAFETY: The output has samples.size writable entries, and
+            // SAFETY: The output has samples.count writable entries, and
             // rates() validated the returned length.
             unsafe { rates.add(index).write((*rate).into()) };
         }

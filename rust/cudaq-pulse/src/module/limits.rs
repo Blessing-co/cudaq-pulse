@@ -236,8 +236,9 @@ impl TargetControllerLimits {
                     || max_amplitude.is_some()
                 {
                     ratio(&row["sample_rate"]).map(|samples_per_cycle| {
-                        let scope = WaveformMemoryScope::from_value(&limits["waveform_memory"])
-                            .unwrap_or_default();
+                        let scope =
+                            crate::controller::waveform_memory_scope(&limits["waveform_memory"])
+                                .unwrap_or_default();
                         ControllerLimits {
                             samples_per_cycle,
                             waveform_samples,
@@ -408,6 +409,7 @@ impl TargetControllerLimits {
                 .iter()
                 .filter(|&(_, &owner)| !single && owner == index)
                 .map(|(&(readout, qudit), _)| sys::cqp_pulse_memory_line {
+                    size: mem::size_of::<sys::cqp_pulse_memory_line>(),
                     qudit,
                     readout: u8::from(readout),
                 })
@@ -519,7 +521,11 @@ impl TargetControllerLimits {
 fn detector_values(entries: &[(i64, i64)]) -> Vec<sys::cqp_qudit_limit> {
     entries
         .iter()
-        .map(|&(qudit, value)| sys::cqp_qudit_limit { qudit, value })
+        .map(|&(qudit, value)| sys::cqp_qudit_limit {
+            size: mem::size_of::<sys::cqp_qudit_limit>(),
+            qudit,
+            value,
+        })
         .collect()
 }
 

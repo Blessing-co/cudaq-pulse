@@ -6,7 +6,8 @@ use std::collections::BTreeSet;
 
 use super::OpClass;
 
-pub(crate) type InvalidField = (String, &'static str);
+#[doc(hidden)]
+pub type InvalidField = (String, &'static str);
 
 fn invalid(path: impl Into<String>, message: &'static str) -> InvalidField {
     (path.into(), message)
@@ -26,7 +27,8 @@ fn as_record<'a>(
     Ok(record)
 }
 
-pub(crate) fn update_buses(data: &Value) -> Result<Value, InvalidField> {
+#[doc(hidden)]
+pub fn update_buses(data: &Value) -> Result<Value, InvalidField> {
     let path = "update_buses";
     let entries = data
         .as_array()
@@ -190,7 +192,8 @@ fn check_processor(processor: &mut Map<String, Value>) -> Result<(), InvalidFiel
     normalize_ops(processor)
 }
 
-pub(crate) fn processors(
+#[doc(hidden)]
+pub fn processors(
     input: &Value,
     links: Option<&Map<String, Value>>,
     resolve_links: bool,
@@ -238,7 +241,8 @@ pub(crate) fn processors(
     Ok(Value::Array(processors))
 }
 
-pub(super) fn processor_record(input: &Value, path: &str) -> Result<Value, InvalidField> {
+#[doc(hidden)]
+pub fn processor_record(input: &Value, path: &str) -> Result<Value, InvalidField> {
     let defaults = json!({
         "links": ["controller"], "clock_ghz": null, "cycles_per_op": {}, "unsupported": [],
         "max_concurrent_calls": 1, "max_ops_per_function": null, "max_ops_total": null,

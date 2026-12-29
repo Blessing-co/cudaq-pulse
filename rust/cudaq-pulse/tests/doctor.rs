@@ -153,3 +153,30 @@ fn doctor_reads_system_files_and_reports_missing_paths() {
         }
     }
 }
+
+#[test]
+fn doctor_reports_a_directory_as_a_system_file_problem() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let spec = format!("{}{sep}", path.display(), sep = std::path::MAIN_SEPARATOR);
+    let names = cudaq_pulse::system::available_quantum_systems().join(", ");
+    let message = format!(
+        "{spec} is a directory, not a system file; give the path of a system file, \
+         such as {}, or a registered name: {names}",
+        path.join("lab.json").display()
+    );
+    let mut out = Vec::new();
+    let code = cudaq_pulse::doctor::run(["--json", "--system", &spec], &mut out).unwrap();
+    let report: Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(code, 1);
+    assert_eq!(report["exit_code"], 1);
+    assert_eq!(report["ok"], false);
+    assert_eq!(report["error"], message);
+    assert_eq!(
+        report["problems"],
+        serde_json::json!([{"path": "", "message": message, "fix": "", "file": spec}])
+    );
+    out.clear();
+    let code = cudaq_pulse::doctor::run(["--system", &spec], &mut out).unwrap();
+    assert_eq!(code, 1);
+    assert!(String::from_utf8(out).unwrap().contains(&message));
+}

@@ -16,6 +16,7 @@ use super::{
     Calibration, Coupling, PhysicalQudit, Problem, ProblemKind, SystemError, dressing,
     tuning::{ChargeCoupledPair, FluxTuning, TransmonCircuit},
 };
+use crate::formatting::PythonString;
 
 /// A run selected from a calibration document and its published values.
 #[derive(Clone, Debug)]
@@ -122,8 +123,21 @@ impl MeasurementCalibration {
     /// The system-wide charge coupling for a measured pair, in hertz.
     #[doc = include_str!("../python_links/system/MeasurementCalibration/charge_coupling_hz.md")]
     pub fn charge_coupling_hz(&self, pair: &str) -> Result<f64, SystemError> {
-        let (auxiliary, data) = pair_names(pair)?;
-        self.charge_coupling(auxiliary, data)
+        let couplings = &self.document["coupling"]["charge_coupling_g_c"];
+        if couplings["idle_exchange"].get(pair).is_none() {
+            return Err(invalid(
+                "calibration",
+                format!(
+                    "calibration {} has no coupling for pair {}",
+                    PythonString(&self.name),
+                    PythonString(pair),
+                ),
+            ));
+        }
+        let used = couplings["used"]
+            .as_str()
+            .ok_or_else(|| invalid("calibration", "the fitted charge coupling is missing"))?;
+        number(&couplings[used])
     }
 
     /// Construct the calibrated pair in `(data, auxiliary)` order.
@@ -134,11 +148,12 @@ impl MeasurementCalibration {
         pair: &str,
         level_count: Option<usize>,
     ) -> Result<ChargeCoupledPair, SystemError> {
+        let coupling = self.charge_coupling_hz(pair)?;
         let (auxiliary, data) = pair_names(pair)?;
         ChargeCoupledPair::new(
             self.circuit(data)?,
             self.circuit(auxiliary)?,
-            self.charge_coupling(auxiliary, data)?,
+            coupling,
             level_count.unwrap_or(5),
         )
         .map_err(|error| invalid("calibration", error.to_string()))
@@ -192,15 +207,22 @@ impl MeasurementCalibration {
         auxiliary_hz: A,
         data_hz: D,
     ) -> Result<f64, SystemError> {
+        let coupling = self.charge_coupling_hz(pair)?;
         let (auxiliary, data) = pair_names(pair)?;
-        self.exchange(auxiliary, data, auxiliary_hz.into(), data_hz.into())
+        self.exchange(
+            auxiliary,
+            data,
+            coupling,
+            auxiliary_hz.into(),
+            data_hz.into(),
+        )
     }
 
     /// The static ZZ of a charge-coupled pair at its calibrated idle points.
     #[doc = include_str!("../python_links/system/MeasurementCalibration/idle_zz_hz.md")]
     pub fn idle_zz_hz(&self, pair: &str) -> Result<f64, SystemError> {
+        let coupling = self.charge_coupling_hz(pair)?;
         let (auxiliary, data) = pair_names(pair)?;
-        let coupling = self.charge_coupling(auxiliary, data)?;
         let auxiliary_circuit = self.circuit_parameters(auxiliary)?;
         let data_circuit = self.circuit_parameters(data)?;
         let auxiliary_ej = auxiliary_circuit.josephson_energy(self.idle_flux(auxiliary)?);
@@ -249,8 +271,8 @@ impl MeasurementCalibration {
         if !self.has_flux_qudit(a) || !self.has_flux_qudit(b) {
             return None;
         }
-        self.charge_coupling(a, b)
-            .or_else(|_| self.charge_coupling(b, a))
+        self.charge_coupling_hz(&format!("{a}-{b}"))
+            .or_else(|_| self.charge_coupling_hz(&format!("{b}-{a}")))
             .ok()
     }
 
@@ -272,7 +294,17 @@ impl MeasurementCalibration {
     /// Flux in flux quanta at the qudit's calibrated idle sweet spot.
     #[doc = include_str!("../python_links/system/MeasurementCalibration/idle_flux.md")]
     pub fn idle_flux(&self, qudit: &str) -> Result<f64, SystemError> {
-        match self.document["qudits"][qudit]["sweet_spot_idle"].as_str() {
+        let entry = self.document["qudits"].get(qudit).ok_or_else(|| {
+            invalid(
+                "calibration",
+                format!(
+                    "calibration {} has no idle flux for qudit {}",
+                    PythonString(&self.name),
+                    PythonString(qudit),
+                ),
+            )
+        })?;
+        match entry["sweet_spot_idle"].as_str() {
             Some("upper") => Ok(0.0),
             Some("lower") => Ok(0.5),
             _ => Err(invalid(
@@ -282,29 +314,14 @@ impl MeasurementCalibration {
         }
     }
 
-    pub(super) fn charge_coupling(&self, auxiliary: &str, data: &str) -> Result<f64, SystemError> {
-        let couplings = &self.document["coupling"]["charge_coupling_g_c"];
-        let pair = format!("{auxiliary}-{data}");
-        if couplings["idle_exchange"].get(&pair).is_none() {
-            return Err(invalid(
-                "calibration",
-                format!("no measured charge coupling for {pair:?}"),
-            ));
-        }
-        let used = couplings["used"]
-            .as_str()
-            .ok_or_else(|| invalid("calibration", "the fitted charge coupling is missing"))?;
-        number(&couplings[used])
-    }
-
     fn exchange(
         &self,
         auxiliary: &str,
         data: &str,
+        charge_coupling: f64,
         auxiliary_hz: Option<f64>,
         data_hz: Option<f64>,
     ) -> Result<f64, SystemError> {
-        let charge_coupling = self.charge_coupling(auxiliary, data)?;
         let circuit_a = self.circuit_parameters(auxiliary)?;
         let circuit_b = self.circuit_parameters(data)?;
         let flux_a = match auxiliary_hz {
@@ -528,7 +545,13 @@ impl MeasurementCalibration {
             let strength_hz = if at_idle {
                 number(entry)?
             } else {
-                self.exchange(&first.label, &second.label, Some(here[0]), Some(here[1]))?
+                self.exchange(
+                    &first.label,
+                    &second.label,
+                    self.charge_coupling_hz(&name)?,
+                    Some(here[0]),
+                    Some(here[1]),
+                )?
             };
             coupling.strength_hz = Some(strength_hz);
             break;

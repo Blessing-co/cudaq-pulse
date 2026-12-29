@@ -1,15 +1,26 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Report Rust parity and optionally require complete static coverage."""
+"""Report Rust parity and optionally require complete static coverage.
+
+The optional benchmarks/rust/ratio-findings.toml file records owner approvals
+for individual E12(g) misses. Use [findings.fixed.<benchmark>] for a named
+ratio target or [findings.small_compile.<benchmark>] for the 2.4× target.
+Each record contains the owner, approved_on (a TOML date), approval (a reference
+or quotation), ci_run (a GitHub Actions URL), commit (the reviewed head SHA),
+and the historical rust_ir and python_ir per repetition. All reported counts
+and targets are still evaluated against the current hosted artifact.
+"""
 
 import argparse
 import json
 import math
+import re
 import runpy
 import sys
 import tomllib
 from collections import Counter
+from datetime import date
 from pathlib import Path
 from statistics import median
 
@@ -19,6 +30,58 @@ ROOT = Path(__file__).resolve().parents[1]
 def read(path: Path) -> dict:
     with path.open("rb") as source:
         return tomllib.load(source)
+
+
+def ratio_passes(group: str, limit: float, rust: float, python: float) -> bool:
+    if group == "small_compile":
+        return rust * 12 <= python * 5
+    return rust <= python * limit
+
+
+def read_ratio_findings(root: Path, limits: dict[str, dict[str, float]]) -> dict:
+    path = root / "benchmarks/rust/ratio-findings.toml"
+    if not path.is_file():
+        return {}
+    document = read(path)
+    if set(document) != {"findings"} or not isinstance(document["findings"], dict):
+        raise ValueError(f"{path}: expected a [findings] table")
+    fields = {"owner", "approved_on", "approval", "ci_run", "commit", "rust_ir", "python_ir"}
+    findings = document["findings"]
+    for group, entries in findings.items():
+        if group not in limits or not isinstance(entries, dict):
+            raise ValueError(f"{path}: unknown ratio target group {group}")
+        for name, entry in entries.items():
+            location = f"{path}: findings.{group}.{name}"
+            if name not in limits[group]:
+                raise ValueError(f"{location} does not name a benchmark with this ratio target")
+            if not isinstance(entry, dict) or entry.keys() != fields:
+                raise ValueError(f"{location} requires fields {', '.join(sorted(fields))}")
+            if (
+                any(
+                    not isinstance(entry[field], str) or not entry[field].strip()
+                    for field in ("owner", "approval", "ci_run", "commit")
+                )
+                or type(entry["approved_on"]) is not date
+            ):
+                raise ValueError(f"{location} requires provenance and a TOML approval date")
+            if not re.fullmatch(r"[0-9a-f]{40}", entry["commit"]):
+                raise ValueError(f"{location} requires a full reviewed commit SHA")
+            if not re.fullmatch(
+                r"https://github\.com/NVIDIA/cudaq-pulse/actions/runs/[1-9][0-9]*"
+                r"(?:/(?:job|artifacts|attempts)/[1-9][0-9]*)?",
+                entry["ci_run"],
+                re.IGNORECASE,
+            ):
+                raise ValueError(f"{location} requires a CUDA-Q Pulse GitHub Actions run URL")
+            rust, python = entry["rust_ir"], entry["python_ir"]
+            if any(
+                type(value) not in (int, float) or not math.isfinite(value) or value <= 0
+                for value in (rust, python)
+            ):
+                raise ValueError(f"{location} requires positive finite instruction counts")
+            if ratio_passes(group, limits[group][name], rust, python):
+                raise ValueError(f"{location} does not record a miss of this ratio target")
+    return findings
 
 
 def performance_evidence(
@@ -72,22 +135,44 @@ def performance_evidence(
             "bind_cached": 1 / 15,
             "simulate_setup": 0.25,
         }
-        passing = sum(pairs[name][1] <= pairs[name][2] * limit for name, limit in targets.items())
-        report_limit(
-            passing,
-            len(targets),
-            "cold compile, surface-d5, cached bind and simulation targets pass",
-        )
         compile_shapes = json.loads(
             (root / "rust/cudaq-pulse-bench/fixtures/compile.json").read_bytes()
         )
-        small = [
-            pairs[name]
+        small = {
+            name: 5 / 12
             for name, row in compile_shapes.items()
             if name.startswith("compile_") and row["sizes"]["op_count"] < 100
-        ]
-        passing = sum(rust * 12 <= python * 5 for _, rust, python in small)
-        report_limit(passing, len(small), "compiles under 100 operations meet 2.4×")
+        }
+        limits = {"fixed": targets, "small_compile": small}
+        findings = read_ratio_findings(root, limits)
+        labels = {
+            "fixed": "cold compile, surface-d5, cached bind and simulation targets pass",
+            "small_compile": "compiles under 100 operations meet 2.4×",
+        }
+        for group, checks in limits.items():
+            misses = {}
+            for name, limit in checks.items():
+                _, rust, python = pairs[name]
+                if not ratio_passes(group, limit, rust, python):
+                    misses[name] = (
+                        f"`{name}` at {rust / python:.6f}× Python Ir (target ≤{limit:.6f}×)"
+                    )
+            facts.append(f"{len(checks) - len(misses)}/{len(checks)} {labels[group]}.")
+            for name, result in misses.items():
+                finding = findings.get(group, {}).get(name)
+                if finding is None:
+                    problems.append(f"Rust performance budget: {result} has no owner acceptance")
+                    continue
+                owner, approval = (
+                    " ".join(finding[field].split()).replace("|", "\\|")
+                    for field in ("owner", "approval")
+                )
+                facts.append(
+                    f"Owner-accepted ratio miss for {result}: {owner} ({finding['approved_on']}), "
+                    f"{approval}. Reviewed {finding['rust_ir']:g} Rust Ir / "
+                    f"{finding['python_ir']:g} Python Ir at `{finding['commit']}` "
+                    f"([CI evidence]({finding['ci_run']}))."
+                )
     if (artifact / "native-floor.md").is_file():
         observer = runpy.run_path(str(root / "benchmarks/rust/native_floor.py"))
         floors = observer["measure_floors"](artifact, commit)

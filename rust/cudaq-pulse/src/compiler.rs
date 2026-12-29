@@ -1092,9 +1092,11 @@ impl Scheduled {
     #[doc = include_str!("python_links/compiler/Scheduled/duration.md")]
     pub fn duration(&self) -> Result<Time, Error> {
         let cycles = self.duration_cycles()?;
-        Time::from_program_cycles(cycles, self.clock_ghz).map_err(|_| Error::InvalidNativeOutput {
-            operation: "read program duration",
-            reason: "duration cannot be represented as a finite time",
+        crate::units::time_from_program_cycles(cycles, self.clock_ghz).map_err(|_| {
+            Error::InvalidNativeOutput {
+                operation: "read program duration",
+                reason: "duration cannot be represented as a finite time",
+            }
         })
     }
 
@@ -2287,16 +2289,12 @@ impl CompiledKernel {
             }
         }
         let mut key = Vec::with_capacity(arguments.len() + carriers.len());
-        let mut floats = Vec::new();
-        let mut integers = Vec::new();
         for (argument, param) in arguments.iter().zip(&self.state.parameters) {
             match (*argument, param.dtype) {
                 (Argument::Float(value), NumericType::F64) if !value.is_nan() => {
-                    floats.push(value);
                     key.push(ArgumentKey::Float(value.to_bits()));
                 }
                 (Argument::Integer(value), NumericType::I64) => {
-                    integers.push(value);
                     key.push(ArgumentKey::Integer(value));
                 }
                 _ => {
@@ -2313,60 +2311,71 @@ impl CompiledKernel {
             .flatten();
         let specialized = if let Some(bound) = reused {
             bound
-        } else if !keep_refused
-            && self.state.bind_placed_values
-            && !self.state.has_rolled_classical_calls
-            && floats.iter().all(|value| value.is_finite())
-            && let Some(slots) = &self.state.runtime_qudits
-            && let Ok(bound) = self.lower_placed_values(slots, carriers, &floats, &mut cache)
-        {
-            bound
         } else {
-            // The generic specialization preserves diagnostics if folding or
-            // scheduling a bound copy fails.
-            let module = match &self.state.runtime_qudits {
-                Some(slots) => self.state.source.specialize_placed(
-                    &floats,
-                    &integers,
-                    carriers,
-                    &slots.drive_frequencies_hz,
-                    &slots.readout_frequencies_hz,
-                )?,
-                None => self.state.source.specialize(&floats, &integers)?,
-            };
-            let prepared_source = optimize_and_schedule(
-                &module,
-                &self.state.passes,
-                &self.state.schedule,
-                self.state.check_program_limits && !keep_refused,
-                &self.call_target.target,
-                self.state.controller_limits.as_ref(),
-                self.state.has_rolled_classical_calls || self.state.keep_idle_source,
-            )
-            .map_err(|error| {
-                CompileError::from_schedule(error, |word| {
-                    let index = usize::try_from(word).ok()?;
-                    let sites = &self.state.timing_origins;
-                    let at = sites
-                        .binary_search_by_key(&index, |(offset, _)| *offset)
-                        .ok()?;
-                    Some(sites[at].1)
-                })
-            })?;
-            let module = Arc::new(module);
-            let prepared_source = prepared_source.map(|prepared| {
-                PreparedScheduleSource::for_placement(
-                    prepared,
+            // Reusing a scheduled amplitude only needs the validated key.
+            let mut floats = Vec::new();
+            let mut integers = Vec::new();
+            for &argument in arguments {
+                match argument {
+                    Argument::Float(value) => floats.push(value),
+                    Argument::Integer(value) => integers.push(value),
+                }
+            }
+            if !keep_refused
+                && self.state.bind_placed_values
+                && !self.state.has_rolled_classical_calls
+                && floats.iter().all(|value| value.is_finite())
+                && let Some(slots) = &self.state.runtime_qudits
+                && let Ok(bound) = self.lower_placed_values(slots, carriers, &floats, &mut cache)
+            {
+                bound
+            } else {
+                // The generic specialization preserves diagnostics if folding or
+                // scheduling a bound copy fails.
+                let module = match &self.state.runtime_qudits {
+                    Some(slots) => self.state.source.specialize_placed(
+                        &floats,
+                        &integers,
+                        carriers,
+                        &slots.drive_frequencies_hz,
+                        &slots.readout_frequencies_hz,
+                    )?,
+                    None => self.state.source.specialize(&floats, &integers)?,
+                };
+                let prepared_source = optimize_and_schedule(
                     &module,
-                    self.state.has_rolled_classical_calls,
-                    self.state.keep_idle_source,
+                    &self.state.passes,
+                    &self.state.schedule,
+                    self.state.check_program_limits && !keep_refused,
+                    &self.call_target.target,
+                    self.state.controller_limits.as_ref(),
+                    self.state.has_rolled_classical_calls || self.state.keep_idle_source,
                 )
-            });
-            ConcreteSchedule {
-                module,
-                prepared_source,
-                carriers: (!carriers.is_empty()).then(|| Arc::from(carriers)),
-                shot_qudits: self.specialized_shot_qudits(carriers),
+                .map_err(|error| {
+                    CompileError::from_schedule(error, |word| {
+                        let index = usize::try_from(word).ok()?;
+                        let sites = &self.state.timing_origins;
+                        let at = sites
+                            .binary_search_by_key(&index, |(offset, _)| *offset)
+                            .ok()?;
+                        Some(sites[at].1)
+                    })
+                })?;
+                let module = Arc::new(module);
+                let prepared_source = prepared_source.map(|prepared| {
+                    PreparedScheduleSource::for_placement(
+                        prepared,
+                        &module,
+                        self.state.has_rolled_classical_calls,
+                        self.state.keep_idle_source,
+                    )
+                });
+                ConcreteSchedule {
+                    module,
+                    prepared_source,
+                    carriers: (!carriers.is_empty()).then(|| Arc::from(carriers)),
+                    shot_qudits: self.specialized_shot_qudits(carriers),
+                }
             }
         };
         if keep_refused {

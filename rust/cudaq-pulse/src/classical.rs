@@ -22,16 +22,7 @@ pub use link::{Link, LinkError, LinkOptions};
 
 use crate::{BuildError, BuildResult, ClassicalFunction, ClassicalType};
 
-pub(crate) fn base_name(name: &str) -> &str {
-    name.rsplit_once("__")
-        .filter(|(_, suffix)| {
-            suffix.split('_').all(|width| {
-                let width = width.strip_prefix('i').unwrap_or(width);
-                !width.is_empty() && width.bytes().all(|digit| digit.is_ascii_digit())
-            })
-        })
-        .map_or(name, |(base, _)| base)
-}
+pub(crate) use cudaq_pulse_codec::export::base_name;
 
 /// Declare a controller source that returns a uniform index from `0..count`.
 ///

@@ -6,8 +6,9 @@ use super::{
     Frequency, PhysicalQudit, Problem, ProblemKind, QuantumSystem, SystemError, derive_spectrum,
 };
 use crate::units::gaussian_area_ns;
+pub(crate) use cudaq_pulse_electronics::timing::controller_ratio;
 use num_rational::BigRational;
-use num_traits::{Signed, ToPrimitive};
+use num_traits::ToPrimitive;
 use serde_json::{Map, Number, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -122,20 +123,6 @@ fn ratio_json(value: &BigRational) -> Value {
         .parse()
         .expect("a decimal integer");
     json!([numerator, denominator])
-}
-
-/// The continued-fraction denominator bound used for controller clocks.
-pub(crate) fn controller_ratio(own: f64, program: f64) -> Option<[u64; 2]> {
-    let value = BigRational::from_float(own / program)?;
-    if !value.is_positive() {
-        return None;
-    }
-    let chosen = crate::units::limit_denominator(value, 10_000);
-    if (chosen.to_f64()? * program - own).abs() > 1e-9 * own {
-        return None;
-    }
-    let numerator = chosen.numer().to_u64()?;
-    (numerator != 0).then_some([numerator, chosen.denom().to_u64()?])
 }
 
 fn gcd(mut a: u64, mut b: u64) -> u64 {

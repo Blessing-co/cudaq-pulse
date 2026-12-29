@@ -1130,21 +1130,24 @@ DecodedModule decodePacked(mlir::OpBuilder &opBuilder,
   auto module = mlir::ModuleOp::create(loc, mlir::StringRef(name));
   // Owned from the start, so a record that fails frees what was built.
   mlir::OwningOpRef<mlir::ModuleOp> owningModule(module);
-  module->setAttr(names->quditCount, builder->getI64IntegerAttr(qudit_count));
+  auto quditCount = builder->getI64IntegerAttr(qudit_count);
   auto controlSystem = pulse::controlSystemAt(builder->getContext(), clock_ghz);
   if (!controlSystem)
     throw std::invalid_argument("packed: clock_ghz " +
                                 std::to_string(clock_ghz) +
                                 " has no exact period in femtoseconds");
-  module->setAttr(names->controlSystem, controlSystem);
 
   // The frequencies of qudits 0 to qudit_count - 1, in the module's
   // quantum system.
   const double *fdata = qubit_freqs.data();
   size_t flen = static_cast<size_t>(qudit_count);
   llvm::SmallVector<double> freqVec(fdata, fdata + flen);
-  module->setAttr(names->quantumSystem,
-                  pulse::quantumSystemAt(builder->getContext(), freqVec));
+  const mlir::NamedAttribute initialAttrs[] = {
+      {names->controlSystem, controlSystem},
+      {names->quantumSystem,
+       pulse::quantumSystemAt(builder->getContext(), freqVec)},
+      {names->quditCount, quditCount}};
+  module->setDiscardableAttrs(initialAttrs);
   // A readout line's tone, by qudit: the readout frequency where given.
   const double *readoutData = readout_freqs ? readout_freqs->data() : fdata;
   size_t readoutLen = readout_freqs ? readout_freqs->size() : flen;

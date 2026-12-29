@@ -162,7 +162,7 @@ impl KernelBuilder<'_> {
             message: format!(
                 "{op}(): {number} is {what} of {}, far below the quantum system's carriers \
                  (the lowest is {}), so it is probably not in Hz; frequencies are in Hz, as \
-                 {number}e6 for {number} MHz",
+                 {number} * 1e6 for {number} MHz",
                 hz(value),
                 hz(checks.carrier_hz),
             ),

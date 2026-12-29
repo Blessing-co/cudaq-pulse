@@ -171,6 +171,17 @@ def test_each_check_names_its_path(config, path, text):
     assert text in str(problem)
 
 
+def test_a_layout_reports_an_array_that_cannot_give_a_carrier_index():
+    import numpy as np
+
+    with pytest.raises(pulse.QuantumSystemDefinitionError) as info:
+        pulse.quantum_system("transmon_lattice:2", layout=[np.array([0]), 99])
+    invalid, unknown = info.value.problems
+    assert invalid.path == "layout[0]" and "must be a carrier index" in invalid.message
+    assert unknown.path == "layout[1]" and unknown.value == 99
+    assert _pair(layout=[np.int64(1), np.array(0)]).layout == (1, 0)
+
+
 def test_a_calibration_loaded_for_another_measurement_run():
     calibration = Calibration.load("transmon_surface17", measurement_run="2025-flux-tuning")
     (problem,) = _problems(
@@ -296,6 +307,14 @@ def test_a_file_problem_gives_its_file_line_and_column(tmp_path: Path):
         '"calibration", a shipped name or a file path, or remove "measurement_run"',
     ]
     assert error.location == error.problems[0]
+
+
+def test_a_system_file_with_invalid_utf8(tmp_path: Path):
+    path = tmp_path / "lab.json"
+    path.write_bytes('{\r\n"é'.encode() + b'\xff": 1}')
+    (problem,) = _problems(path).problems
+    assert (problem.file, problem.line, problem.column) == (str(path), 2, 3)
+    assert "UTF-8" in problem.message
 
 
 def test_a_file_that_is_not_json_or_not_an_object(tmp_path: Path):

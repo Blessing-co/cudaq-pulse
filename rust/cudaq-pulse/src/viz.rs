@@ -33,6 +33,7 @@ pub enum TimelineLane {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TimelineRow {
     /// The source of the events on this row.
+    /// Each controller instance of a link shares the same lane ID.
     pub lane: TimelineLane,
     /// Visible text for the row.
     pub label: String,
@@ -142,13 +143,14 @@ pub struct Timeline {
 impl Timeline {
     /// Lay out a list of concrete events using numbered line and link labels.
     pub fn from_events(events: &[Event]) -> Result<Self, TimelineError> {
-        Self::layout(events)
+        Self::layout(events, None, usize::MAX)
     }
 
     /// Lay out a concrete schedule with line roles and qudits.
     ///
     /// `max_events` bounds loop expansion, including loops without timed
     /// events. Retained calls require an already expanded schedule.
+    /// Each active instance of a per-controller link gets its own row.
     #[doc = include_str!("python_links/viz/Timeline/from_schedule.md")]
     pub fn from_schedule(schedule: &Scheduled, max_events: usize) -> Result<Self, TimelineError> {
         let retained = schedule.events(-1).map_err(TimelineError::Schedule)?;
@@ -162,44 +164,25 @@ impl Timeline {
         }
 
         // Only walk all occurrences after checking the retained schedule.
-        let mut timeline = if root
+        let concrete;
+        let events = if root
             .iter()
             .any(|event| matches!(event.kind, EventKind::Loop { .. }))
         {
             let limit = i64::try_from(max_events).unwrap_or(i64::MAX);
-            let concrete = schedule.events(limit).map_err(TimelineError::Schedule)?;
-            Self::from_events(concrete.root_events())?
+            concrete = schedule.events(limit).map_err(TimelineError::Schedule)?;
+            concrete.root_events()
         } else {
-            Self::from_events(root)?
+            root
         };
-        if !timeline.rows.is_empty() {
-            let lines = schedule
-                .timeline_line_labels()
-                .map_err(TimelineError::Schedule)?;
-            for row in &mut timeline.rows {
-                match row.lane {
-                    TimelineLane::Line(index) => {
-                        if let Ok(index) = usize::try_from(index)
-                            && let Some(label) = lines.get(index)
-                        {
-                            row.label.clone_from(label);
-                        }
-                    }
-                    TimelineLane::Link(index) => {
-                        if let Some(name) = schedule.link_names().get(&index) {
-                            row.label = format!("link {name}");
-                        }
-                    }
-                }
-            }
-        }
-        Ok(timeline)
+        Self::layout(events, Some(schedule), max_events)
     }
 
     /// Use the labels supplied by the caller for known line or link IDs.
     ///
     /// This can name rows in a standalone event table or override the labels
-    /// taken from a compiled schedule.
+    /// taken from a compiled schedule. An override applies to every row
+    /// with that lane ID.
     pub fn with_labels(mut self, labels: &BTreeMap<TimelineLane, String>) -> Self {
         for row in &mut self.rows {
             if let Some(label) = labels.get(&row.lane) {
@@ -214,7 +197,8 @@ impl Timeline {
         &self.rows
     }
 
-    /// The marks, in the order supplied by the schedule.
+    /// The marks in layout order. Per-controller link marks follow the
+    /// order of the concrete classical call report.
     pub fn marks(&self) -> &[TimelineMark] {
         &self.marks
     }
@@ -225,10 +209,42 @@ impl Timeline {
         [-0.02 * end, 1.05 * end]
     }
 
-    fn layout(events: &[Event]) -> Result<Self, TimelineError> {
+    fn layout(
+        events: &[Event],
+        schedule: Option<&Scheduled>,
+        max_events: usize,
+    ) -> Result<Self, TimelineError> {
+        let per_controller: BTreeSet<_> = schedule
+            .into_iter()
+            .flat_map(|schedule| schedule.target().native_control().per_controller_links())
+            .collect();
         let mut lanes = BTreeSet::new();
         let mut marks = Vec::new();
         let mut last_end = None;
+        let mut span_count = 0;
+        let mut add_span = |key, kind: &str, start: i64, width: i64| {
+            if span_count == max_events {
+                return Err(TimelineError::ExpansionLimit { limit: max_events });
+            }
+            span_count += 1;
+            let end = start
+                .checked_add(width)
+                .filter(|_| width >= 0)
+                .ok_or(TimelineError::InvalidSpan)?;
+            last_end = Some(last_end.map_or(end, |last: i64| last.max(end)));
+            lanes.insert(key);
+
+            let (style, width) = match kind {
+                "drive" => (TimelineMarkKind::Drive, width),
+                "readout" | "probe" => (TimelineMarkKind::Readout, width),
+                "wait" if width > 0 => (TimelineMarkKind::Wait, width),
+                "submit" => (TimelineMarkKind::Submit, width.max(1)),
+                "answer" => (TimelineMarkKind::Answer, 0),
+                _ => return Ok(()),
+            };
+            marks.push((key, start, width, style));
+            Ok(())
+        };
         for event in events {
             let EventKind::Timed {
                 kind,
@@ -241,36 +257,65 @@ impl Timeline {
             };
             let start = event.start_cycles.ok_or(TimelineError::UnscheduledEvent)?;
             let width = duration_cycles.ok_or(TimelineError::UnscheduledEvent)?;
-            let end = start
-                .checked_add(width)
-                .filter(|_| width >= 0)
-                .ok_or(TimelineError::InvalidSpan)?;
-            last_end = Some(last_end.map_or(end, |last: i64| last.max(end)));
             let lane = match kind.as_str() {
+                "submit" | "answer" if per_controller.contains(line) => continue,
                 "submit" | "answer" => TimelineLane::Link(*line),
                 _ => TimelineLane::Line(*line),
             };
-            lanes.insert(lane);
-
-            let (style, width) = match kind.as_str() {
-                "drive" => (TimelineMarkKind::Drive, width),
-                "readout" | "probe" => (TimelineMarkKind::Readout, width),
-                "wait" if width > 0 => (TimelineMarkKind::Wait, width),
-                "submit" => (TimelineMarkKind::Submit, width.max(1)),
-                "answer" => (TimelineMarkKind::Answer, 0),
-                _ => continue,
-            };
-            marks.push((lane, start, width, style));
+            add_span((lane, None), kind, start, width)?;
+        }
+        if let Some(schedule) = schedule
+            && !per_controller.is_empty()
+        {
+            // Only the concrete report associates submits and takes with a controller.
+            for entry in schedule
+                .classical_report()
+                .map_err(TimelineError::Schedule)?
+            {
+                let call = entry.call;
+                if !per_controller.contains(&call.link) {
+                    continue;
+                }
+                let key = (TimelineLane::Link(call.link), call.controller);
+                let start = call.submit_cycles.ok_or(TimelineError::UnscheduledEvent)?;
+                let width = call
+                    .submit_duration_cycles
+                    .ok_or(TimelineError::UnscheduledEvent)?;
+                add_span(key, "submit", start, width)?;
+                if let Some(taken) = call.taken_cycles {
+                    add_span(key, "answer", taken, 0)?;
+                }
+            }
         }
 
+        let lines = match schedule {
+            Some(schedule) if !lanes.is_empty() => schedule
+                .timeline_line_labels()
+                .map_err(TimelineError::Schedule)?,
+            _ => Vec::new(),
+        };
         let row_by_lane: BTreeMap<_, _> = lanes.iter().copied().zip(0..).collect();
         let rows = lanes
             .into_iter()
-            .map(|lane| TimelineRow {
+            .map(|(lane, controller)| TimelineRow {
                 lane,
                 label: match lane {
-                    TimelineLane::Line(index) => format!("line {index}"),
-                    TimelineLane::Link(index) => format!("link {index}"),
+                    TimelineLane::Line(index) => usize::try_from(index)
+                        .ok()
+                        .and_then(|index| lines.get(index))
+                        .cloned()
+                        .unwrap_or_else(|| format!("line {index}")),
+                    TimelineLane::Link(index) => {
+                        let name = schedule.and_then(|schedule| schedule.link_names().get(&index));
+                        let mut label = match name {
+                            Some(name) => format!("link {name}"),
+                            None => format!("link {index}"),
+                        };
+                        if let Some(controller) = controller {
+                            write!(label, "@{controller}").unwrap();
+                        }
+                        label
+                    }
                 },
             })
             .collect();

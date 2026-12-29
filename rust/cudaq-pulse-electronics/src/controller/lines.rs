@@ -115,7 +115,12 @@ pub enum ReadoutReturnDelay {
 
 /// Invalid physical line settings.
 #[derive(Debug)]
-pub struct LineError(pub(crate) String);
+pub struct LineError(pub(super) String);
+
+#[doc(hidden)]
+pub fn line_error(message: String) -> LineError {
+    LineError(message)
+}
 
 impl fmt::Display for LineError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -393,11 +398,8 @@ const READOUT_FIELDS: &[&str] = &[
     "feedback_from",
 ];
 
-pub(crate) fn readout_drive_field_default(
-    field: &str,
-    value: &Value,
-    shared: bool,
-) -> Option<bool> {
+#[doc(hidden)]
+pub fn readout_drive_field_default(field: &str, value: &Value, shared: bool) -> Option<bool> {
     Some(match field {
         "broadcast" => shared && value.as_bool() == Some(false),
         "frequency_hz" => shared && value.is_null(),

@@ -211,6 +211,7 @@ fn load_program(
         let source = ReadSource {
             target: target.clone(),
             carriers: carriers.to_vec(),
+            available_lines: lines,
             config,
             controller_limits,
             recent_placement: Mutex::default(),
@@ -450,6 +451,7 @@ struct LoadConfig {
 struct ReadSource {
     target: Target,
     carriers: Vec<i64>,
+    available_lines: Vec<(bool, bool)>,
     config: LoadConfig,
     controller_limits: Option<Box<TargetControllerLimits>>,
     recent_placement: Mutex<Option<Arc<RecentPlacement>>>,
@@ -890,48 +892,49 @@ impl Scheduled {
                 "rebind_definitions requires a load with a scheduling policy",
             ));
         }
-        let mut updated = (**original).clone();
         let mut seen = BTreeSet::new();
         let called = original.parsed.held_calibrations()?;
         let mut changed = BTreeMap::new();
         let base = source.target.calibration_definitions();
         for &(name, definition) in definitions {
-            if !seen.insert(name) {
+            if definitions.len() > 1 && !seen.insert(name) {
                 return Err(Error::InvalidLoadInput(
                     "a replacement definition was given twice",
                 ));
             }
-            if !base.contains_key(name)
-                || called
+            let Some(default) = base.get(name).filter(|_| {
+                called
                     .binary_search_by(|callee| callee.as_str().cmp(name))
-                    .is_err()
-            {
+                    .is_ok()
+            }) else {
                 return Err(Error::InvalidLoadInput(
                     "the loaded program calls no calibration definition with this name",
                 ));
-            }
-            let current = original.definitions.get(name).unwrap_or(&base[name]);
+            };
+            let current = original.definitions.get(name).unwrap_or(default);
             if current != definition {
                 changed.insert(name.to_owned(), definition.to_owned());
-                updated
-                    .definitions
-                    .insert(name.to_owned(), definition.to_owned());
             }
         }
         if changed.is_empty() {
             return Ok(self.clone());
         }
-        let lines = source.target.line_availability(&source.carriers);
         let read = ReadOptions {
             entry: Some(&source.config.entry),
             definitions: Some(&changed),
-            lines: &lines,
+            lines: &source.available_lines,
         };
         let swapped = original
             .parsed
             .module
             .swap_definitions(&read, source.target.clock_ghz())
             .map_err(|error| load_compilation_error(error, ErrorCode::WrongArgument))?;
+        let mut updated = (**original).clone();
+        if updated.definitions.is_empty() {
+            updated.definitions = changed;
+        } else {
+            updated.definitions.extend(changed);
+        }
         updated.parsed = Arc::new(ParsedLoad::new(swapped));
 
         if let Some(placed) = &original.bindings.placed {

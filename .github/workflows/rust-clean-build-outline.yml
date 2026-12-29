@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-name: Measure the exact staging candidate with the stable ABI archive
+name: Compare consolidated Rust builds with the stable ABI archive
 
 on:
   push:
@@ -24,8 +24,9 @@ jobs:
       run:
         shell: bash
     env:
-      CANDIDATE: 2fa495346d4a4fc613ac9ac5ef6c4c1d63044393
-      REFERENCE: 6d9397841cca142255de2061c5bbf6cec3f46bd2
+      CANDIDATE: b175d2696f382ce4749ed6b866ab2270ec390dac
+      REFERENCE: d74d7937c44e696716595a7a3f79ea1e3fc23ab1
+      SMALL_TRIAL: f9e7f219718b800171e356d4daf81e883acf490b
       ARCHIVE_PRODUCT: 4c4818c8c3ed80b271ee1128135f1001a8969e84
       ARCHIVE_WORKFLOW: 9b97dda7ba041cd12d4ec8ec017d96acb5d95173
       ARCHIVE_RUN: '52429843140'
@@ -48,11 +49,13 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD^2)" = "$CANDIDATE"
           test "$(git rev-parse HEAD^3)" = "$REFERENCE"
+          test "$(git rev-parse HEAD^4)" = "$SMALL_TRIAL"
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARCHIVE_RUN" --jq .head_sha)" = "$ARCHIVE_WORKFLOW"
           test "$(git rev-parse "$ARCHIVE_WORKFLOW^2")" = "$ARCHIVE_PRODUCT"
-          for source in "$REFERENCE" "$CANDIDATE"; do
+          for source in "$REFERENCE" "$SMALL_TRIAL" "$CANDIDATE"; do
             git diff --exit-code "$ARCHIVE_PRODUCT" "$source" -- \
-              core/capi cmake CMakeLists.txt CMakePresets.json rust/cudaq-pulse-sys
+              core/capi/abi cmake CMakeLists.txt CMakePresets.json rust/cudaq-pulse-sys \
+              core/capi/include ':(exclude)core/capi/include/cudaq-pulse-c/module.h'
             git diff --exit-code "$ARCHIVE_PRODUCT" "$source" -- \
               benchmarks/rust/build_times.py rust/rust-toolchain.toml \
               rust/cudaq-pulse-bench/fixtures/target.json tests/parity/fixtures/load_width.mlir
@@ -80,7 +83,7 @@ jobs:
               return [row for row in tomllib.loads(lock)["package"] if "source" in row]
 
           base = registry_packages(os.environ["ARCHIVE_PRODUCT"])
-          for var in ("REFERENCE", "CANDIDATE"):
+          for var in ("REFERENCE", "SMALL_TRIAL", "CANDIDATE"):
               if registry_packages(os.environ[var]) != base:
                   raise SystemExit(f"{var} changes registry dependencies")
           PY
@@ -129,6 +132,7 @@ jobs:
             printf '%s\n' "$status" > "$result/$label/gate.exit"
           }
           measure reference-1 "$REFERENCE"
+          measure small "$SMALL_TRIAL"
           measure candidate-1 "$CANDIDATE"
           measure candidate-2 "$CANDIDATE"
           measure reference-2 "$REFERENCE"
@@ -142,7 +146,8 @@ jobs:
             cargo clippy --locked -p cudaq-pulse-codec -p cudaq-pulse-electronics -p cudaq-pulse-spectra \
               -p cudaq-pulse --all-targets -- -D warnings
             cargo test --locked -p cudaq-pulse --test electronics --test electronics_display \
-              --test units --test kernel_signature --test timeline --test unit_warnings --test parity_symbols
+              --test units --test unit_warnings --test parity_symbols --test drift \
+              --test calibration_search_constructors --test controller_scalar_settings
             cargo check --locked -p cudaq-pulse --no-default-features
             RUSTDOCFLAGS="-D warnings -D missing-docs" \
               cargo doc --locked --no-deps -p cudaq-pulse --all-features
@@ -158,6 +163,6 @@ jobs:
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: matched-stable-rust-staging-build-times
+          name: matched-rust-frontend-cold-build-trials
           path: ${{ runner.temp }}/rust-build-times
           if-no-files-found: error

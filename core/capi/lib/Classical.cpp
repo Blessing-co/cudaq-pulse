@@ -28,11 +28,6 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 static_assert(CQP_CLASSICAL_OP_COUNT == cost::numOperations);
 static_assert(CQP_CLASSICAL_MAX_ARGS == wire::kMaxArgs);
 static_assert(CQP_CLASSICAL_MAX_RESULTS == wire::kMaxResults);
-static_assert(sizeof(cqp_wire_type) == sizeof(wire::TypeDesc));
-static_assert(offsetof(cqp_wire_type, size_bytes) ==
-              offsetof(wire::TypeDesc, sizeBytes));
-static_assert(offsetof(cqp_wire_type, num_elements) ==
-              offsetof(wire::TypeDesc, numElements));
 static_assert(CQP_WIRE_UINT8 == wire::kUInt8 &&
               CQP_WIRE_INT32 == wire::kInt32 &&
               CQP_WIRE_INT64 == wire::kInt64 &&
@@ -105,11 +100,12 @@ cqp_wire_type fieldType(uint8_t id, uint32_t elements, uint8_t width) {
                             : static_cast<uint64_t>(elements) * width;
   if (size > UINT32_MAX)
     throw std::invalid_argument("wire field is too large");
-  return {id, {}, static_cast<uint32_t>(size), elements};
+  return {sizeof(cqp_wire_type), id, {}, static_cast<uint32_t>(size), elements};
 }
 
-cqp_wire_type describe(cqp_wire_descriptor info) {
-  const auto bounded = items(info.data, info.size, "descriptor");
+cqp_wire_type describe(const cqp_wire_descriptor &info) {
+  capi::checkFixedLayout(info, "wire descriptor");
+  const auto bounded = items(info.data, info.length, "descriptor");
   if (bounded.empty())
     throw std::invalid_argument("wire descriptor must be provided");
   const std::string_view name(bounded.data(), bounded.size());
@@ -138,6 +134,7 @@ cqp_wire_type describe(cqp_wire_descriptor info) {
 }
 
 void validateField(const cqp_wire_type &actual) {
+  capi::checkFixedLayout(actual, "wire type");
   const auto count = actual.num_elements;
   if (!count || actual.reserved[0] || actual.reserved[1] || actual.reserved[2])
     throw std::invalid_argument("invalid wire field descriptor");
@@ -177,6 +174,7 @@ size_t validatePayload(std::span<const cqp_wire_type> types,
   uint64_t bytes = 0;
   for (size_t i = 0; i < types.size(); ++i) {
     validateField(types[i]);
+    capi::checkFixedLayout(fields[i], "wire field");
     if (!fields[i].data || fields[i].count != types[i].num_elements)
       throw std::invalid_argument(
           "wire field length does not match its schema");

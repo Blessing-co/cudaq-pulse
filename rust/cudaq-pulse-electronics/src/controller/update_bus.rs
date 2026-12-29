@@ -65,17 +65,6 @@ impl UpdateBus {
         })
     }
 
-    pub(crate) fn from_record(record: &Value) -> Result<Self, UpdateBusError> {
-        let indices = |field: &str| -> Result<Vec<i64>, UpdateBusError> {
-            serde_json::from_value(record[field].clone())
-                .map_err(|error| UpdateBusError(format!("invalid update-bus {field}: {error}")))
-        };
-        let cycles = super::nonnegative_count(&record["cycles_per_update"])
-            .and_then(|value| i64::try_from(value).ok())
-            .ok_or_else(|| UpdateBusError("invalid update-bus cycles_per_update".into()))?;
-        Self::new(indices("drive_lines")?, indices("readout_lines")?, cycles)
-    }
-
     /// Carrier indices of the drive lines, in declaration order.
     #[doc = include_str!("../python_links/controller/UpdateBus/drive_lines.md")]
     pub fn drive_lines(&self) -> &[i64] {
@@ -113,4 +102,16 @@ impl fmt::Display for UpdateBus {
         write_python_tuple(f, self.readout_lines.iter())?;
         write!(f, ", cycles_per_update={})", self.cycles_per_update)
     }
+}
+
+#[doc(hidden)]
+pub fn update_bus_from_record(record: &Value) -> Result<UpdateBus, UpdateBusError> {
+    let indices = |field: &str| -> Result<Vec<i64>, UpdateBusError> {
+        serde_json::from_value(record[field].clone())
+            .map_err(|error| UpdateBusError(format!("invalid update-bus {field}: {error}")))
+    };
+    let cycles = super::nonnegative_count(&record["cycles_per_update"])
+        .and_then(|value| i64::try_from(value).ok())
+        .ok_or_else(|| UpdateBusError("invalid update-bus cycles_per_update".into()))?;
+    UpdateBus::new(indices("drive_lines")?, indices("readout_lines")?, cycles)
 }

@@ -19,6 +19,7 @@
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/IR/BuiltinAttributes.h"
 #include "mlir/IR/BuiltinOps.h"
+#include "mlir/IR/IRMapping.h"
 #include "mlir/IR/Verifier.h"
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Transforms/Passes.h"
@@ -44,6 +45,7 @@
 
 #include <algorithm>
 #include <map>
+#include <numeric>
 #include <stdexcept>
 
 namespace cudaq_pulse {
@@ -325,8 +327,7 @@ void dropModuleArguments(mlir::func::FuncOp funcOp) {
 mlir::OwningOpRef<mlir::ModuleOp>
 bindModuleValues(mlir::ModuleOp module, llvm::ArrayRef<double> f64_args,
                  const std::map<int64_t, std::vector<double>> &samples) {
-  auto owning = mlir::OwningOpRef<mlir::ModuleOp>(module.clone());
-  auto funcOp = mainFunction(*owning);
+  auto funcOp = mainFunction(module);
   if (!funcOp || funcOp.isExternal())
     throw std::runtime_error("with_values: no 'main' func in module");
   mlir::Block &entryBlock = funcOp.getBody().front();
@@ -342,8 +343,12 @@ bindModuleValues(mlir::ModuleOp module, llvm::ArrayRef<double> f64_args,
     throw std::invalid_argument(
         "with_values: main takes other arguments than one f64 or one "
         "waveform's samples per value");
+  // Seed the clone's value mapping so the cloned entry uses the bound values
+  // directly. Move their defining operations into that entry after cloning.
+  mlir::Block constants;
+  mlir::IRMapping mapping;
   mlir::OpBuilder builder(module.getContext());
-  builder.setInsertionPointToStart(&entryBlock);
+  builder.setInsertionPointToEnd(&constants);
   for (auto [index, arg, value] :
        llvm::enumerate(entryBlock.getArguments(), f64_args)) {
     if (mlir::isa<pulse::WaveformType>(arg.getType())) {
@@ -356,13 +361,31 @@ bindModuleValues(mlir::ModuleOp module, llvm::ArrayRef<double> f64_args,
       auto made = pulse::CustomSamplesOp::create(
           builder, funcOp.getLoc(), arg.getType(),
           builder.getArrayAttr(numbers), mlir::DenseI64ArrayAttr());
-      arg.replaceAllUsesWith(made.getResult());
+      mapping.map(arg, made.getResult());
       continue;
     }
-    arg.replaceAllUsesWith(mlir::arith::ConstantFloatOp::create(
-        builder, funcOp.getLoc(), builder.getF64Type(), llvm::APFloat(value)));
+    auto literal = mlir::arith::ConstantFloatOp::create(
+        builder, funcOp.getLoc(), mlir::cast<mlir::FloatType>(arg.getType()),
+        llvm::APFloat(value));
+    mapping.map(arg, literal.getResult());
   }
-  dropModuleArguments(funcOp);
+  auto owning = mlir::OwningOpRef<mlir::ModuleOp>(
+      mlir::cast<mlir::ModuleOp>(module->clone(mapping)));
+  auto bound =
+      mlir::cast<mlir::func::FuncOp>(mapping.lookup(funcOp.getOperation()));
+  // Binding through replaceAllUsesWith reverses the original use order.
+  // Keep that order for bytecode which serializes use-list permutations.
+  for (mlir::Operation &operation : constants) {
+    mlir::Value value = operation.getResult(0);
+    if (!value.hasNUsesOrMore(2))
+      continue;
+    llvm::SmallVector<unsigned, 32> indices(value.getNumUses());
+    std::iota(indices.rbegin(), indices.rend(), 0U);
+    value.shuffleUseList(indices);
+  }
+  auto &operations = bound.getBody().front().getOperations();
+  operations.splice(operations.begin(), constants.getOperations());
+  dropModuleArguments(bound);
   return owning;
 }
 
