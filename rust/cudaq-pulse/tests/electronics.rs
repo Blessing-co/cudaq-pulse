@@ -649,12 +649,21 @@ fn shared_discriminator_uses_the_slowest_connected_input_for_each_sequencer() {
                 name: "far.probe".into(),
                 sequencer: far_sequencer.clone(),
                 dacs: vec![Rc::new((*near_probe.dacs[0]).clone())],
+                memory: Rc::new(Memory {
+                    name: "far.memory".into(),
+                    ..(*near_probe.memory).clone()
+                }),
+                tones: Rc::new(Tones {
+                    name: "far.tones".into(),
+                    ..(*near_probe.tones).clone()
+                }),
                 ..near_probe.as_ref().clone()
             });
             let far = Rc::new(Input {
                 name: "far".into(),
                 sequencer: far_sequencer,
                 adc: Rc::new((*default_input.adc).clone()),
+                tones: far_probe.tones.clone(),
                 ..(*near).clone()
             });
             let mut parts = Parts::default();
