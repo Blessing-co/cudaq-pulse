@@ -361,13 +361,27 @@ fn named_components_derive_and_replace_shared_parts() {
     assert_eq!(probe.tones.count, 12);
     assert_eq!(model.probe.tones.count, 8);
     assert!(matches!(parts.get("probe.tones"), Some(Part::Tones(_))));
-    assert!(replace(&parts, &selected, model.probe.clone()).is_err());
 
     let mut lab = Parts::default();
+    let wrong_part = model.probe.clone();
     lab.add_component("cabinet", &Cabinet { racks: [model] });
     assert_eq!(
         lab.name_of(&selected).as_deref(),
         Some("cabinet.racks[0].probe.tones")
+    );
+    let error = replace(&lab, &selected, wrong_part.clone()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "cabinet.racks[0].probe.tones is a Tones; a swap must be one too, got an Output"
+    );
+
+    let mut root = Parts::default();
+    root.insert("", selected.clone());
+    assert_eq!(
+        replace(&root, &selected, wrong_part)
+            .unwrap_err()
+            .to_string(),
+        "Tones is a Tones; a swap must be one too, got an Output"
     );
 }
 
@@ -604,6 +618,114 @@ fn component_swaps_preserve_aliases_and_refuse_dangling_parts_like_python() {
             overlap.to_string(),
             "the selector picked first and first.fine_delay, a part inside it; replace the one, or the other inside the part given for the one"
         );
+    }
+}
+
+#[test]
+fn shared_discriminator_uses_the_slowest_connected_input_for_each_sequencer() {
+    use cudaq_pulse::electronics::Parts;
+
+    for near_first in [true, false] {
+        for near_connected in [true, false] {
+            let rack = rack();
+            let drive = rack.lines[0].output().unwrap();
+            let near_probe = Rc::new(Output {
+                fine_delay: None,
+                ..(**rack.lines[1].output().unwrap()).clone()
+            });
+            let default_input = rack.lines[2].input().unwrap();
+            let near = Rc::new(Input {
+                adc: Rc::new(Adc {
+                    pipeline_ns: if near_connected { 60.0 } else { 1_000.0 },
+                    ..(*default_input.adc).clone()
+                }),
+                ..(**default_input).clone()
+            });
+            let far_sequencer = Rc::new(Sequencer {
+                name: "far.sequencer".into(),
+                ..(*near.sequencer).clone()
+            });
+            let far_probe = Rc::new(Output {
+                name: "far.probe".into(),
+                sequencer: far_sequencer.clone(),
+                dacs: vec![Rc::new((*near_probe.dacs[0]).clone())],
+                ..(**near_probe).clone()
+            });
+            let far = Rc::new(Input {
+                name: "far".into(),
+                sequencer: far_sequencer,
+                adc: Rc::new((*default_input.adc).clone()),
+                ..(*near).clone()
+            });
+            let mut parts = Parts::default();
+            parts.insert("drive", drive.clone());
+            parts.insert("near_probe", near_probe.clone());
+            parts.insert("far_probe", far_probe.clone());
+            let inputs = if near_first {
+                [("near", near.clone()), ("far", far.clone())]
+            } else {
+                [("far", far.clone()), ("near", near.clone())]
+            };
+            for (name, input) in inputs {
+                parts.insert(name, input);
+            }
+
+            let mut lines = vec![
+                rack.lines[0].clone(),
+                Line::Probe {
+                    output: far_probe,
+                    element: 1,
+                    stages: vec![],
+                },
+                Line::Return {
+                    input: far,
+                    element: 1,
+                    stages: vec![Stage::cable(200.0, 0.0)],
+                },
+            ];
+            if near_connected {
+                lines.extend([
+                    Line::Probe {
+                        output: near_probe,
+                        element: 0,
+                        stages: vec![Stage::cable(8.0, 0.0)],
+                    },
+                    Line::Return {
+                        input: near.clone(),
+                        element: 0,
+                        stages: vec![Stage::cable(16.0, 0.0)],
+                    },
+                ]);
+            }
+            let wire = Rc::new(Wire {
+                source: near.discriminator.clone().into(),
+                ..rack.wires[0].clone()
+            });
+            let system = System::from_parts(parts, lines, vec![wire]).unwrap();
+            let mut feedback: Vec<_> = system.control_system().as_dict()["controllers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|controller| {
+                    let local = controller["feedback_latency_cycles"].as_u64()?;
+                    let peer = controller["peer_latency_cycles"]["0"].as_u64().unwrap();
+                    Some((local, peer))
+                })
+                .collect();
+            feedback.sort_unstable();
+            if near_connected {
+                assert_eq!(feedback, [(112, 93), (200, 5)]);
+            } else {
+                assert_eq!(feedback, [(200, 5)]);
+            }
+            let error = system
+                .with_measured([(MeasurementPoint::Wire(0), 405.0)])
+                .unwrap_err();
+            assert!(
+                error.to_string().contains("below the 410 ns its parts take"),
+                "{error}"
+            );
+        }
     }
 }
 

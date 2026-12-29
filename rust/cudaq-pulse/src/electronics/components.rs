@@ -474,7 +474,22 @@ impl CopyParts {
             .ok_or("the selected part is outside this component")?
             .clone();
         if std::mem::discriminant(selected) != std::mem::discriminant(&replacement) {
-            return Err("a replacement must have the same kind as its selected part".into());
+            let kind = selected.kind();
+            let address = if selected_name.is_empty() {
+                kind
+            } else {
+                selected_name.as_str()
+            };
+            let replacement = replacement.kind();
+            let article = if replacement.starts_with(['A', 'E', 'I', 'O', 'U']) {
+                "an"
+            } else {
+                "a"
+            };
+            return Err(format!(
+                "{address} is a {kind}; a swap must be one too, got {article} {replacement}"
+            )
+            .into());
         }
         let mut before = Parts::default();
         before.insert(selected_name.clone(), selected.clone());

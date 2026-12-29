@@ -41,14 +41,22 @@ pub(crate) fn update_buses(data: &Value) -> Result<Value, InvalidField> {
         bus.extend(as_record(item, defaults, &item_path)?.clone());
         let mut empty = true;
         for role in ["drive_lines", "readout_lines"] {
-            let lines = bus[role]
-                .as_array()
-                .ok_or_else(|| invalid(path, "bus lines must be a list of carrier indices"))?;
+            let lines = bus[role].as_array().ok_or_else(|| {
+                invalid(
+                    format!("{item_path}.{role}"),
+                    "bus lines must be a list of carrier indices",
+                )
+            })?;
             empty &= lines.is_empty();
             let mut local = BTreeSet::new();
-            for line in lines {
+            for (position, line) in lines.iter().enumerate() {
                 let carrier = line.as_u64().ok_or_else(|| {
-                    invalid(path, "a bus carrier index must be a nonnegative integer")
+                    let message = if line.is_i64() {
+                        "a bus carrier index must be a nonnegative integer"
+                    } else {
+                        "a bus carrier index must be an integer"
+                    };
+                    invalid(format!("{item_path}.{role}[{position}]"), message)
                 })?;
                 if !local.insert(carrier) {
                     return Err(invalid(path, "the bus lists a carrier twice"));
@@ -61,11 +69,14 @@ pub(crate) fn update_buses(data: &Value) -> Result<Value, InvalidField> {
         if empty {
             return Err(invalid(path, "the bus lists no lines"));
         }
-        if !positive_count(&bus["cycles_per_update"]) {
-            return Err(invalid(
-                path,
-                "cycles_per_update must be a positive integer",
-            ));
+        let cycles = &bus["cycles_per_update"];
+        if !positive_count(cycles) {
+            let message = if cycles.is_i64() {
+                "cycles_per_update must be a positive integer"
+            } else {
+                "cycles_per_update must be an integer"
+            };
+            return Err(invalid(format!("{item_path}.cycles_per_update"), message));
         }
         buses.push(Value::Object(bus));
     }

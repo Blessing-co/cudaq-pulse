@@ -207,7 +207,7 @@ impl Scheduled {
             duration_cycles,
         )?;
         let loops = placement.loop_rows(&lines)?;
-        let detectors = summarize_detectors(self.target(), &lines)?;
+        let detectors = summarize_detectors(self.target(), &lines, &placement.lines)?;
         let sliding = segments
             && !self.module.classical_declarations()?.is_empty()
             && self.module.has_sliding_lane_timing()?;
@@ -275,6 +275,25 @@ impl PulseTotals {
         self.busy = self.busy.checked_add(busy).ok_or(OVERFLOW)?;
         Ok(())
     }
+
+    fn prefer_busier(&mut self, other: Self) {
+        if other.busy > self.busy {
+            *self = other;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct LineTotals {
+    pulses: PulseTotals,
+    readouts: PulseTotals,
+}
+
+impl LineTotals {
+    fn add(&mut self, other: Self, trips: i64) -> Result<(), Error> {
+        self.pulses.add(other.pulses, trips)?;
+        self.readouts.add(other.readouts, trips)
+    }
 }
 
 #[derive(Debug)]
@@ -290,12 +309,12 @@ struct LoopUsage {
     parent: Option<usize>,
     start: Option<i64>,
     timing: BTreeMap<usize, LoopLine>,
-    lines: BTreeMap<usize, PulseTotals>,
+    lines: BTreeMap<usize, LineTotals>,
 }
 
 #[derive(Default)]
 struct Placement {
-    lines: BTreeMap<usize, PulseTotals>,
+    lines: BTreeMap<usize, LineTotals>,
     loops: Vec<LoopUsage>,
     events: usize,
 }
@@ -312,8 +331,8 @@ impl Placement {
         tree: &SiteTree,
         range: Range<usize>,
         parents: &mut Vec<usize>,
-    ) -> Result<(BTreeMap<usize, PulseTotals>, usize), Error> {
-        let mut lines = BTreeMap::<usize, PulseTotals>::new();
+    ) -> Result<(BTreeMap<usize, LineTotals>, usize), Error> {
+        let mut lines = BTreeMap::<usize, LineTotals>::new();
         let mut events = 0_usize;
         let mut index = range.start;
         while index < range.end {
@@ -349,9 +368,10 @@ impl Placement {
                     let (other, else_events) = self.walk(tree, else_arm.clone(), parents)?;
                     for (line, took) in other {
                         let best = arms.entry(line).or_default();
-                        if took.busy > best.busy {
-                            *best = took;
-                        }
+                        // A probe can make one arm busier on the line while
+                        // the other arm holds its detector for longer.
+                        best.pulses.prefer_busier(took.pulses);
+                        best.readouts.prefer_busier(took.readouts);
                     }
                     for (line, took) in arms {
                         lines.entry(line).or_default().add(took, 1)?;
@@ -362,21 +382,20 @@ impl Placement {
                         .saturating_add(1);
                 }
                 SiteKind::Timed => {
-                    match site.operation.as_str() {
-                        "drive" | "readout" | "wait" => {
-                            let (line, duration) = self.time_line(site, parents)?;
-                            if site.operation != "wait" {
-                                lines.entry(line).or_default().add(
-                                    PulseTotals {
-                                        count: 1,
-                                        busy: duration,
-                                    },
-                                    1,
-                                )?;
+                    let operation = site.operation.as_str();
+                    if matches!(operation, "drive" | "readout" | "probe" | "wait") {
+                        let (line, duration) = self.time_line(site, parents)?;
+                        if operation != "wait" {
+                            let totals = lines.entry(line).or_default();
+                            let pulse = PulseTotals {
+                                count: 1,
+                                busy: duration,
+                            };
+                            totals.pulses.add(pulse, 1)?;
+                            if operation == "readout" {
+                                totals.readouts.add(pulse, 1)?;
                             }
                         }
-                        // Probe waveforms contribute to storage through Detail.
-                        _ => {}
                     }
                     events = events.saturating_add(1);
                 }
@@ -450,7 +469,10 @@ impl Placement {
                     .collect(),
                 line_busy_cycles: lines
                     .iter()
-                    .map(|line| row.lines.get(&line.line).map_or(0, |usage| usage.busy))
+                    .map(|line| {
+                        let usage = row.lines.get(&line.line).copied().unwrap_or_default();
+                        usage.pulses.busy
+                    })
                     .collect(),
                 line_ends_round: lines
                     .iter()
@@ -467,7 +489,7 @@ impl Placement {
 
 fn summarize_lines(
     tree: &SiteTree,
-    totals: &BTreeMap<usize, PulseTotals>,
+    totals: &BTreeMap<usize, LineTotals>,
     detail: &Detail,
     target: &Target,
     duration_cycles: i64,
@@ -489,7 +511,7 @@ fn summarize_lines(
             return Err(UNSUPPORTED);
         }
         let controller = line_controller(control, &entry.role, qudit);
-        let usage = totals.get(&index).copied().unwrap_or_default();
+        let usage = totals.get(&index).copied().unwrap_or_default().pulses;
         let (tones, waveform_samples) =
             line_waveform_usage(detail, &pulses[index], control, controller)?;
         lines.push(LineUsage {
@@ -508,7 +530,11 @@ fn summarize_lines(
     Ok(lines)
 }
 
-fn summarize_detectors(target: &Target, lines: &[LineUsage]) -> Result<Vec<DetectorUsage>, Error> {
+fn summarize_detectors(
+    target: &Target,
+    lines: &[LineUsage],
+    totals: &BTreeMap<usize, LineTotals>,
+) -> Result<Vec<DetectorUsage>, Error> {
     let control = target.export_control_system();
     let mut rows = Vec::new();
     for (controller, config) in control["controllers"]
@@ -529,13 +555,8 @@ fn summarize_detectors(target: &Target, lines: &[LineUsage]) -> Result<Vec<Detec
             .filter(|line| line.role == LineRole::Readout && line.controller == Some(controller))
         {
             if let Some(&detector) = assignments.get(&line.qudit) {
-                detectors.entry(detector).or_default().add(
-                    PulseTotals {
-                        count: line.pulses,
-                        busy: line.busy_cycles,
-                    },
-                    1,
-                )?;
+                let usage = totals.get(&line.line).copied().unwrap_or_default();
+                detectors.entry(detector).or_default().add(usage.readouts, 1)?;
             }
         }
         for (detector, usage) in detectors {
