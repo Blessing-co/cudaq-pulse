@@ -77,3 +77,25 @@ workload sources. Verification replayed all 23 GPU lowering intervals byte
 for byte and checked the five CPU exports against their captured operator
 programs. All 28 LLVM dialect modules translated to LLVM IR. The capture
 does not measure GPU time or occupancy.
+
+## Replay an interval on a GPU
+
+On Linux, build this branch against a CUDA toolkit and a cuDensityMat
+prefix containing the shared library and matching `cudensitymat.h`.
+For a CUDA 13 build, from the source checkout:
+
+```sh
+uv sync --locked
+cmake --preset gpu -DCUDAQ_PULSE_CUDA13_ROOT="/path/to/cuda;/path/to/cudensitymat"
+cmake --build --preset gpu --target pulse
+
+CUDAQ_PULSE_CUDA=13 PYTHONPATH=build/gpu/python .venv/bin/python \
+  benchmarks/simulation/workload_inputs/replay.py \
+  workload-inputs/surface17-pair/01/runtime-llvm.mlir
+```
+
+Use `CUDAQ_PULSE_CUDA12_ROOT` and `CUDAQ_PULSE_CUDA=12` for CUDA 12. Pass
+any archived `runtime-llvm.mlir` with its adjacent `initial-state.bin` and
+`operator-program.json`. The runner loads the captured state batch and
+invokes the interval through the built Pulse GPU runtime. The exports and
+runner inputs were checked offline. GPU execution remains to be verified.
