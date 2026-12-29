@@ -8,7 +8,7 @@ use serde_json::Value;
 use super::{
     Amplifier, Calibration, Coupling, DispersiveReadout, Drive, Frequency, MeasurementCalibration,
     ModelKind, PhysicalQudit, QuantumSystem, QuditHandle, ReadoutChi, ReadoutCrosstalk, Register,
-    ResidualZZ, SystemModel, reader::READOUT_FIELDS,
+    ResidualZZ, SystemModel,
 };
 use crate::formatting::{PythonFloat, PythonOption, PythonString, PythonTuple};
 
@@ -209,10 +209,18 @@ impl Display for DispersiveReadout {
             separator = ", ";
         }
         let fields = self.fields();
-        for &name in READOUT_FIELDS {
-            if matches!(name, "kind" | "frequency_hz") {
-                continue;
-            }
+        for name in [
+            "dispersive_shift_hz",
+            "linewidth_hz",
+            "efficiency",
+            "confusion",
+            "depletion_ns",
+            "phase_rad",
+            "delay_ns",
+            "loss_db",
+            "amplifiers",
+            "photons_at_unit_amplitude",
+        ] {
             let Some(value) = fields.get(name).filter(|value| !value.is_null()) else {
                 continue;
             };
