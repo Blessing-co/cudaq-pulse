@@ -88,8 +88,10 @@ jobs:
         working-directory: rust
         run: |
           set -euo pipefail
+          report="$GITHUB_WORKSPACE/p7-report"
+          mkdir -p "$report"
           cargo fmt --all --check
-          cargo test --locked --doc -p cudaq-pulse 2>&1 | tee "$RUNNER_TEMP/rustdoc.log"
+          cargo test --locked --doc -p cudaq-pulse 2>&1 | tee "$report/rustdoc.log"
           probe=cudaq-pulse/examples/p7_diagnostic_probe.rs
           test ! -e "$probe"
           trap 'rm -f "$probe"' EXIT
@@ -103,17 +105,33 @@ jobs:
           cargo check --locked -p cudaq-pulse --example p7_diagnostic_probe
           cp "$RUNNER_TEMP/comparison.rs" "$probe"
           if cargo check --locked -p cudaq-pulse --example p7_diagnostic_probe \
-            --message-format=json > "$RUNNER_TEMP/measurement-diagnostic.jsonl"; then
+            --message-format=json > "$report/measurement-diagnostic.jsonl"; then
             echo 'Comparing a measurement to an integer unexpectedly compiled'
             exit 1
           fi
-          jq -e -s 'any(.[]; .message.code.code? == "E0369" and
-            (.message.spans | any(.is_primary and .text[0].text == "    if measured == 1 {")))' \
-            "$RUNNER_TEMP/measurement-diagnostic.jsonl"
+          python3 - "$report/measurement-diagnostic.jsonl" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          diagnostics = [
+              record["message"]
+              for line in Path(sys.argv[1]).read_text().splitlines()
+              if (record := json.loads(line)).get("reason") == "compiler-message"
+              and record["message"]["level"] == "error"
+          ]
+          assert len(diagnostics) == 1, diagnostics
+          error = diagnostics[0]
+          print(error["rendered"])
+          assert error["code"]["code"] == "E0369"
+          assert any(
+              span["is_primary"] and span["text"][0]["text"].strip() == "if measured == 1 {"
+              for span in error["spans"]
+          )
+          PY
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rust-p7-rustdoc
-          path: |
-            ${{ runner.temp }}/rustdoc.log
-            ${{ runner.temp }}/measurement-diagnostic.jsonl
+          path: p7-report/
+          if-no-files-found: error
