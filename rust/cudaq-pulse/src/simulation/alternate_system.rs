@@ -4,7 +4,7 @@
 use super::{CpuProgramOptions, ensemble::invalid};
 use crate::{
     Error, Target,
-    system::{QuantumSystem, ResidualZZ},
+    system::{NeutralAtomModel, QuantumSystem, ResidualZZ},
 };
 
 pub(super) fn target(
@@ -50,14 +50,17 @@ pub(super) fn model_terms(
             "the alternate quantum system has no simulation model",
         ));
     }
-    if explicit.residual_zz.is_empty() && system.model().neutral_atom().is_some() {
-        residual_zz.extend(neutral_atom_interactions(system, modes, levels)?);
+    if explicit.residual_zz.is_empty()
+        && let Some(model) = system.model().neutral_atom()
+    {
+        residual_zz.extend(neutral_atom_interactions(system, model, modes, levels)?);
     }
     Ok(())
 }
 
 fn neutral_atom_interactions(
     system: &QuantumSystem,
+    model: NeutralAtomModel,
     modes: &[i64],
     levels: &[i64],
 ) -> Result<Vec<ResidualZZ>, Error> {
@@ -67,7 +70,6 @@ fn neutral_atom_interactions(
     if modes.len() < 2 {
         return Ok(Vec::new());
     }
-    let model = system.model().neutral_atom().expect("a neutral atom model");
     let positions: Vec<_> = modes
         .iter()
         .map(|&carrier| {

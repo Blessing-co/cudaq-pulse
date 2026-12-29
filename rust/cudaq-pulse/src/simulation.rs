@@ -66,7 +66,6 @@ pub(crate) use pair_control::PreparedPairControls;
 pub use qubit_gate::{QubitGateMetrics, qubit_gate_metrics};
 pub(crate) use readout_model::SystemReadout;
 pub use two_qubit_gate::{TwoQubitGateMetrics, two_qubit_gate_metrics};
-pub(crate) use two_qubit_gate::{conjugate, multiply};
 
 /// A complex-valued element of a density matrix or operator.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -97,6 +96,29 @@ impl From<sys::cqp_complex_f64> for Complex64 {
     fn from(value: sys::cqp_complex_f64) -> Self {
         Self::new(value.real, value.imaginary)
     }
+}
+
+#[inline]
+fn add(left: Complex64, right: Complex64) -> Complex64 {
+    Complex64::new(left.real + right.real, left.imaginary + right.imaginary)
+}
+
+#[inline]
+fn scale(value: Complex64, factor: f64) -> Complex64 {
+    Complex64::new(value.real * factor, value.imaginary * factor)
+}
+
+#[inline]
+pub(crate) fn conjugate(value: Complex64) -> Complex64 {
+    Complex64::new(value.real, -value.imaginary)
+}
+
+#[inline]
+pub(crate) fn multiply(left: Complex64, right: Complex64) -> Complex64 {
+    Complex64::new(
+        left.real * right.real - left.imaginary * right.imaginary,
+        left.real * right.imaginary + left.imaginary * right.real,
+    )
 }
 
 /// One interval with constant or sampled drive amplitudes.

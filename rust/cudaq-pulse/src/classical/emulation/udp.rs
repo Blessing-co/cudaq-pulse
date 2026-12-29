@@ -5,6 +5,7 @@ use std::{
     fmt,
     io::ErrorKind,
     net::{Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket},
+    ops::RangeInclusive,
     time::{Duration, Instant},
 };
 
@@ -16,8 +17,9 @@ use crate::{
     wire::{HEADER_BYTES, Response, Schema},
 };
 
-const TIMING_TAG: u32 = 0x4355_5154;
-const TIMING_BYTES: usize = 12;
+const SLOT_BYTES: RangeInclusive<usize> = HEADER_BYTES..=65_536;
+const TIMING_TAG: [u8; 4] = 0x4355_5154u32.to_le_bytes();
+const TIMING_BYTES: usize = TIMING_TAG.len() + size_of::<u64>();
 
 mod server;
 
@@ -41,7 +43,7 @@ impl UdpChannel {
         slot_bytes: usize,
         timeout: Duration,
     ) -> Result<Self, Error> {
-        if !(HEADER_BYTES..=65_536).contains(&slot_bytes) || timeout.is_zero() {
+        if !SLOT_BYTES.contains(&slot_bytes) || timeout.is_zero() {
             return Err(Error::InvalidWireInput(
                 "UDP needs a packet-sized slot and a positive timeout",
             ));
@@ -130,13 +132,13 @@ fn packet_reply(data: &[u8], round_trip_ns: f64) -> Result<ChannelReply, Error> 
     let end = HEADER_BYTES + response.payload.len();
     // The Python UDP service appends a timing record. Hardware services
     // can pad the answer to a whole wire slot and report no server time.
-    let service_ns = match data.get(end..end + TIMING_BYTES) {
-        Some(timing) if timing[..4] == TIMING_TAG.to_le_bytes() => u64::from_le_bytes(
-            timing[4..]
-                .try_into()
-                .expect("the timing record has fixed width"),
-        ) as f64,
-        _ => round_trip_ns,
+    let service_ns = if let Some((tag, timing)) = data[end..].split_first_chunk::<4>()
+        && *tag == TIMING_TAG
+        && let Some(nanos) = timing.first_chunk::<8>()
+    {
+        u64::from_le_bytes(*nanos) as f64
+    } else {
+        round_trip_ns
     };
     Ok(ChannelReply {
         bytes: data[..end].to_vec(),
@@ -177,10 +179,16 @@ mod tests {
         assert_eq!(measured.service_ns, 1000.0);
 
         let start = expected.len();
-        answer[start..start + 4].copy_from_slice(&TIMING_TAG.to_le_bytes());
-        answer[start + 4..start + 12].copy_from_slice(&25u64.to_le_bytes());
+        let tag_end = start + TIMING_TAG.len();
+        let end = start + TIMING_BYTES;
+        answer[start..tag_end].copy_from_slice(&TIMING_TAG);
+        answer[tag_end..end].copy_from_slice(&25u64.to_le_bytes());
         let timed = packet_reply(&answer, 1000.0).unwrap();
         assert_eq!(timed.bytes, expected);
         assert_eq!(timed.service_ns, 25.0);
+
+        let truncated = packet_reply(&answer[..end - 1], 1000.0).unwrap();
+        assert_eq!(truncated.bytes, expected);
+        assert_eq!(truncated.service_ns, 1000.0);
     }
 }

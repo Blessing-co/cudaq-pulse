@@ -4,13 +4,13 @@
 use std::{array, cell::OnceCell, collections::BTreeMap, ops::Deref};
 
 use super::{
-    Complex64, SimOptions, SimulationResult, TwoQubitGateMetrics,
+    Complex64, SimOptions, SimulationResult, TwoQubitGateMetrics, conjugate,
     coupling_operator::OperatorTiming,
     ensemble::{simulate_resolved, sweep_offset, sweep_rows},
-    gate_reference_turns,
+    gate_reference_turns, multiply,
     qubit_gate::inner,
     simulate,
-    two_qubit_gate::{computational_map, conjugate, multiply, pauli_probability, pauli_transfer},
+    two_qubit_gate::{computational_map, pauli_probability, pauli_transfer},
 };
 use crate::{Argument, CompileError, CompiledKernel, Error, Gate, Scheduled};
 

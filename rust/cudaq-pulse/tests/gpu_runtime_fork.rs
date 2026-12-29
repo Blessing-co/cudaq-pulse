@@ -51,10 +51,7 @@ fn main() {
         library: Some(&library),
         ..GpuRuntimeOptions::default()
     };
-    let oracle: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../tests/parity/fixtures/frontend_diagnostics.json"
-    ))
-    .unwrap();
+    let oracle = mock::diagnostic_fixture();
     let expected = &oracle["gpu_after_fork"];
 
     run_child(|| assert_eq!(GpuRuntime::load_with(&options).unwrap().device_count(), 1));
@@ -66,13 +63,7 @@ fn main() {
         assert!(matches!(error, GpuRuntimeError::DeviceUnavailable(_)));
         assert_eq!(expected["kind"], "GpuDeviceUnavailableError");
         assert_eq!(error.to_string(), expected["exact_message"]);
-        assert!(error.location().is_none() && expected["location"].is_null());
-        assert_eq!(
-            error.problems().count(),
-            expected["problems"].as_array().unwrap().len()
-        );
-        assert!(std::error::Error::source(&error).is_some_and(|cause| cause.is::<Error>()));
-        assert!(error.error_code().is_none() && expected["code"].is_null());
+        mock::assert_gpu_metadata(&error, expected);
 
         for name in [c"cudm_runtime_version", c"cqp_mock_gpu_missing"] {
             let error = library.symbol(name).unwrap_err();

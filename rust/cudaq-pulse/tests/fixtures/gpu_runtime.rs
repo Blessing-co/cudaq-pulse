@@ -8,6 +8,26 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use cudaq_pulse::{Error, gpu::GpuRuntimeError};
+
+pub(crate) fn diagnostic_fixture() -> serde_json::Value {
+    serde_json::from_str(include_str!(
+        "../../../../tests/parity/fixtures/frontend_diagnostics.json"
+    ))
+    .unwrap()
+}
+
+pub(crate) fn assert_gpu_metadata(error: &GpuRuntimeError, expected: &serde_json::Value) {
+    assert!(std::error::Error::source(error).is_some_and(|cause| cause.is::<Error>()));
+    assert!(error.error_code().is_none() && expected["code"].is_null());
+    assert!(error.location().is_none() && expected["location"].is_null());
+    let problems: Vec<_> = error
+        .problems()
+        .map(|problem| serde_json::json!({"message": problem.message, "fix": problem.fix}))
+        .collect();
+    assert_eq!(serde_json::json!(problems), expected["problems"]);
+}
+
 pub(crate) struct FixtureDirectory(pub(crate) PathBuf);
 
 impl FixtureDirectory {

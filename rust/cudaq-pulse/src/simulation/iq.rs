@@ -9,7 +9,10 @@ use crate::{
     system::{Frequency, PhysicalQudit, pair_text},
 };
 
-use super::{Complex64, CpuProgramOptions, Measurement, SimulationResult, ensemble::Sampler};
+use super::{
+    Complex64, CpuProgramOptions, Measurement, SimulationResult, add, conjugate, ensemble::Sampler,
+    multiply, scale,
+};
 
 mod callback;
 mod receiver;
@@ -696,11 +699,8 @@ fn weighted(samples: &[Complex64], weights: &[Complex64]) -> Complex64 {
     samples
         .iter()
         .zip(weights)
-        .fold(Complex64::default(), |sum, (&sample, weight)| {
-            add(
-                sum,
-                multiply(sample, Complex64::new(weight.real, -weight.imaginary)),
-            )
+        .fold(Complex64::default(), |sum, (&sample, &weight)| {
+            add(sum, multiply(sample, conjugate(weight)))
         })
 }
 
@@ -725,28 +725,13 @@ fn invalid(reason: &str) -> Error {
     Error::InvalidSimulationInput(reason.to_owned())
 }
 
-fn add(a: Complex64, b: Complex64) -> Complex64 {
-    Complex64::new(a.real + b.real, a.imaginary + b.imaginary)
-}
-
 fn sub(a: Complex64, b: Complex64) -> Complex64 {
     Complex64::new(a.real - b.real, a.imaginary - b.imaginary)
 }
 
-fn scale(a: Complex64, by: f64) -> Complex64 {
-    Complex64::new(a.real * by, a.imaginary * by)
-}
-
-fn multiply(a: Complex64, b: Complex64) -> Complex64 {
-    Complex64::new(
-        a.real * b.real - a.imaginary * b.imaginary,
-        a.real * b.imaginary + a.imaginary * b.real,
-    )
-}
-
 fn divide(a: Complex64, b: Complex64) -> Complex64 {
     scale(
-        multiply(a, Complex64::new(b.real, -b.imaginary)),
+        multiply(a, conjugate(b)),
         1.0 / (b.real * b.real + b.imaginary * b.imaginary),
     )
 }
