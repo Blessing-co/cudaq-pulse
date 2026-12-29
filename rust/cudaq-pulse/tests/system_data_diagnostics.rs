@@ -8,10 +8,33 @@ use std::{
     process::Command,
 };
 
-use cudaq_pulse::system::{QuantumSystem, SystemError};
+use cudaq_pulse::system::{Problem, ProblemKind, QuantumSystem, SystemError};
 use serde_json::{Value, json};
 
 const ORACLE: &str = include_str!("../../../tests/parity/fixtures/frontend_diagnostics.json");
+
+#[test]
+fn definition_error_summary_matches_python() {
+    let oracle: Value = serde_json::from_str(ORACLE).unwrap();
+    let expected = &oracle["system_definition_message"];
+    let problem = Problem {
+        path: "readout.gain".into(),
+        kind: ProblemKind::Invalid,
+        message: "expected a positive gain".into(),
+        value: None,
+        fix: Some("use a gain above zero".into()),
+    };
+    for (name, message, problems) in [
+        ("custom", "invalid readout settings", vec![problem.clone()]),
+        ("default", "", vec![problem.clone()]),
+        ("summary_only", "invalid readout settings", Vec::new()),
+    ] {
+        let error = SystemError::definition_with_message(message, problems.clone());
+        assert_eq!(error.to_string(), expected[name].as_str().unwrap());
+        assert_eq!(error.problems(), problems);
+        assert!(error.location().is_none());
+    }
+}
 
 #[test]
 fn system_data_type_matches_python() {
@@ -85,17 +108,39 @@ fn file_problem_locations_and_json_diagnostics_match_python() {
         let text = case["text"].as_str().unwrap();
         fs::write(&path, text).unwrap();
         let error = QuantumSystem::load(&path).err().unwrap();
+        let mut output = Vec::new();
+        let status = cudaq_pulse::doctor::run(
+            [
+                std::ffi::OsStr::new("--json"),
+                std::ffi::OsStr::new("--system"),
+                path.as_os_str(),
+            ],
+            &mut output,
+        )
+        .unwrap();
+        assert_eq!(status, 1, "{name}");
+        let doctor: Value = serde_json::from_slice(&output).unwrap();
+        let reported = doctor["problems"].as_array().unwrap();
+        fs::write(&path, "").unwrap();
         let expected = case["problems"].as_array().unwrap();
         let located = error.located_problems().collect::<Vec<_>>();
         assert_eq!(error.problems().len(), expected.len(), "{name}: {error}");
         assert_eq!(located.len(), expected.len(), "{name}: {error}");
+        assert_eq!(reported.len(), expected.len(), "{name}: {doctor}");
         assert_eq!(error.location(), located.first().copied(), "{name}");
         let count = expected.len();
         let noun = if count == 1 { "problem" } else { "problems" };
         let mut displayed = format!("{count} {noun} in quantum system file {}:", path.display());
-        for (found, oracle) in located.iter().zip(expected) {
+        for ((found, oracle), reported) in located.iter().zip(expected).zip(reported) {
             assert_eq!(found.file, path.as_path(), "{name}");
             assert_eq!(found.problem.path, oracle["path"], "{name}");
+            let expected_source = text.lines().nth(found.line - 1).unwrap_or("").trim();
+            assert_eq!(found.source, expected_source, "{name}");
+            assert_eq!(
+                reported["source"].as_str().unwrap_or(""),
+                expected_source,
+                "{name}"
+            );
             assert_eq!(
                 found.line,
                 oracle["line"].as_u64().unwrap() as usize,
@@ -108,6 +153,12 @@ fn file_problem_locations_and_json_diagnostics_match_python() {
             );
             if let Some(message) = oracle["message"].as_str() {
                 assert_eq!(found.problem.message, message, "{name}");
+            }
+            if let Some(value) = oracle.get("value") {
+                assert_eq!(found.problem.value.as_ref(), Some(value), "{name}");
+            }
+            if oracle["value_is_unset"] == true {
+                assert_eq!(found.problem.value, None, "{name}");
             }
             displayed.push_str(&format!(
                 "\n  {}:{}:{}: {}",
@@ -164,11 +215,7 @@ fn unconfigured_process_system_diagnostic_matches_python() {
         .err()
         .expect("no environment setting");
     assert!(matches!(error, SystemError::NoProcessSystem));
-    assert!(
-        error
-            .to_string()
-            .contains(expected["message"].as_str().unwrap())
-    );
+    assert_eq!(error.to_string(), expected["message"].as_str().unwrap());
     assert_eq!(error.location().is_none(), expected["location"].is_null());
     assert_eq!(
         error.problems().len(),
@@ -187,6 +234,12 @@ fn unknown_system_name_matches_python() {
         "UnknownQuantumSystemError"
     );
     assert!(matches!(&error, SystemError::UnknownSystem(name) if name == "transmon_17"));
+    let metadata = &expected["unknown_system_name"];
+    assert_eq!(error.location().is_none(), metadata["location"].is_null());
+    assert_eq!(
+        error.problems().len(),
+        metadata["problems"].as_array().unwrap().len()
+    );
     let text = error.to_string();
     assert!(text.starts_with(expected["unknown_system_name"]["message"].as_str().unwrap()));
     assert!(text.ends_with("atom_array, cat_chain, transmon_lattice, transmon_surface17"));

@@ -410,6 +410,12 @@ def test_generic_rust_parity_symbols_use_function_pointer_types(rust_parity_chec
             "rust_kind": "value",
             "rust_arg_types": ["_", "i64", "fn(f64) -> f64"],
         },
+        "fixed": {
+            **entry,
+            "rust": "pulse::HostFunction::fixed",
+            "rust_kind": "value",
+            "rust_arg_types": ["pulse::ClassicalFunction", "fn(i64) -> [bool; 4]"],
+        },
         "update": {
             **entry,
             "rust": "pulse::ParameterStore::update",
@@ -425,6 +431,9 @@ def test_generic_rust_parity_symbols_use_function_pointer_types(rust_parity_chec
     wait = "    let _: fn(_, pulse::Line<'static>, i64) -> _ = pulse::KernelBuilder::wait;"
     assert wait in output
     assert "    let _: fn(_, i64, fn(f64) -> f64) -> _ = pulse::KernelBuilder::custom;" in output
+    assert "    type Callback0 = fn(i64) -> [bool; 4];" in output
+    fixed = "    let _: fn(pulse::ClassicalFunction, Callback0) -> _ = pulse::HostFunction::fixed;"
+    assert fixed in output
     assert "    let _: fn(_, Vec<(String, f64)>, _) -> _ = pulse::ParameterStore::update;" in output
 
 
@@ -479,3 +488,28 @@ def test_rustdoc_backlinks_are_generated_and_required_at_parity(tmp_path, rust_p
     assert checker["check_rustdoc_links"](tmp_path, symbols) == []
     path.write_text(fragment.replace("#cudaq_pulse.Kernel", "#stale"))
     assert "out of date" in checker["check_rustdoc_links"](tmp_path, symbols)[0]
+
+
+def test_electronics_rustdoc_backlinks_follow_the_items(tmp_path, rust_parity_checker):
+    check = rust_parity_checker["check_rustdoc_links"]
+    facade = tmp_path / "rust/cudaq-pulse/src"
+    leaf = tmp_path / "rust/cudaq-pulse-electronics/src"
+    include = '#[doc = include_str!("python_links/electronics/Dac.md")]\n'
+    symbols = {
+        "cudaq_pulse.electronics": {"status": "done", "rust": "cudaq_pulse::electronics"},
+        "cudaq_pulse.electronics.DAC": {"status": "done", "rust": "cudaq_pulse::electronics::Dac"},
+    }
+
+    assert len(check(tmp_path, symbols, write=True)) == 2
+    assert (facade / "python_links/electronics.md").is_file()
+    fragment = leaf / "python_links/electronics/Dac.md"
+    assert fragment.is_file()
+
+    (facade / "lib.rs").write_text('#[doc = include_str!("python_links/electronics.md")]\n')
+    (facade / "electronics.rs").write_text(include)
+    assert str(fragment.relative_to(tmp_path)) in check(tmp_path, symbols)[0]
+
+    (facade / "electronics.rs").unlink()
+    (leaf / "lib.rs").write_text(include)
+    assert check(tmp_path, symbols) == []
+    assert check(tmp_path, symbols, write=True) == []

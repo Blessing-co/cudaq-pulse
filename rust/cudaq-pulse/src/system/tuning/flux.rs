@@ -20,6 +20,7 @@ pub struct FluxTuning {
 
 impl FluxTuning {
     /// Validate the circuit and its idle point between the two sweet spots.
+    #[doc = include_str!("../../python_links/system/tuning/FluxTuning/new.md")]
     pub fn new(
         ec_hz: f64,
         ej_max_hz: f64,

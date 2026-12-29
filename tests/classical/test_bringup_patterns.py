@@ -6,13 +6,17 @@ pattern."""
 
 from __future__ import annotations
 
+import json
 import math
+from pathlib import Path
 
 import cudaq_pulse as pulse
 import numpy as np
 import pytest
 from cudaq_pulse.classical import emulation, random_index
 from cudaq_pulse.quantum_systems import DispersiveReadout, PhysicalQudit
+
+from tests.parity.make_classical_declaration_options_golden import random_index_manifest
 
 PI_AMP = math.pi / 20
 
@@ -137,6 +141,30 @@ def test_a_random_source_is_marked_in_the_manifest_and_emulated_locally():
     assert run.late_fraction == 0.0
     with pytest.raises(ValueError, match="at least 2"):
         random_index(1)
+
+
+def test_a_timed_random_source_binds_its_ready_flag_and_index():
+    @pulse.kernel
+    def timed_rotation(q):
+        ready, index = gate.submit().result(timeout=80 * pulse.ns)
+        if ready:
+            if index == 1:
+                drive(get_drive_line(q), square(40, PI_AMP))
+
+    dev = _device()
+    lowered = pulse.compile(timed_rotation, quantum_system=dev).lower(dev.qudits[0])
+    run = emulation.emulate(lowered, shots_count=64, seed=29)
+    calls = [shot[0] for shot in run.calls]
+    assert {call.answer for call in calls} == {0, 1, 2, 3}
+    assert all(call.in_time and call.latency_ns == 20.0 for call in calls)
+
+
+def test_random_index_options_match_the_shared_manifest():
+    reference = Path(__file__).parents[1] / "parity" / "classical_declaration_options.json"
+    fixture = json.loads(reference.read_bytes())
+    system = pulse.QuantumSystem.from_dict(fixture["system"])
+    case = fixture["random_index"]
+    assert random_index_manifest(system, case["options"]) == case["manifest"]
 
 
 @pytest.mark.parametrize("depletion_ns", [0.0, 150.0, 300.0, 500.0])

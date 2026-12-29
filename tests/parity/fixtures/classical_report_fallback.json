@@ -1,0 +1,16 @@
+{
+  "function": "decide__1",
+  "dispatch_key": 1522877098,
+  "link": 0,
+  "iteration": [],
+  "submit_cycles": 40,
+  "submit_duration_cycles": 1,
+  "due_cycles": 441,
+  "taken_cycles": 441,
+  "first_use_cycles": 441,
+  "deadline_cycles": null,
+  "segment": 0,
+  "link_name": null,
+  "exposed_cycles": 168,
+  "controller": null
+}

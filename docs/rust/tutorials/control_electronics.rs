@@ -130,17 +130,10 @@ fn main() -> ExampleResult {
     docs_snippets::region("slower"); // docs:hide
     let slower = ControllerLimits {
         issue_cycles: 4,
+        min_pulse_cycles: 64,
         feedback_latency_cycles: 400,
         ..ControllerLimits::default()
     };
-    let minimum_cycles = 64;
-    for (kind, line, start, length) in play_steps(&program) {
-        if length < minimum_cycles {
-            println!(
-                "- line {line}: the {kind} at {start} lasts {length} cycles; minimum {minimum_cycles}"
-            );
-        }
-    }
     for violation in scheduled.check_limits(&slower)?.violations {
         println!("- {violation}");
     }

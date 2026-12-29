@@ -6,11 +6,19 @@
 import json
 from pathlib import Path
 
-from cudaq_pulse import Capability, Controller, ControlSystem, InvalidValueError, Link, Processor
+from cudaq_pulse import (
+    Capability,
+    Controller,
+    ControlSystem,
+    InvalidValueError,
+    Link,
+    Processor,
+    QuantumSystem,
+)
 from cudaq_pulse.controller import OpCycles, UpdateBus
 
 
-def main():
+def configuration_fixture():
     bus = UpdateBus(drive_lines=[1, 0], readout_lines=[1], cycles_per_update=4)
     processor = Processor(
         links=["zeta", 1],
@@ -66,9 +74,67 @@ def main():
             str(capability): controller.supports_capability(capability) for capability in Capability
         },
         "failures": failures,
+        "display": display_cases(control),
     }
+    return fixture
+
+
+def display_cases(configured):
+    multiple = {
+        "controllers": [
+            {
+                "clock_ghz": 2,
+                "waveform_memory": "shared",
+                "persistent_frames": True,
+                "drive_lines": [0],
+                "readout_lines": [0],
+                "peer_latency_cycles": {"1": 0},
+                "model": "drive's model",
+                "coupling_lines": [{"qudits": [0]}],
+            },
+            {
+                "clock_ghz": 1.0,
+                "drive_lines": [1],
+                "readout_lines": [1],
+                "supports": [],
+                "shot": {"overhead": 8.0, "programs_per_shot": 2},
+            },
+        ],
+        "links": {
+            "shared": {"fixed_ns": 8, "slots": 2, "controllers": [1, 0]},
+            "clock_link": {"feedback_ns": 1.2e-5, "per_controller": True},
+        },
+    }
+    document = json.loads(
+        (Path(__file__).with_name("systems") / "oscillator.system.json").read_text(encoding="utf-8")
+    )
+    tunings = json.loads(
+        Path(__file__).with_name("coupling_line_configuration.json").read_text(encoding="utf-8")
+    )["cases"]["declared"]["system"]["tunings"]
+    cases = {}
+    for name, record in (
+        ("default", {"controllers": [{}], "links": {"default": {}}}),
+        ("configured", configured.as_dict()),
+        ("multiple", multiple),
+    ):
+        setup = {"tunings": tunings} if name == "multiple" else {}
+        loaded = QuantumSystem.from_dict(
+            {**document, **setup, "control_system": record}
+        ).control_system
+        cases[name] = {
+            **setup,
+            "control": repr(loaded),
+            "controllers": [repr(controller) for controller in loaded.controllers],
+            "links": {key: repr(link) for key, link in loaded.links.items()},
+        }
+        if name != "configured":
+            cases[name]["record"] = record
+    return cases
+
+
+def main():
     Path(__file__).with_name("control_configuration.json").write_text(
-        json.dumps(fixture, allow_nan=False, indent=2) + "\n"
+        json.dumps(configuration_fixture(), allow_nan=False, indent=2) + "\n"
     )
 
 

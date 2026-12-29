@@ -233,8 +233,9 @@ std::vector<ProgramLine> readProgramLines(mlir::ModuleOp module) {
       return;
     auto place = op->getAttrOfType<mlir::IntegerAttr>("line");
     ProgramLine row{role, place ? place.getInt() : 0, {}};
+    // Drive lines can have additional operands for a broadcast output.
     const auto count =
-        role == ProgramLineRole::Coupling ? op->getNumOperands() : 1;
+        role == ProgramLineRole::Readout ? 1 : op->getNumOperands();
     row.qudits.reserve(count);
     for (unsigned index = 0; index < count; ++index) {
       auto qudit = op->getOperand(index).getDefiningOp<pulse::QuditAllocOp>();

@@ -53,6 +53,7 @@ fn registry_names_and_arguments_round_trip() -> Result<(), Box<dyn std::error::E
     let spec = "rust-registry-lab:fast:cal";
     let system = QuantumSystem::from_spec(spec)?;
     assert_eq!(system.name(), spec);
+    assert_eq!(system.source(), format!("quantum system {spec}"));
     assert_eq!(system.qudit(0).unwrap().frequency.compiler_hz(), 5.1e9);
     let mut reference = system.as_dict();
     assert_eq!(
@@ -62,6 +63,7 @@ fn registry_names_and_arguments_round_trip() -> Result<(), Box<dyn std::error::E
     reference["layout"] = json!([2, 0]);
     let reordered = QuantumSystem::from_dict(&reference)?;
     assert_eq!(reordered.layout(), &[2, 0]);
+    assert_eq!(reordered.source(), "data");
     assert_eq!(reordered.as_dict(), reference);
 
     for invalid in ["", "with:colon", " whitespace"] {
@@ -97,8 +99,12 @@ fn process_registry_uses_cached_factory() -> Result<(), Box<dyn std::error::Erro
         counted.fetch_add(1, Ordering::Relaxed);
         inline_system(5.0e9)
     })?;
-    assert_eq!(QuantumSystem::from_env()?.name(), SPEC);
-    assert_eq!(QuantumSystem::from_env()?.name(), SPEC);
+    let first = QuantumSystem::from_env()?;
+    let second = QuantumSystem::from_env()?;
+    assert_eq!(first.name(), SPEC);
+    assert_eq!(second.name(), SPEC);
+    assert_eq!(first.source(), format!("quantum system {SPEC}"));
+    assert!(std::ptr::eq(first.source(), second.source()));
     assert_eq!(calls.load(Ordering::Relaxed), 1);
 
     register_quantum_system(SPEC, |_| inline_system(5.2e9))?;

@@ -191,6 +191,9 @@ def fixture(shared_scale, rates=(0.5, 0.6, 0.7)):
     }
 
 
+def fixtures():
+    return [fixture(None), fixture(0.8), fixture(None, (0.5, 0.5, 0.7))]
+
+
 if __name__ == "__main__":
-    data = [fixture(None), fixture(0.8), fixture(None, (0.5, 0.5, 0.7))]
-    GOLDEN.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    GOLDEN.write_text(json.dumps(fixtures(), indent=2, allow_nan=False) + "\n", encoding="utf-8")

@@ -5,12 +5,10 @@ use super::DriftedSystem;
 use crate::{
     Error, Scheduled,
     simulation::{
-        CpuProgramOptions, IqAmplifier, IqCallbackModel, IqReceiver, IqRelaxation, IqResonator,
-        SimOptions, SimulationResult, simulate,
+        CpuProgramOptions, Dephasing, ReadoutMode, SimOptions, SimulationResult, SystemReceiver,
+        simulate,
     },
-    system::{
-        DispersiveReadout, Frequency, PhysicalQudit, derive_spectrum, target::linear_drive_scale,
-    },
+    system::{PhysicalQudit, derive_spectrum, target::linear_drive_scale},
 };
 
 impl DriftedSystem<'_> {
@@ -27,6 +25,22 @@ impl DriftedSystem<'_> {
     ) -> Result<SimulationResult, Error> {
         let base = &options.program;
         let couplings_changed = self.couplings != self.calibrated.couplings;
+        if couplings_changed
+            && self
+                .couplings
+                .iter()
+                .zip(&self.calibrated.couplings)
+                .any(|(truth, calibrated)| {
+                    truth != calibrated
+                        && self
+                            .calibrated
+                            .has_coupling_operator(calibrated.qudits[0], calibrated.qudits[1])
+                })
+        {
+            return Err(invalid(
+                "drift of a custom coupling operator's strength is unavailable",
+            ));
+        }
         let spectrum_changed = couplings_changed
             || self.changed(|left, right| {
                 left.frequency != right.frequency || left.anharmonicity_hz != right.anharmonicity_hz
@@ -35,7 +49,7 @@ impl DriftedSystem<'_> {
             let spectrum = derive_spectrum(
                 self.calibrated.model(),
                 &self.qudits,
-                &self.couplings,
+                self.calibrated.exchange_couplings(&self.couplings),
                 self.calibrated.dress,
             )
             .map_err(|error| invalid(error.to_string()))?;
@@ -57,11 +71,44 @@ impl DriftedSystem<'_> {
             |a, b| a.t1_us != b.t1_us,
             |qudit| decay(qudit, "T1", qudit.t1_us.as_f64()),
         )?;
-        let t2 = self.override_values(
-            base.t2_ns,
-            |a, b| a.t2_star_us != b.t2_star_us,
-            |qudit| decay(qudit, "T2*", qudit.t2_star_us.as_f64()),
-        )?;
+        let t2 = match options.dephasing {
+            Dephasing::Ramsey => self.override_values(
+                base.t2_ns,
+                |a, b| a.t2_star_us != b.t2_star_us,
+                |qudit| decay(qudit, "T2*", qudit.t2_star_us.as_f64()),
+            )?,
+            Dephasing::HahnEcho if base.t2_ns.is_empty() => {
+                let modes = if base.modes.is_empty() {
+                    schedule.simulation_carriers()?
+                } else {
+                    base.modes.to_vec()
+                };
+                if modes.iter().any(|carrier| {
+                    self.qudits
+                        .get(carrier)
+                        .zip(self.calibrated.qudits().get(carrier))
+                        .is_some_and(|(truth, calibrated)| {
+                            truth.t2_echo_us != calibrated.t2_echo_us
+                        })
+                }) {
+                    Some(self.carrier_values(|qudit| {
+                        if !modes.contains(&qudit.index) {
+                            return Ok(0.0);
+                        }
+                        if qudit.t2_echo_us.is_null() {
+                            return Err(invalid(format!(
+                                "qudit {} has no Hahn-echo T2 to dephase at",
+                                qudit.index
+                            )));
+                        }
+                        decay(qudit, "Hahn-echo T2", qudit.t2_echo_us.as_f64())
+                    })?)
+                } else {
+                    None
+                }
+            }
+            Dephasing::HahnEcho => None,
+        };
         let thermal = self.override_values(
             base.thermal_populations,
             |a, b| a.thermal_population != b.thermal_population,
@@ -77,8 +124,8 @@ impl DriftedSystem<'_> {
             },
         )?;
         let couplings = (base.couplings.is_empty() && couplings_changed).then(|| {
-            self.couplings
-                .iter()
+            self.calibrated
+                .exchange_couplings(&self.couplings)
                 .filter(|coupling| coupling.strength_hz.is_some())
                 .cloned()
                 .collect::<Vec<_>>()
@@ -99,15 +146,11 @@ impl DriftedSystem<'_> {
                 || !options.handlers.is_empty()
                 || !options.handlers_with_history.is_empty())
         {
-            receivers.extend(
-                self.qudits
-                    .values()
-                    .filter_map(SnapshotReceiver::from_qudit),
-            );
+            receivers.extend(self.qudits.values().filter_map(SystemReceiver::from_qudit));
         }
         let models: Vec<_> = receivers
             .iter()
-            .filter_map(|source| source.iq_model(&program))
+            .map(|source| source.iq_model(&program, options.readout == ReadoutMode::ModelWithDecay))
             .collect();
         let iq_callbacks = if options.iq_callbacks.is_empty() {
             models.as_slice()
@@ -160,65 +203,6 @@ impl DriftedSystem<'_> {
             values[id as usize] = read(qudit)?;
         }
         Ok(values)
-    }
-}
-
-struct SnapshotReceiver<'a> {
-    qudit: &'a PhysicalQudit,
-    readout: &'a DispersiveReadout,
-    amplifiers: Vec<IqAmplifier>,
-}
-
-impl<'a> SnapshotReceiver<'a> {
-    fn from_qudit(qudit: &'a PhysicalQudit) -> Option<Self> {
-        let readout = qudit.readout.as_ref()?;
-        let amplifiers = readout
-            .amplifiers()
-            .map(|stage| IqAmplifier {
-                gain_db: stage.gain_db,
-                noise_temperature_k: stage.noise_temperature_k,
-            })
-            .collect();
-        Some(Self {
-            qudit,
-            readout,
-            amplifiers,
-        })
-    }
-
-    fn iq_model(&self, options: &CpuProgramOptions<'_>) -> Option<IqCallbackModel<'_>> {
-        let readout = self.readout;
-        let index = self.qudit.index as usize;
-        let relaxation = options.t1_ns.get(index).copied().map(|t1_ns| IqRelaxation {
-            t1_ns,
-            thermal_population: options
-                .thermal_populations
-                .get(index)
-                .copied()
-                .unwrap_or_default(),
-            during_window: false,
-        });
-        Some(IqCallbackModel {
-            qudit: self.qudit.index,
-            resonator: IqResonator {
-                dispersive_shift_hz: readout.dispersive_shift_hz()?,
-                linewidth_hz: readout.linewidth_hz()?,
-                photons_at_unit_amplitude: self.qudit.readout_unit_photons()?,
-                efficiency: readout.efficiency().unwrap_or(0.5),
-            },
-            receiver: IqReceiver {
-                resonator_frequency_hz: match readout.frequency {
-                    Some(Frequency::Absolute(hz) | Frequency::Offset(hz)) => Some(hz),
-                    _ => None,
-                },
-                phase_rad: readout.phase_rad(),
-                delay_ns: readout.delay_ns(),
-                loss_db: readout.loss_db(),
-                amplifiers: &self.amplifiers,
-                relaxation,
-                ..Default::default()
-            },
-        })
     }
 }
 

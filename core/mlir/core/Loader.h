@@ -103,6 +103,10 @@ std::vector<LoadedSubmission> submissionData(mlir::MLIRContext *ctx,
 /// The distinct names of the module's calls, in order of first occurrence.
 std::vector<std::string> heldCalls(mlir::ModuleOp module);
 
+/// Selects and binds the specified entry as main from a borrowed source.
+mlir::OwningOpRef<mlir::ModuleOp> function(mlir::ModuleOp module,
+                                           const LoadFunctionInputs &input);
+
 /// Takes the module, selecting and binding the specified entry as main.
 mlir::OwningOpRef<mlir::ModuleOp>
 function(mlir::OwningOpRef<mlir::ModuleOp> module,

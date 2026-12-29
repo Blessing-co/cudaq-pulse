@@ -17,7 +17,7 @@
     "many_rounds": {
       "abridged": false,
       "gpu": false,
-      "output": "10 rounds kept in a loop: 52 instructions held\n100 rounds kept in a loop: 52 instructions held\n160 drives and readouts; the controller plays at most 64\n520 instructions of 400\n5 drives play at once from cycle 32400"
+      "output": "10 rounds kept in a loop: 52 instructions held\n100 rounds kept in a loop: 52 instructions held\n160 drives and readouts; the controller plays at most 64\n520 instructions of 400\n5 drives overlap from cycle 32400"
     },
     "past_limit": {
       "abridged": false,

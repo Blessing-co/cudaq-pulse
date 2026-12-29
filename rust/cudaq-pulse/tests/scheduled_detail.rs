@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cudaq_pulse::{
-    Argument, CompileOptions, Detail, DetailCondition, DetailEvent, DetailExpression, Event,
-    EventKind, EventLayout, LoopMode, Param, PulseKind, Schedule, Target, compile,
-    export::sample_waveform, kernel,
+    Argument, BuildError, BuildResult, ClassicalAnswer, ClassicalFunction, ClassicalType,
+    CompileOptions, Detail, DetailCondition, DetailEvent, DetailExpression, Event, EventKind,
+    EventLayout, LoopMode, Param, PulseKind, Schedule, Target, compile, export::sample_waveform,
+    kernel,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -14,6 +15,148 @@ fn target() -> Target {
         "../../../tests/parity/targets/transmon_surface17.json"
     ))
     .unwrap()
+}
+
+#[test]
+fn scheduled_detail_display_matches_python() {
+    use cudaq_pulse::system::QuantumSystem;
+
+    #[kernel]
+    fn snapshot() {
+        let q = qudit(0)?;
+        let mut d = drive_line(&q)?;
+        let mut r = readout_line(&q)?;
+        drive(&mut d, gaussian(32, 0.1, 8.0)?)?;
+        shift_phase(d.tone(), 0.5)?;
+        wait(&mut d, 12)?;
+        sync(&mut d, &mut r)?;
+        let signal = probe(&mut r, square(40, 0.05)?)?;
+        let weights = square_complex(8, 1.0, 0.0)?;
+        acquire(signal, weights, 4, &[[0.0, 0.0, 0.002], [1.0, 0.0, 0.0]])?;
+    }
+
+    #[kernel]
+    fn symbolic_snapshot(gain: &ClassicalFunction) -> BuildResult<()> {
+        let q = qudit(0)?;
+        let mut line = drive_line(&q)?;
+        let mut call = submit_classical(gain, &[])?;
+        let reply = wait_classical(&mut call, None)?;
+        let [ClassicalAnswer::Number(value)] = reply.answers.as_slice() else {
+            return Err(BuildError::InvalidInput("expected a real gain"));
+        };
+        let offset = value.clone() + 0.125;
+        shift_phase(line.tone(), offset.clone() * 2.0)?;
+        drive(&mut line, square(40, offset.clone() * 0.25)?)?;
+        drive(
+            &mut line,
+            square(40, offset.clone() * offset.clone() + 0.25)?,
+        )?;
+        let nested = wf_add(gaussian(40, offset * 0.125, 8.0)?, square(40, 0.05)?)?;
+        drive(&mut line, nested)
+    }
+
+    let expected: Value =
+        serde_json::from_str(include_str!("../../../tests/parity/detail_display.json")).unwrap();
+    let target = QuantumSystem::from_dict(&expected["system"])
+        .unwrap()
+        .target()
+        .unwrap();
+    let options = CompileOptions {
+        schedule: Schedule::Asap,
+        ..CompileOptions::default()
+    };
+    let mut gain = ClassicalFunction::new("gain", 20.0);
+    gain.results = vec![ClassicalType::F64];
+    for (program, expected) in [
+        (snapshot(&target).unwrap(), &expected),
+        (
+            symbolic_snapshot(&target, &gain).unwrap(),
+            &expected["symbolic"],
+        ),
+    ] {
+        let detail = compile(&program, &options)
+            .unwrap()
+            .lower(&[])
+            .unwrap()
+            .detail()
+            .unwrap();
+        check_display(&detail, expected);
+    }
+
+    let fine_delay = &expected["fine_delay"];
+    let mut source = expected["system"].clone();
+    source["control_system"] = fine_delay["control_system"].clone();
+    let target = QuantumSystem::from_dict(&source).unwrap().target().unwrap();
+    let delayed = compile(&snapshot(&target).unwrap(), &options)
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+    let expected_detail = fine_delay["detail"].as_str().unwrap();
+    assert_eq!(delayed.detail().unwrap().to_string(), expected_detail);
+    assert_eq!(
+        delayed.detail_for_controller(0).unwrap().to_string(),
+        expected_detail
+    );
+}
+
+fn check_display(detail: &Detail, expected: &Value) {
+    let events: Vec<_> = detail
+        .events()
+        .map(|event| detail.display_event(event).to_string())
+        .collect();
+    let acquisitions: Vec<_> = detail
+        .acquisitions
+        .iter()
+        .map(|window| detail.display_acquisition(window).to_string())
+        .collect();
+    assert_eq!(json!(events), expected["events"]);
+    assert_eq!(json!(acquisitions), expected["acquisitions"]);
+    assert_eq!(detail.to_string(), expected["detail"]);
+}
+
+#[test]
+fn broadcast_schedule_lines_and_detail_display_match_python() {
+    use cudaq_pulse::system::QuantumSystem;
+
+    #[kernel]
+    fn broadcast_snapshot() -> BuildResult<()> {
+        let mut spot = drive_line_named(&qudit(0)?, "spot")?;
+        let mut beam = broadcast_drive_line_named("beam")?;
+        drive(&mut spot, square(12, 0.1)?)?;
+        sync(&mut spot, &mut beam)?;
+        drive(&mut beam, square(20, 0.05)?)
+    }
+
+    let golden: Value =
+        serde_json::from_str(include_str!("../../../tests/parity/detail_display.json")).unwrap();
+    let expected = &golden["broadcast"];
+    let target = QuantumSystem::from_dict(&expected["system"])
+        .unwrap()
+        .target()
+        .unwrap();
+    let options = CompileOptions {
+        schedule: Schedule::Asap,
+        ..CompileOptions::default()
+    };
+    let program = compile(&broadcast_snapshot(&target).unwrap(), &options)
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+    let schedule_lines = program
+        .lines()
+        .unwrap()
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    assert_eq!(json!(schedule_lines), expected["schedule_lines"]);
+    for detail in [
+        program.detail().unwrap(),
+        program.detail_for_controller(0).unwrap(),
+    ] {
+        assert_eq!(detail.broadcast_members(0), None);
+        assert_eq!(detail.broadcast_members(1), Some([0, 1].as_slice()));
+        check_display(&detail, expected);
+    }
 }
 
 #[test]
@@ -227,6 +370,111 @@ fn waits_and_pulses_keep_both_python_branch_arms() {
     assert_eq!((wait.index, wait.start_cycles), (2, Some(32)));
     assert_eq!((positive.index, positive.start_cycles), (3, Some(40)));
     assert_eq!((negative.index, negative.start_cycles), (4, Some(32)));
+}
+
+#[test]
+fn runtime_carrier_detail_includes_native_lines_and_probe_acquisitions() {
+    #[kernel]
+    fn probed() {
+        let q = runtime_qudit(0)?;
+        let mut d = drive_line(&q)?;
+        let mut r = readout_line(&q)?;
+        drive(&mut d, square(16, 0.1)?)?;
+        sync(&mut d, &mut r)?;
+        let measured = probe(&mut r, square(32, 0.05)?)?;
+        let weights = square_complex(16, 1.0, 0.0)?;
+        acquire(measured, weights, 4, &[[0.0, 0.0, 0.002], [1.0, 0.0, 0.0]])?;
+    }
+
+    let target = target();
+    let compiled = compile(&probed(&target).unwrap(), &CompileOptions::default()).unwrap();
+    for carrier in [1, 2] {
+        let schedule = compiled.lower_placed(&[], &[carrier]).unwrap();
+        let detail = schedule.detail().unwrap();
+        let lines = detail
+            .controller_lines()
+            .map(|(index, line, frequency)| (index, line.role.as_str(), line.qudit, frequency))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            lines,
+            [
+                (
+                    0,
+                    "drive",
+                    Some(carrier),
+                    Some(target.qudit_frequencies_hz()[carrier as usize])
+                ),
+                (
+                    1,
+                    "readout",
+                    Some(carrier),
+                    Some(target.readout_frequencies_hz()[carrier as usize])
+                ),
+            ]
+        );
+        assert_eq!(detail.clock_ghz, target.clock_ghz());
+        let [window] = detail.acquisitions.as_slice() else {
+            panic!("unexpected acquisitions: {:?}", detail.acquisitions);
+        };
+        assert_eq!(window.index, 0);
+        assert_eq!(window.offset_cycles, Some(4));
+        assert_eq!(window.window_start_cycles, Some(20));
+        assert_eq!(window.window_cycles, Some(16));
+        assert_eq!(window.levels, [[0.0, 0.0, 0.002], [1.0, 0.0, 0.0]]);
+        assert_eq!(detail.pulses[window.probe].kind, PulseKind::Probe);
+        assert_eq!(detail.pulses[window.probe].line, Some(1));
+        assert!(detail.waveform(window.weights).is_some());
+    }
+}
+
+#[test]
+fn measured_tone_changes_keep_their_python_conditions_and_frequencies() {
+    #[kernel]
+    fn retuned() {
+        let q = qudit(0)?;
+        let mut d = drive_line(&q)?;
+        let mut r = readout_line(&q)?;
+        let bit = readout(&mut r, square(32, 0.05)?)?;
+        sync(&mut r, &mut d)?;
+        if bit {
+            drive(&mut d, square(16, 0.1)?)?;
+            set_frequency(d.tone(), 5.01e9)?;
+        } else {
+            drive(&mut d, square(16, 0.1)?)?;
+            set_frequency(d.tone(), 5.02e9)?;
+        }
+    }
+
+    let detail = compile(
+        &retuned(&target()).unwrap(),
+        &CompileOptions {
+            passes: &[],
+            ..CompileOptions::default()
+        },
+    )
+    .unwrap()
+    .lower(&[])
+    .unwrap()
+    .detail()
+    .unwrap();
+    let changes = detail
+        .events()
+        .filter_map(|event| match event {
+            DetailEvent::ToneChange(change) => Some(change),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(changes.len(), 2);
+    for (change, arm, frequency) in [(changes[0], true, 5.01e9), (changes[1], false, 5.02e9)] {
+        assert_eq!(change.change, "set_frequency");
+        assert_eq!(change.frequency_hz, Some(frequency));
+        let [condition] = change.conditions.as_slice() else {
+            panic!("unexpected conditions: {:?}", change.conditions);
+        };
+        assert_eq!((condition.branch, condition.arm), (0, arm));
+        assert_eq!(condition.test, "is_set");
+        assert_eq!(condition.readouts, [0]);
+    }
 }
 
 #[derive(Deserialize)]

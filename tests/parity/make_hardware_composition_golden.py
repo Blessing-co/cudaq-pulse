@@ -37,10 +37,6 @@ COPYRIGHT = (
 )
 
 
-def target_file(relative, value):
-    (ROOT / relative).write_text(json.dumps(value, separators=(",", ":"), sort_keys=True) + "\n")
-
-
 def electronics_system(system):
     return {
         "control_system": system.control_system.as_dict(),
@@ -99,32 +95,38 @@ def hardware_guide():
             exec(compile(code, str(page), "exec", dont_inherit=True), guide)
     target = export(guide["qs"], guide["system"].control_system)
     events = [[guide[name].start, guide[name].end] for name in ("first", "probe", "conditional")]
-    target_file("docs/rust/targets/hardware_composition.json", {"target": target, "events": events})
-    return {name: electronics_system(guide[name]) for name in ("system", "halves", "fine")}
+    return {"target": target, "events": events}, {
+        name: electronics_system(guide[name]) for name in ("system", "halves", "fine")
+    }
 
 
-def run():
+def fixtures():
     output = io.StringIO()
     with contextlib.redirect_stdout(output):
         example = runpy.run_path(str(ROOT / "examples/35_compose_control_hardware.py"))
-    target_file(
-        "examples/rust/targets/composed_hardware_example35.json",
-        export(example["qs"], example["control_system"]),
-    )
-    Path(__file__).with_name("hardware_composition_example.txt").write_text(
-        COPYRIGHT + output.getvalue()
-    )
+    guide_target, guide_systems = hardware_guide()
     targets = {}
     systems = {
         "example35": electronics_system(example["system"]),
         "calibrated_paths": calibrated_paths(),
-        "hardware_guide": hardware_guide(),
+        "hardware_guide": guide_systems,
     }
     for key in ("transmons", "cat-qubits"):
         targets[key], systems[key] = tutorial_fixture(key)
-    target_file("docs/rust/targets/compose_control_hardware.json", targets)
-    target_file("tests/parity/electronics_systems.json", systems)
+    return {
+        "examples/rust/targets/composed_hardware_example35.json": export(
+            example["qs"], example["control_system"]
+        ),
+        "tests/parity/hardware_composition_example.txt": COPYRIGHT + output.getvalue(),
+        "docs/rust/targets/hardware_composition.json": guide_target,
+        "docs/rust/targets/compose_control_hardware.json": targets,
+        "tests/parity/electronics_systems.json": systems,
+    }
 
 
 if __name__ == "__main__":
-    run()
+    for filename, value in fixtures().items():
+        content = value
+        if not isinstance(value, str):
+            content = json.dumps(value, separators=(",", ":"), sort_keys=True) + "\n"
+        (ROOT / filename).write_text(content)

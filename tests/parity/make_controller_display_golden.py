@@ -11,7 +11,7 @@ from cudaq_pulse.compiler import QuditExposure
 from cudaq_pulse.controller import Shot
 
 
-def run():
+def display_fixture():
     cases = {
         "default shot": Shot(),
         "periodic shot": Shot(
@@ -33,8 +33,12 @@ def run():
         "coupled in a loop": QuditExposure(2, 0, 200, 48, 7, 24, 12, False, 1e-5, 2e-4, 5),
     }
     values = {name: str(value) for name, value in cases.items()}
+    return values
+
+
+def run():
     Path(__file__).with_name("controller_display.json").write_text(
-        json.dumps(values, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        json.dumps(display_fixture(), indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
 
 

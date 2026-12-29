@@ -1,0 +1,8 @@
+{
+  "empty_leading": "IdleReplacement(None, threshold=8, leading=True)",
+  "groups": "IdleReplacement(tests.parity.make_idle_replacement_display_golden.staggered_hold, threshold=8, qudits=(0, 1, 2), trailing=True, stagger=[(0, 2), (1,)])",
+  "list": "IdleReplacement(None, threshold=64)",
+  "named": "IdleReplacement(tests.parity.make_idle_replacement_display_golden.hold, threshold=16, qudits=(2), leading=True, trailing=True, align='end')",
+  "staggered": "IdleReplacement(tests.parity.make_idle_replacement_display_golden.staggered_hold, threshold=6, stagger=True)",
+  "time_threshold": "IdleReplacement(tests.parity.make_idle_replacement_display_golden.hold, threshold=1.25 us, qudits=(2, 0), align='start')"
+}

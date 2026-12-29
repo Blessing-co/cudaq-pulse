@@ -1,0 +1,55 @@
+{
+  "format": "cudaq-pulse.system/1",
+  "written_by": "cudaq-pulse 0.1.dev1",
+  "name": "ladder:3",
+  "model": {
+    "kind": "transmon"
+  },
+  "attribution": "",
+  "qudits": [
+    {
+      "index": 0,
+      "frequency_hz": 5000000000.0,
+      "anharmonicity_hz": -300000000.0,
+      "t1_us": 50.0,
+      "t2_star_us": 30.0,
+      "label": "",
+      "drive": null,
+      "readout": null,
+      "t2_echo_us": null,
+      "thermal_population": 0.0
+    },
+    {
+      "index": 1,
+      "frequency_hz": 5100000000.0,
+      "anharmonicity_hz": -300000000.0,
+      "t1_us": 50.0,
+      "t2_star_us": 30.0,
+      "label": "",
+      "drive": null,
+      "readout": null,
+      "t2_echo_us": null,
+      "thermal_population": 0.0
+    },
+    {
+      "index": 2,
+      "frequency_hz": 5200000000.0,
+      "anharmonicity_hz": -300000000.0,
+      "t1_us": 50.0,
+      "t2_star_us": 30.0,
+      "label": "",
+      "drive": null,
+      "readout": null,
+      "t2_echo_us": null,
+      "thermal_population": 0.0
+    }
+  ],
+  "couplings": [],
+  "residual_zz": [],
+  "layout": [
+    0,
+    1,
+    2
+  ],
+  "clock_ghz": 2.0
+}

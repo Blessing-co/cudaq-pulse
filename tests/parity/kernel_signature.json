@@ -1,0 +1,39 @@
+{
+  "displayed": {
+    "static": [],
+    "runtime": [],
+    "runtime_numeric_slots": [],
+    "runtime_carriers": [],
+    "runtime_carrier_slots": 0,
+    "kernel_display": "<pulse kernel displayed()>",
+    "compiled_display": "<compiled pulse kernel displayed()>"
+  },
+  "fixed": {
+    "static": ["q", "duration"],
+    "runtime": ["amplitude"],
+    "runtime_numeric_slots": ["amplitude"],
+    "runtime_carriers": [],
+    "runtime_carrier_slots": 0
+  },
+  "placed": {
+    "static": ["duration"],
+    "runtime": ["carrier", "amplitude"],
+    "runtime_numeric_slots": ["amplitude"],
+    "runtime_carriers": ["carrier"],
+    "runtime_carrier_slots": 1
+  },
+  "declared": {
+    "static": ["duration"],
+    "runtime": ["amplitude", "carrier", "register", "offset"],
+    "runtime_numeric_slots": ["amplitude", "offset"],
+    "runtime_carriers": ["carrier", "register"],
+    "runtime_carrier_slots": 3
+  },
+  "float_array": {
+    "static": ["width"],
+    "runtime": ["first", "carrier", "middle", "last"],
+    "runtime_numeric_slots": ["first", "middle[0]", "middle[1]", "last"],
+    "runtime_carriers": ["carrier"],
+    "runtime_carrier_slots": 1
+  }
+}

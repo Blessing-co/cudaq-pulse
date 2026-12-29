@@ -309,8 +309,9 @@ std::optional<std::pair<double, double>> amplitude(const Value &node) {
 
 class Sampler {
 public:
-  Sampler(int64_t duration, size_t count, double rate, int64_t offset = 0)
-      : duration(duration), count(count), rate(rate), offset(offset) {}
+  Sampler(int64_t duration, size_t count, double rate, int64_t offset = 0,
+          double at = 0.0)
+      : duration(duration), count(count), rate(rate), offset(offset), at(at) {}
 
   Samples evaluate(const Value &node, bool derivative = false) const {
     const auto &shape = stringField(node, "shape");
@@ -399,7 +400,7 @@ private:
     auto parts = constant(count, 0.0, 0.0);
     for (size_t k = 0; k < count; ++k)
       if (evaluateEnvelope(kind, params.data(), kWaveformHeader, params.size(),
-                           static_cast<double>(offset + k) / rate,
+                           (static_cast<double>(offset + k) + at) / rate,
                            parts.first[k], parts.second[k]))
         throw std::invalid_argument("unknown envelope kind");
     return parts;
@@ -409,6 +410,7 @@ private:
   size_t count;
   double rate;
   int64_t offset;
+  double at;
 };
 
 std::string shortFloat(double value) {
@@ -532,10 +534,13 @@ static std::pair<int64_t, double> sampleGrid(int64_t duration,
   return {*count, rate};
 }
 
-Value sampleWaveform(const Value &waveform, int64_t duration,
-                     SampleRatio ratio) {
+Value sampleWaveform(const Value &waveform, int64_t duration, SampleRatio ratio,
+                     double at) {
   const auto [count, rate] = sampleGrid(duration, ratio);
-  const auto [re, im] = Sampler(duration, count, rate).evaluate(waveform);
+  if (!(0.0 <= at && at < 1.0))
+    throw std::invalid_argument("at must be at least 0 and less than 1");
+  const auto [re, im] =
+      Sampler(duration, count, rate, 0, at).evaluate(waveform);
   Value::Object samples;
   samples.reserve(2);
   samples.emplace_back("re", numbers(re));

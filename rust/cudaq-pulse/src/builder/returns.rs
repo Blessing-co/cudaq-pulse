@@ -319,6 +319,12 @@ impl<'a, R> Deref for ReturningKernel<'a, R> {
     }
 }
 
+impl<R> fmt::Display for ReturningKernel<'_, R> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.kernel.fmt(f)
+    }
+}
+
 /// The saved simulation and one typed kernel return per sampled shot.
 pub struct ReturnedSimulation<R = ()> {
     /// Density, branches, and measurement records from the simulator.
@@ -390,18 +396,20 @@ impl Kernel<'_> {
 impl<'a, R: KernelReturn> ReturningKernel<'a, R> {
     #[cfg(feature = "macros")]
     pub(crate) fn record(
-        name: &str,
+        name: &'static str,
+        arguments: &'static str,
         target: &'a Target,
         body: impl FnOnce(&mut KernelBuilder<'a>) -> BuildResult<R>,
     ) -> BuildResult<Self> {
         let mut returned = None;
-        let kernel = Kernel::new(name, target, |builder| {
+        let mut kernel = Kernel::new(name, target, |builder| {
             let result = body(builder)?;
             let sources = ReturnSources::from_recording(builder)?;
             result.validate(&sources)?;
             returned = Some((result, sources));
             Ok(())
         })?;
+        kernel.signature.arguments = arguments;
         let (result, sources) = returned.expect("the kernel recorded its return value");
         Ok(Self {
             kernel,

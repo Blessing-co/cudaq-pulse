@@ -3,6 +3,7 @@
 
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
+use super::CompiledState;
 use crate::{
     CompileError, CompiledKernel, Error, Event, EventKind, EventLayout, EventTable, Module,
     NumericType, ReadOptions, Scheduled,
@@ -153,18 +154,23 @@ impl CompiledKernel {
             )?);
         }
 
-        // The compiled source stays symbolic so each later call can still use
-        // its own argument values and timing.
-        let module = Module::read(&self.state.source.serialize()?, &ReadOptions::default())?;
-        if !self.state.passes.is_empty() {
-            module.run_prepared_passes(&self.state.passes)?;
-        }
-        let events = if module.schedule(&self.state.schedule).is_ok() {
-            module.events(INLINE_LIMIT)?
-        } else {
-            self.state.source.events(INLINE_LIMIT)?
-        };
+        let placed = self.state.schedule_symbolic_source()?;
+        let events = placed
+            .as_ref()
+            .unwrap_or(&self.state.source)
+            .events(INLINE_LIMIT)?;
         Ok(ScheduleEvents::from_table(events)?)
+    }
+}
+
+impl CompiledState {
+    pub(super) fn schedule_symbolic_source(&self) -> Result<Option<Module>, Error> {
+        // Leave the source symbolic so each call can still use its own timing.
+        let module = Module::read(&self.source.serialize()?, &ReadOptions::default())?;
+        if !self.passes.is_empty() {
+            module.run_prepared_passes(&self.passes)?;
+        }
+        Ok(module.schedule(&self.schedule).is_ok().then_some(module))
     }
 }
 

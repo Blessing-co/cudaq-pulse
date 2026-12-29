@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 #[doc = include_str!("python_links/gates/Gate.md")]
 pub enum Gate {
     /// Controlled-Z on a calibrated pair of physical carriers.
+    #[doc = include_str!("python_links/gates/Gate/Cz.md")]
     Cz,
     #[doc = include_str!("python_links/gates/Gate/Readout.md")]
     Readout,
@@ -121,9 +122,11 @@ impl GateCalibration {
                     && pulse.duration_ns >= 0.0
                     && pulse.sigma_ns >= 0.0
                     && (pulse.phase_rad != 0.0) == pulse.phase_rotation.is_some()
-                    && pulse
-                        .phase_rotation
-                        .is_none_or(|rotation| rotation.iter().all(|x| x.abs() <= 1.0))
+                    && pulse.phase_rotation.is_none_or(|[real, imaginary]| {
+                        let (sin, cos) = pulse.phase_rad.sin_cos();
+                        // Distance from the expected unit rotation checks both phase and norm.
+                        (real - cos).hypot(imaginary - sin) <= 1.0e-12
+                    })
             }
             (Gate::Readout, Self::Readout(pulse)) => {
                 [pulse.duration_ns, pulse.sigma_ns, pulse.integration_ns]

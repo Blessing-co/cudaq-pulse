@@ -10,7 +10,7 @@ from cudaq_pulse import Problem
 from cudaq_pulse.classical.loop import Estimate, ParameterStore, Update
 
 
-def run() -> None:
+def display_fixture():
     store = ParameterStore({"zed": 1.0, "alpha": -0.0, "echo'Ω": 8e-7})
     initial = str(store)
     store.set("zed", 12.5, iteration=7)
@@ -34,8 +34,13 @@ def run() -> None:
         "problem with empty fix": str(Problem("unknown program", "name", fix="")),
         "problem with fix only": str(Problem("bad declaration", fix="remove the extra field")),
     }
+    return values
+
+
+def run():
     Path(__file__).with_name("calibration_record_display.json").write_text(
-        json.dumps(values, indent=2, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8"
+        json.dumps(display_fixture(), indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+        encoding="utf-8",
     )
 
 

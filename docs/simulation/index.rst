@@ -442,6 +442,18 @@ with ``dt_ns``. The members of a sweep, the process readers
 keep the default step, and so does a ``simulate`` a classical handler calls
 unless it is given an ``accuracy`` itself.
 
+.. lang-only:: rust
+
+   Set ``SimOptions::accuracy`` to ``Some(1e-8)`` to let the dense CPU
+   propagator choose longer clock-aligned steps for shaped stretches within
+   that error budget. Set either ``accuracy`` or ``dt_ns`` for a simulation.
+
+   Set ``SimOptions::quantum_system`` to simulate a schedule with another
+   system's model and calibrations. An eliminated-buffer cat model evolves
+   the storage and any other retained modes on the CPU, including shaped
+   pumps. Match the initial state to the retained modes. The result's
+   ``qudits`` and ``dims`` describe that reduced register.
+
 Expectation values
 ~~~~~~~~~~~~~~~~~~
 
@@ -514,6 +526,23 @@ trajectories set, as a level only rare jumps reach, since a value no
 trajectory drew may be large. A trajectory's value is not
 a measurement outcome: only the mean over the trajectories estimates the
 ensemble's value.
+
+.. lang-only:: rust
+
+   For a modeled Cat system above its ``dense_up_to`` threshold, set
+   ``shots_count`` to the number of CPU trajectories and ``seed`` for replay.
+   Supply an initial ket or density matrix. Read the total with
+   ``trajectory_count()`` and the mode populations with
+   ``level_populations(qudit)``. The register density is available through
+   ``density.try_density()`` for up to 2,048 levels. The result
+   of ``expectation_statistics(number)`` gives the estimate, the real
+   part's error, and the number of trajectories that reached the
+   expectation. For a non-Hermitian operator, use
+   ``expectation_error(number)`` to get both parts' errors. The error
+   includes the probability of negligible first-jump channels scaled
+   by the operator's range. If a first-jump channel contributes appreciably
+   but the requested count cannot resolve it, simulation reports the channel
+   and the minimum count.
 
 ``result.code_state(qudit)`` is the qubit a qudit encodes, in levels 0 and 1:
 its density matrix normalised to those two levels, and the probability

@@ -52,10 +52,38 @@ Arguments
 
 .. lang-only:: rust
 
-   Declare an ordered numeric parameter with ``Param<T>`` and pass an
-   ``Argument`` of its type to ``lower``. Use ``runtime_qudit`` and
-   ``lower_placed`` to bind physical carrier IDs when lowering. The target
-   supplies the clock and the frequencies for the selected carriers.
+   Mark an argument ``#[runtime]`` to bind it when lowering. Use ``f64``
+   or ``i64`` for a numeric expression, ``[f64; N]`` for an array of numeric
+   expressions, ``Qudit`` for one carrier, and ``[Qudit; N]`` for a register
+   of ``N`` carriers. The recording function takes the target and the static
+   arguments. Use ``signature`` and
+   ``runtime_signature`` to emit the names of each in declaration order.
+
+   Pass numeric arguments in order to ``lower``, flattening each array in
+   element order. The runtime signature gives the array's group name, and
+   the compiled numeric slots take names such as ``amplitudes[0]``.
+   For a kernel with runtime carriers, use ``lower_placed`` with the numeric
+   arguments and a slice of physical carrier IDs. List them in declaration order and give
+   each register its consecutive ``N`` IDs. The target supplies the clock
+   and frequencies for those carriers.
+
+.. code-block:: python
+   :class: fragment
+
+   @pulse.kernel
+   def drive_register(amplitudes: list[float], head: pulse.Qudit,
+                      width: int, neighbors: pulse.Register):
+       for carrier, amplitude in zip((head, neighbors[0], neighbors[1]), amplitudes):
+           drive(get_drive_line(carrier), square(width, amplitude))
+
+   assert drive_register.static_parameters == ("width",)
+   assert drive_register.runtime_parameters == ("amplitudes", "head", "neighbors")
+   amplitudes = [0.125, 0.25, 0.5]
+   first = drive_register.lower(amplitudes, qs.qudits[0], 40, qs.qudits[1:3])
+   second = drive_register.lower(amplitudes, qs.qudits[3], 40, qs.qudits[4:6])
+
+.. rust-code:: user_guide/compilation.rs
+   :region: runtime_arguments
 
 In Python, arguments bind as for a function: positional and keyword
 arguments, defaults, keyword-only parameters, and ``TypeError`` for a call
@@ -102,11 +130,12 @@ Return values
 
 A call returns what the kernel returns: ``None`` without a ``return``, a
 measurement's outcome (0, 1, ...) for a measurement made at the top level of
-the kernel, a number such measurements chose (``ones = (1 if first else 0)
-+ (1 if second else 0)``, ``not first``), values known at compile time, or
-tuples, NamedTuples, lists and dicts of these. Returning a value computed
-from a ``float`` parameter, a measurement made inside a loop or branch, or
-another object that holds measurements (a dataclass, a set) is an error.
+the kernel, a number or bool such measurements chose (``ones = (1 if first
+else 0) + (1 if second else 0)``, ``not first``, ``first ^ second``), values
+known at compile time, or tuples, NamedTuples, lists and dicts of these.
+Returning a value computed from a ``float`` parameter, a measurement made
+inside a loop or branch, or another object that holds measurements (a
+dataclass, a set) is an error.
 
 Which arm of an ``if`` on a measurement runs is known only when the program
 runs, so arms that each end the kernel with a ``return`` give one value: the
@@ -887,6 +916,19 @@ quantum system gives the coupling of two of them, ``qs.coupling(a, b)``.
    A ``CompileMetrics`` with per-stage timing in milliseconds (``trace_ms``,
    ``ffi_ms``, ``passes_ms``, ``schedule_ms``, ``total_ms``), ``op_count``
    and the quantum system name.
+
+.. lang-only:: rust
+
+   Use ``metrics()`` for operation and parameter counts and
+   ``compile_timings()`` for the stage timings in milliseconds. A lowered
+   call keeps the measurements from its compilation. Read the originating
+   system's name with ``quantum_system_name()`` or print ``compile_report()``
+   to read the counts, name, and timings together.
+
+   For a multi-controller schedule, use ``detail_for_controller(index)``
+   to inspect one controller's events in its own clock cycles.
+   ``controller_lines()`` lists the selected controller's lines by their
+   original schedule index.
 
 ``.arguments`` and ``.generic``
    The call's float values, and the module without them, in which the float

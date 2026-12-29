@@ -183,6 +183,12 @@ def test_a_change_of_ci_policy_selects_the_tests_that_hold_it(path, tests):
     assert not _select(path, tree=set()).tests
 
 
+def test_drift_generators_and_references_select_freshness_checks():
+    path = "tests/parity/test_drift_goldens.py"
+    for change in _tool().WATCHES[path]:
+        assert _select(change, tree={path}).tests == {path: f"reads {change}"}
+
+
 @pytest.mark.level0
 def test_every_test_that_reads_the_workflows_runs_when_they_change():
     watches = _tool().WATCHES

@@ -9,6 +9,11 @@
     "custom UDP settings": "UdpChannel(('127.0.0.1', 54001), slot_bytes=256, timeout_s=0.125)",
     "default UDP settings": "UdpChannel(('127.0.0.1', 53907), slot_bytes=65536, timeout_s=2.0)"
   },
+  "call traces": {
+    "compound answer": "CallTrace(function='decode__7', submit_ns=6.0, latency_ns=1.0, budget_ns=3.0, in_time=True, inputs=(3, [-7], [1, 0], [(-0-2j), 3.5j], 0.125), answer=([1e-05], -0.0))",
+    "late scalar answer": "CallTrace(function='decode', submit_ns=-0.0, latency_ns=4.0, budget_ns=3.0, in_time=False, inputs=(), answer=7)",
+    "no answer": "CallTrace(function='decode', submit_ns=-0.0, latency_ns=4.0, budget_ns=3.0, in_time=False, inputs=(), answer=None)"
+  },
   "classical call timing": {
     "fully exposed reply": {
       "call": {
@@ -32,6 +37,7 @@
         "taken_cycles": 65
       },
       "deadline_slack_cycles": 6,
+      "display": "ClassicalCall(function='decode', compiled_name='decode', dispatch_key=7, link=2, iteration=(3, 0), submit_cycles=24, submit_duration_cycles=4, due_cycles=64, taken_cycles=65, first_use_cycles=64, deadline_cycles=70, segment=1, link_name='controller', exposed_cycles=43, controller=1)",
       "hidden_cycles": 0,
       "slack_cycles": 0
     },
@@ -57,6 +63,7 @@
         "taken_cycles": null
       },
       "deadline_slack_cycles": null,
+      "display": "ClassicalCall(function='decode', compiled_name='decode', dispatch_key=7, link=2, iteration=(3, 0), submit_cycles=24, submit_duration_cycles=4, due_cycles=64, taken_cycles=None, first_use_cycles=None, deadline_cycles=None, segment=1, link_name='controller', exposed_cycles=None, controller=1)",
       "hidden_cycles": null,
       "slack_cycles": null
     },
@@ -82,6 +89,32 @@
         "taken_cycles": 65
       },
       "deadline_slack_cycles": -1,
+      "display": "ClassicalCall(function='decode', compiled_name='decode', dispatch_key=7, link=2, iteration=(3, 0), submit_cycles=24, submit_duration_cycles=4, due_cycles=64, taken_cycles=65, first_use_cycles=85, deadline_cycles=63, segment=1, link_name='controller', exposed_cycles=15, controller=1)",
+      "hidden_cycles": 25,
+      "slack_cycles": 21
+    },
+    "specialized function on an unnamed link": {
+      "call": {
+        "compiled_name": "decode__3",
+        "controller": null,
+        "deadline_cycles": 63,
+        "dispatch_key": 7,
+        "due_cycles": 64,
+        "exposed_cycles": 15,
+        "first_use_cycles": 85,
+        "function": "decode",
+        "iteration": [
+          2
+        ],
+        "link": 2,
+        "link_name": null,
+        "segment": 1,
+        "submit_cycles": 24,
+        "submit_duration_cycles": 4,
+        "taken_cycles": 65
+      },
+      "deadline_slack_cycles": -1,
+      "display": "ClassicalCall(function='decode', compiled_name='decode__3', dispatch_key=7, link=2, iteration=(2,), submit_cycles=24, submit_duration_cycles=4, due_cycles=64, taken_cycles=65, first_use_cycles=85, deadline_cycles=63, segment=1, link_name=None, exposed_cycles=15, controller=None)",
       "hidden_cycles": 25,
       "slack_cycles": 21
     }
@@ -110,5 +143,10 @@
     "several calls": "<EmulationResult 2 shots, 3 calls, 1 late, 1.23457e-05 s wall>",
     "single call": "<EmulationResult 1 shot, 1 call, 1 late, 0.125 s wall>",
     "unlimited transport": "Transport(fixed_ns=0.0, bytes_per_ns=0.0, jitter_ns=0.0)"
+  },
+  "scheduled kernels": {
+    "bound": "<ScheduledKernel 3 ops on transmon_surface17>",
+    "fixed": "<ScheduledKernel 3 ops on transmon_surface17>",
+    "generic": "<ScheduledKernel 3 ops on transmon_surface17, parameters=['amplitude']>"
   }
 }
