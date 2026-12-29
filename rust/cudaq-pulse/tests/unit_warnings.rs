@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use cudaq_pulse::{
-    BuildResult, CompileOptions, DriveLine, Gate, IrLevel, NS, Param, RoundDirection, Target,
-    UnitWarning, compile, kernel, system::QuantumSystem,
+    BuildResult, CompileOptions, DriveLine, Gate, IrLevel, NS, Param, PulseWarning, RoundDirection,
+    Target, UnitWarning, compile, kernel, system::QuantumSystem,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -35,7 +35,9 @@ fn compare(case: &str, actual: &[UnitWarning], lines: &[u32]) {
     assert_eq!(actual.len(), expected.len(), "{case}: {actual:?}");
     assert_eq!(actual.len(), lines.len());
     for ((warning, reference), line) in actual.iter().zip(expected).zip(lines) {
-        assert_eq!(warning.to_string(), reference.message);
+        let view: &dyn PulseWarning = warning;
+        assert_eq!(view.to_string(), reference.message);
+        assert_eq!(format!("{view:?}"), format!("{warning:?}"));
         assert_eq!(warning.location.file(), file!());
         assert_eq!(warning.location.line(), *line);
     }

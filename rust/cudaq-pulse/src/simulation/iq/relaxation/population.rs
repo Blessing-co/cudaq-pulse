@@ -217,7 +217,7 @@ impl PopulationRelaxation {
                         break;
                     }
                 }
-                times.sort_by(f64::total_cmp);
+                times.sort_unstable_by(f64::total_cmp);
                 history.changes = Changes::Cascade(
                     times
                         .into_iter()

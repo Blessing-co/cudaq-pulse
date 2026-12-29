@@ -14,6 +14,7 @@ use serde_json::{Number, Value};
 
 use crate::ErrorKind;
 use crate::compiler::ScheduledLineComponent;
+use crate::controller::{CouplingLine, CouplingLineOptions};
 use crate::formatting::write_python_float;
 use crate::gates::{Gate, GateCalibration};
 use crate::module::ControlAttributes;
@@ -21,6 +22,10 @@ use crate::simulation::SystemReadoutCrosstalk;
 
 mod drive_line_calibration;
 mod motion;
+mod named_line_diagnostics;
+mod pump;
+
+pub use motion::MoveLineConfiguration;
 
 const FORMAT: &str = "cudaq-pulse.target/1";
 const GATE_COUNT: usize = Gate::Z as usize + 1;
@@ -192,8 +197,6 @@ pub(crate) struct LinearDrive {
 
 #[derive(Deserialize)]
 struct WireControlSystem {
-    #[serde(flatten)]
-    schedule: ScheduleSettings,
     #[serde(default)]
     native: ControlAttributes,
 }
@@ -219,6 +222,42 @@ struct WireTarget {
     derived_numeric: DerivedNumeric,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SimulationCarrierDefaults {
+    pub(crate) levels: usize,
+    pub(crate) thermal_population: f64,
+    pub(crate) t1_ns: Option<f64>,
+    pub(crate) t2_ns: Option<f64>,
+    pub(crate) t2_echo_ns: Option<f64>,
+    pub(crate) bare_frequency_hz: f64,
+    pub(crate) anharmonicity_hz: f64,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct SimulationTransitionDecay {
+    pub(crate) t1: Value,
+    pub(crate) ramsey: Value,
+    pub(crate) echo: Value,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct SimulationInteractions {
+    pub(crate) exchange: Vec<crate::system::Coupling>,
+    pub(crate) operators: Vec<crate::system::CustomCouplingOperator>,
+    pub(crate) control_callbacks: Vec<crate::system::PairControlCallback>,
+    pub(crate) residual_zz: Vec<crate::system::ResidualZZ>,
+    pub(crate) cat: Option<crate::system::CatSimulation>,
+    pub(crate) dressed_frames: bool,
+    pub(crate) reference: SimulationFrequencyReference,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SimulationFrequencyReference {
+    Absolute,
+    SharedReference,
+    OwnCarrier,
+}
+
 /// Compilation data exported by a quantum system.
 ///
 /// A target retains its versioned data and resolves derived frequencies for
@@ -240,6 +279,7 @@ pub struct Target {
 #[derive(Clone, Debug)]
 struct TargetData {
     document: Value,
+    system_name: String,
     carrier_count: usize,
     carrier_ids: Vec<i64>,
     clock_ghz: f64,
@@ -262,6 +302,22 @@ struct TargetData {
 }
 
 impl Target {
+    pub(crate) fn set_system_name(&mut self, name: &str) {
+        if self.data.system_name != name {
+            Arc::make_mut(&mut self.data).system_name = name.to_owned();
+        }
+    }
+
+    pub(crate) fn system_name(&self) -> &str {
+        &self.data.system_name
+    }
+
+    pub(crate) fn set_system_format(&mut self, format: &str) {
+        if self.data.document["system_format"].as_str() != Some(format) {
+            Arc::make_mut(&mut self.data).document["system_format"] = Value::from(format);
+        }
+    }
+
     pub(crate) fn has_only_new_line_delays(&self, other: &Self) -> bool {
         if self
             .native_control()
@@ -269,6 +325,7 @@ impl Target {
             || self.calibration_definitions != other.calibration_definitions
             || self.linear_drives != other.linear_drives
             || !self.rabi_responses.same_as(&other.rabi_responses)
+            || !self.has_same_coupling_operators(other)
         {
             return false;
         }
@@ -305,6 +362,14 @@ impl Target {
         self.data.document["coupling_lines"]
             .as_array()
             .expect("validated target coupling lines")
+    }
+
+    pub(crate) fn export_coupling_pair(&self, pair: [i64; 2]) -> Option<&Value> {
+        self.export_coupling_lines().iter().find(|line| {
+            line["qudits"].as_array().is_some_and(|members| {
+                members.len() == 2 && members.iter().map(Value::as_i64).eq(pair.map(Some))
+            })
+        })
     }
 
     pub(crate) fn processor_dispatch_key(&self, link: u32, function: &str) -> Option<u32> {
@@ -721,6 +786,17 @@ impl Target {
         else {
             return None;
         };
+        Self::detectors_of(controller)
+    }
+
+    pub(crate) fn controller_detectors(&self, index: usize) -> Option<BTreeMap<i64, i64>> {
+        let controller = self.export_control_system()["controllers"]
+            .as_array()?
+            .get(index)?;
+        Self::detectors_of(controller)
+    }
+
+    fn detectors_of(controller: &Value) -> Option<BTreeMap<i64, i64>> {
         let assignments = controller["limits"]["detectors"].as_object()?;
         let detectors: BTreeMap<_, _> = assignments
             .iter()
@@ -737,8 +813,11 @@ impl Target {
 
     /// Read target JSON and validate the tables passed to the native compiler.
     pub fn from_json(json: impl AsRef<[u8]>) -> Result<Self, TargetError> {
-        let mut document: Value =
-            serde_json::from_slice(json.as_ref()).map_err(TargetError::Json)?;
+        Self::from_json_bytes(json.as_ref())
+    }
+
+    fn from_json_bytes(json: &[u8]) -> Result<Self, TargetError> {
+        let mut document: Value = serde_json::from_slice(json).map_err(TargetError::Json)?;
         let format = document
             .get("format")
             .and_then(Value::as_str)
@@ -771,6 +850,8 @@ impl Target {
         {
             return Err(invalid("layout must contain distinct physical carrier IDs"));
         }
+
+        validate_coupling_lines(&document, ids)?;
 
         let derived = wire.derived_numeric;
         let qudit_frequencies_hz = resolve_frequencies(
@@ -835,7 +916,12 @@ impl Target {
                 )));
             }
         }
-        let WireControlSystem { schedule, native } = wire.control_system;
+        // A flattened Serde visitor buffers unknown fields and cannot retain
+        // a controller ratio wider than u64. Read the scheduling fields
+        // directly, leaving the arbitrary-precision metadata in the document.
+        let schedule = ScheduleSettings::deserialize(&document["control_system"])
+            .map_err(TargetError::Json)?;
+        let native = wire.control_system.native;
         if schedule.drive_lanes <= 0
             || schedule.readout_lanes <= 0
             || schedule.readout_latency_cycles < 0
@@ -871,6 +957,7 @@ impl Target {
             motion: None,
             data: Arc::new(TargetData {
                 document,
+                system_name: String::new(),
                 carrier_count,
                 carrier_ids: wire.carrier_ids,
                 clock_ghz: wire.clock_ghz,
@@ -924,6 +1011,7 @@ impl Target {
                 &other.calibration_definitions,
             ) || self.calibration_definitions == other.calibration_definitions)
             && self.rabi_responses.same_as(&other.rabi_responses)
+            && self.same_move_rules(other)
     }
 
     /// The program clock in GHz.
@@ -979,14 +1067,54 @@ impl Target {
         self.system_readout_crosstalk = data;
     }
 
-    pub(crate) fn simulation_defaults(&self, carrier: i64) -> Option<(usize, f64)> {
+    pub(crate) fn simulation_defaults(&self, carrier: i64) -> Option<SimulationCarrierDefaults> {
         self.carrier_ids().binary_search(&carrier).ok()?;
         Some(
             self.shot_hardware
                 .as_ref()
                 .and_then(|hardware| hardware.simulation_defaults(carrier))
-                .unwrap_or((crate::system::ModelKind::Generic.default_levels(), 0.0)),
+                .unwrap_or(SimulationCarrierDefaults {
+                    levels: crate::system::ModelKind::Generic.default_levels(),
+                    thermal_population: 0.0,
+                    t1_ns: Some(0.0),
+                    t2_ns: Some(0.0),
+                    t2_echo_ns: None,
+                    bare_frequency_hz: self.qudit_frequencies_hz()[carrier as usize],
+                    anharmonicity_hz: 0.0,
+                }),
         )
+    }
+
+    pub(crate) fn simulation_transition_decay(
+        &self,
+        carrier: i64,
+    ) -> Option<&SimulationTransitionDecay> {
+        self.shot_hardware
+            .as_ref()?
+            .simulation_transition_decay(carrier)
+    }
+
+    pub(crate) fn simulation_interactions(&self) -> Option<&SimulationInteractions> {
+        self.shot_hardware
+            .as_ref()?
+            .simulation_interactions
+            .as_ref()
+    }
+
+    pub(crate) fn simulation_frequency_reference(&self) -> Option<SimulationFrequencyReference> {
+        self.simulation_interactions()
+            .map(|model| model.reference)
+            .or_else(|| {
+                self.has_own_carrier()
+                    .then_some(SimulationFrequencyReference::OwnCarrier)
+            })
+    }
+
+    pub(crate) fn simulation_readout(
+        &self,
+        carrier: i64,
+    ) -> Option<&crate::simulation::SystemReadout> {
+        self.shot_hardware.as_ref()?.simulation_readout(carrier)
     }
 
     pub(crate) fn set_shot_system(&mut self, system: &crate::system::QuantumSystem) {
@@ -1070,6 +1198,7 @@ impl Target {
     }
 
     /// Get the resolved gate pulse for a physical carrier and transition.
+    #[doc = include_str!("python_links/Target/gate_calibration.md")]
     #[inline]
     pub fn gate_calibration(
         &self,
@@ -1235,6 +1364,8 @@ fn resolve_frequencies(
         }
         frequencies[row.qudit as usize] = Some(row.frequency_hz);
     }
+    // The target/1 tables also carry signed shared-reference offsets. The
+    // system-file reader checks the sign of absolute frequencies before export.
     frequencies
         .into_iter()
         .zip(0..)
@@ -1339,18 +1470,223 @@ fn float_lexeme(number: &Number) -> bool {
     number.as_str().contains(['.', 'e', 'E'])
 }
 
+fn positive_target_integer(value: &Value) -> bool {
+    // Python's clock and sampling ratios are exact integers. Whether a
+    // particular ratio fits the native scheduler is checked when it is used.
+    value.as_number().is_some_and(|number| {
+        !float_lexeme(number) && !number.as_str().starts_with('-') && number.as_str() != "0"
+    })
+}
+
+fn validate_controller_timing(row: &Value, path: fmt::Arguments<'_>) -> Result<(), TargetError> {
+    if !row.is_object() {
+        return Err(invalid(format!("{path} must be an object")));
+    }
+    if let Some(grid) = row.get("grid_cycles")
+        && !positive_target_integer(grid)
+    {
+        return Err(invalid(format!(
+            "{path}.grid_cycles must be a positive integer"
+        )));
+    }
+    for key in ["clock_ratio", "sample_rate", "samples_per_controller_cycle"] {
+        if let Some(ratio) = row.get(key)
+            && !ratio
+                .as_array()
+                .is_some_and(|parts| parts.len() == 2 && parts.iter().all(positive_target_integer))
+        {
+            return Err(invalid(format!(
+                "{path}.{key} must be a ratio of two positive integers"
+            )));
+        }
+    }
+    if let Some(limits) = row.get("limits") {
+        if !limits.is_object() {
+            return Err(invalid(format!("{path}.limits must be an object")));
+        }
+        for key in ["clock_ghz", "sample_rate_ghz"] {
+            let setting = &limits[key];
+            if !setting.is_null()
+                && !setting
+                    .as_f64()
+                    .is_some_and(|value| value.is_finite() && value > 0.0)
+            {
+                return Err(invalid(format!(
+                    "{path}.limits.{key} must be finite and positive"
+                )));
+            }
+        }
+        if let Some(timestep) = limits.get("cycles_per_timestep")
+            && !positive_target_integer(timestep)
+        {
+            return Err(invalid(format!(
+                "{path}.limits.cycles_per_timestep must be a positive integer"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_drive_bounds(fields: &Value, path: impl fmt::Display) -> Result<(), TargetError> {
+    for (key, allows_zero) in [
+        ("max_slew_per_ns", false),
+        ("max_frequency_offset_hz", true),
+    ] {
+        let value = &fields[key];
+        // The Python writer uses "inf" for a stated, unlimited bound.
+        if value.is_null() || value.as_str() == Some("inf") {
+            continue;
+        }
+        if !value.as_f64().is_some_and(|bound| {
+            bound.is_finite() && (bound > 0.0 || (allows_zero && bound == 0.0))
+        }) {
+            let bound = if allows_zero {
+                "nonnegative"
+            } else {
+                "positive"
+            };
+            return Err(invalid(format!(
+                "{path}.{key} must be a {bound} number, \"inf\", or null"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_coupling_lines(document: &Value, carriers: &[i64]) -> Result<(), TargetError> {
+    let coupling = document["coupling_lines"]
+        .as_array()
+        .ok_or_else(|| invalid("coupling_lines must be an array"))?;
+    let controller_count = document["control_system"]["controllers"]
+        .as_array()
+        .map_or(0, Vec::len);
+    let mut reached = BTreeSet::new();
+    for (index, line) in coupling.iter().enumerate() {
+        if !line.is_object() {
+            return Err(invalid(format!(
+                "coupling_lines[{index}] must be an object"
+            )));
+        }
+        let controller = &line["controller"];
+        if !controller.is_null()
+            && controller
+                .as_u64()
+                .is_none_or(|controller| controller >= controller_count as u64)
+        {
+            return Err(invalid(format!(
+                "coupling_lines[{index}].controller must identify a controller or be null"
+            )));
+        }
+        let members = line["qudits"]
+            .as_array()
+            .and_then(|items| items.iter().map(Value::as_i64).collect::<Option<Vec<_>>>());
+        let Some(members) = members.filter(|members| {
+            (1..=2).contains(&members.len())
+                && members.windows(2).all(|pair| pair[0] < pair[1])
+                && members.iter().all(|id| carriers.binary_search(id).is_ok())
+        }) else {
+            return Err(invalid(format!(
+                "coupling_lines[{index}].qudits must list one or two distinct physical carriers in ascending order"
+            )));
+        };
+        if !reached.insert((members[0], members.get(1).copied())) {
+            return Err(invalid(format!(
+                "coupling_lines[{index}].qudits names a coupling output already present"
+            )));
+        }
+        let limits = &line["limits"];
+        if !limits.is_null() {
+            if !limits.is_object() {
+                return Err(invalid(format!(
+                    "coupling_lines[{index}].limits must be an object or null"
+                )));
+            }
+            let options = CouplingLineOptions::deserialize(limits)
+                .map_err(|error| invalid(format!("coupling_lines[{index}].limits: {error}")))?;
+            CouplingLine::new(members, options)
+                .map_err(|error| invalid(format!("coupling_lines[{index}].limits: {error}")))?;
+            if options.delay_ns != 0.0 {
+                return Err(invalid(format!(
+                    "coupling_lines[{index}].limits.delay_ns must be zero in {FORMAT}"
+                )));
+            }
+        }
+        // A missing grid or a zero grid inherits the controller grid.
+        let grid = &line["grid_cycles"];
+        if !grid.is_null() && grid.as_i64().is_none_or(|cycles| cycles < 0) {
+            return Err(invalid(format!(
+                "coupling_lines[{index}].grid_cycles must be a nonnegative integer"
+            )));
+        }
+        let rate = &line["sample_rate"];
+        if !rate.is_null()
+            && !rate.as_array().is_some_and(|parts| {
+                parts.len() == 2
+                    && parts
+                        .iter()
+                        .all(|part| part.as_i64().is_some_and(|n| n > 0))
+            })
+        {
+            return Err(invalid(format!(
+                "coupling_lines[{index}].sample_rate must be a ratio of two positive integers"
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn validate_document(document: &Value) -> Result<(), TargetError> {
-    for key in ["coupling_lines", "move_lines", "sites"] {
+    for key in ["move_lines", "sites"] {
         if !document.get(key).is_some_and(Value::is_array) {
             return Err(invalid(format!("{key} must be an array")));
         }
     }
-    for key in ["controllers", "links", "line_owners"] {
-        if !document["control_system"]
-            .get(key)
-            .is_some_and(Value::is_array)
-        {
+    let control = &document["control_system"];
+    let controllers = control["controllers"]
+        .as_array()
+        .ok_or_else(|| invalid("control_system.controllers must be an array"))?;
+    for key in ["links", "line_owners"] {
+        if !control.get(key).is_some_and(Value::is_array) {
             return Err(invalid(format!("control_system.{key} must be an array")));
+        }
+    }
+    let reference = &control["reference_clock_ghz"];
+    if !reference.is_null()
+        && !reference
+            .as_f64()
+            .is_some_and(|clock| clock.is_finite() && clock > 0.0)
+    {
+        return Err(invalid(
+            "control_system.reference_clock_ghz must be finite and positive",
+        ));
+    }
+    for key in ["max_concurrent_drives", "max_concurrent_readouts"] {
+        let lanes = &control[key];
+        if !lanes.is_null() && lanes.as_i64().is_none_or(|lanes| lanes <= 0) {
+            return Err(invalid(format!(
+                "control_system.{key} must be a positive integer"
+            )));
+        }
+    }
+    for (controller, row) in controllers.iter().enumerate() {
+        validate_controller_timing(
+            row,
+            format_args!("control_system.controllers[{controller}]"),
+        )?;
+        let limits = &row["limits"];
+        validate_drive_bounds(
+            limits,
+            format_args!("control_system.controllers[{controller}].limits"),
+        )?;
+        if let Some(lines) = limits["drive_lines"].as_array() {
+            for (line, row) in lines.iter().enumerate() {
+                validate_drive_bounds(
+                    row,
+                    format_args!(
+                        "control_system.controllers[{controller}].limits.drive_lines[{line}]"
+                    ),
+                )?;
+            }
         }
     }
     if !document.get("zones").is_some_and(Value::is_object) {
@@ -1446,6 +1782,117 @@ fn write_string(value: &str, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn target_rejects_invalid_controller_limits_and_coupling_grids() {
+        let source = include_str!("../../../docs/rust/targets/coupling_lines_transmons_wired.json");
+        let original: Value = serde_json::from_str(source).unwrap();
+        Target::from_json(original.to_string()).unwrap();
+
+        for (path, value) in [
+            ("/control_system/reference_clock_ghz", json!(-1)),
+            ("/control_system/reference_clock_ghz", json!(0)),
+            ("/control_system/max_concurrent_drives", json!(-1)),
+            ("/control_system/max_concurrent_drives", json!(1.0)),
+            ("/control_system/max_concurrent_drives", json!(1e300)),
+            ("/control_system/max_concurrent_readouts", json!(0)),
+            ("/control_system/max_concurrent_readouts", json!(u64::MAX)),
+            ("/coupling_lines/0/grid_cycles", json!(-1)),
+            ("/coupling_lines/0/grid_cycles", json!(1e300)),
+            ("/coupling_lines/0/sample_rate", json!(1e300)),
+            ("/coupling_lines/0/sample_rate", json!([1, 0])),
+            ("/coupling_lines/0/sample_rate", json!([1, -1])),
+        ] {
+            let mut document = original.clone();
+            *document.pointer_mut(path).unwrap() = value;
+            let err = Target::from_json(document.to_string()).unwrap_err();
+            let field = path.rsplit('/').next().unwrap();
+            assert!(err.to_string().contains(field), "{path}: {err}");
+        }
+    }
+
+    #[test]
+    fn target_rejects_invalid_coupling_members_and_limits() {
+        let source = include_str!("../../../docs/rust/targets/coupling_lines_transmons_wired.json");
+        let original: Value = serde_json::from_str(source).unwrap();
+        for (field, value) in [
+            ("qudits", json!([])),
+            ("qudits", json!([14, 14])),
+            ("qudits", json!([15, 14])),
+            ("qudits", json!([14, 77])),
+            ("qudits", json!([14, 15, 16])),
+            ("controller", json!(1)),
+            ("controller", json!(-1)),
+            ("limits", json!([])),
+            ("limits", json!([-0.25, 0.5])),
+            ("limits", json!({"amplitude_per_volt": 0.0})),
+            ("limits", json!({"max_volts": 0.5})),
+            (
+                "limits",
+                json!({"amplitude_per_volt": -0.25, "max_volts_per_ns": -0.01}),
+            ),
+            ("limits", json!({"delay_ns": 1.0})),
+        ] {
+            let mut document = original.clone();
+            document["coupling_lines"][0][field] = value;
+            let Err(err) = Target::from_json(document.to_string()) else {
+                panic!("accepted invalid coupling_lines[0].{field}");
+            };
+            assert!(
+                err.to_string()
+                    .contains(&format!("coupling_lines[0].{field}")),
+                "{err}"
+            );
+        }
+
+        let mut document = original.clone();
+        let rows = document["coupling_lines"].as_array_mut().unwrap();
+        rows.push(rows[0].clone());
+        assert!(Target::from_json(document.to_string()).is_err());
+
+        let mut document = original;
+        document["coupling_lines"][0]["limits"] =
+            json!({"amplitude_per_volt": -0.25, "max_volts": null});
+        document["control_system"]["controllers"][0]["limits"]["max_slew_per_ns"] = json!("inf");
+        Target::from_json(document.to_string()).unwrap();
+        document["coupling_lines"][0]["limits"] = json!({});
+        Target::from_json(document.to_string()).unwrap();
+        document["coupling_lines"][0]["limits"] = Value::Null;
+        Target::from_json(document.to_string()).unwrap();
+    }
+
+    #[test]
+    fn target_preserves_signed_offsets_from_python() {
+        let source = include_str!("../../../tests/parity/systems/offset.target.json");
+        let target = Target::from_json(source).unwrap();
+        let original: Value = serde_json::from_str(source).unwrap();
+        for (field, actual) in [
+            ("qudit_frequencies_hz", target.qudit_frequencies_hz()),
+            ("readout_frequencies_hz", target.readout_frequencies_hz()),
+        ] {
+            let offset = original[field][0].as_f64().unwrap();
+            assert!(offset < 0.0);
+            assert_eq!(actual[0], offset);
+        }
+    }
+
+    #[test]
+    fn target_rejects_drag_rotations_that_disagree_with_the_authored_phase() {
+        let source = include_str!("../../../tests/parity/targets/transmon_surface17.json");
+        let original: Value = serde_json::from_str(source).unwrap();
+        for invalid_rotation in [[0.0, 0.0], [0.0, 0.5], [1.0, 0.0], [0.0, -1.0]] {
+            let mut document = original.clone();
+            let rows = document["gate_calibrations"].as_array_mut().unwrap();
+            let y = rows
+                .iter_mut()
+                .find(|row| row["gate"] == "y" && row["pulse"]["phase_rotation"].is_array())
+                .unwrap();
+            y["pulse"]["phase_rotation"] = json!(invalid_rotation);
+            let err = Target::from_json(document.to_string()).unwrap_err();
+            assert!(err.to_string().contains("Y calibration"));
+        }
+    }
 
     #[test]
     fn calibration_lookup_preserves_resolved_rows_and_rejects_duplicates() {

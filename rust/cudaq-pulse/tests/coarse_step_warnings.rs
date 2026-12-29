@@ -4,7 +4,7 @@
 #![cfg(feature = "macros")]
 
 use cudaq_pulse::{
-    BuildResult, CompileOptions, SimOptions, Target, compile, kernel, simulate,
+    BuildResult, CompileOptions, PulseWarning, SimOptions, Target, compile, kernel, simulate,
     simulation::CpuProgramOptions,
     system::{NeutralAtomModel, ResidualZZ},
 };
@@ -61,7 +61,8 @@ fn explicit_neutral_atom_coarse_step_warning_matches_python()
         },
     )?;
     let warning = coarse.coarse_step_warning().expect("warning at 18.6 steps");
-    assert_eq!(warning.to_string(), oracle["message"].as_str().unwrap());
+    let view: &dyn PulseWarning = warning;
+    assert_eq!(view.to_string(), oracle["message"].as_str().unwrap());
     assert_eq!(
         coarse.postselect(|_| true)?.coarse_step_warning(),
         Some(warning)

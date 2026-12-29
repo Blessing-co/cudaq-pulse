@@ -11,6 +11,8 @@ from cudaq_pulse._target import export as export_target
 from cudaq_pulse.controller import DriveLine, ReadoutLine
 from cudaq_pulse.quantum_systems import PhysicalQudit
 
+GOLDEN = Path(__file__).with_name("scheduled_fine_delays.json")
+
 
 @pulse.kernel
 def delayed_io(q):
@@ -18,7 +20,7 @@ def delayed_io(q):
     readout(get_readout_line(q), square(40, 0.02))
 
 
-def main():
+def fixture():
     coarse = pulse.Controller(
         clock_ghz=1.0,
         drive_lines=[DriveLine(0, delay_ns=1.0), 1],
@@ -79,10 +81,8 @@ def main():
                 else [[role, q, ns] for (role, q), ns in sorted(delays.items())]
             ),
         }
-    Path(__file__).with_name("scheduled_fine_delays.json").write_text(
-        json.dumps(result, indent=2) + "\n", encoding="utf-8"
-    )
+    return result
 
 
 if __name__ == "__main__":
-    main()
+    GOLDEN.write_text(json.dumps(fixture(), indent=2) + "\n", encoding="utf-8")

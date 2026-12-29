@@ -1,0 +1,4 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Inherited exports without a direct C test call. Remove an entry when adding
+# coverage. New exports need a C test rather than an entry in this list.

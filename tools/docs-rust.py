@@ -267,19 +267,15 @@ def example_manifest(manifest: Path) -> str:
     return "\n".join([before + EXAMPLES_START, *examples, EXAMPLES_END + after])
 
 
-def report(pairs: list[dict], gates: dict[str, str]) -> None:
+def report(pairs: list[dict]) -> None:
     by_page: dict[str, Counter[str]] = defaultdict(Counter)
     for pair in pairs:
         by_page[pair["page"]][pair["status"]] += 1
     print("## Rust documentation parity\n")
-    print("| Page | Milestone | Done | Waived | Pending | Missing |")
-    print("| --- | --- | ---: | ---: | ---: | ---: |")
+    print("| Page | Done | Waived | Pending | Missing |")
+    print("| --- | ---: | ---: | ---: | ---: |")
     for page, row in sorted(by_page.items()):
-        gate = gates.get(page, gates.get(Path(page).name, "—"))
-        print(
-            f"| {page} | {gate} | {row['done']} | {row['waived']} | "
-            f"{row['pending']} | {row['missing']} |"
-        )
+        print(f"| {page} | {row['done']} | {row['waived']} | {row['pending']} | {row['missing']} |")
 
 
 def strict_gaps(pairs: list[dict], approved: dict) -> list[str]:
@@ -327,13 +323,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("unsupported Sphinx code_lang.json version")
             shown = content["entries"]
         if args.report:
-            coverage = docs / "rust/coverage.toml"
-            gates = (
-                tomllib.loads(coverage.read_text(encoding="utf-8")).get("pages", {})
-                if coverage.is_file()
-                else {}
-            )
-            report(shown, gates)
+            report(shown)
         version = tomllib.loads((root / "rust/Cargo.toml").read_text(encoding="utf-8"))[
             "workspace"
         ]["package"]["version"]

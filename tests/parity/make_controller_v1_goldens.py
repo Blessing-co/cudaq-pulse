@@ -52,8 +52,11 @@ class ExportCase:
     expected_status: str = "CQP_OK"
 
     def execute(self) -> dict[str, Any]:
-        return self.program().export_to_controller(
-            self.sample_rate_ghz, controller=None if self.controller == -1 else self.controller
+        return pulse.controller.export(
+            self.program(),
+            sample_rate_ghz=self.sample_rate_ghz,
+            controller=None if self.controller == -1 else self.controller,
+            version=1,
         )
 
 

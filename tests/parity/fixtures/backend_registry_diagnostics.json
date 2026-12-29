@@ -23,19 +23,25 @@
       "formats": [
         "cudaq-pulse.controller/3"
       ],
-      "message": "backend 'diagnostic_future' reads cudaq-pulse.controller/3; this cudaq-pulse exports cudaq-pulse.controller/1 and cudaq-pulse.controller/2"
+      "message": "backend 'diagnostic_future' reads cudaq-pulse.controller/3; this cudaq-pulse exports cudaq-pulse.controller/1 and cudaq-pulse.controller/2",
+      "problems": [],
+      "location": null
     },
     {
       "name": "無形式",
       "formats": [],
-      "message": "backend '無形式' reads no format; this cudaq-pulse exports cudaq-pulse.controller/1 and cudaq-pulse.controller/2"
+      "message": "backend '無形式' reads no format; this cudaq-pulse exports cudaq-pulse.controller/1 and cudaq-pulse.controller/2",
+      "problems": [],
+      "location": null
     }
   ],
   "missing": [
     {
       "name": "lab's Ω\n",
       "available": [],
-      "message": "no controller backend \"lab's Ω\\n\" is installed (installed: none); install a backend that registers an entry point in the 'cudaq_pulse.backends' group, or call backends.register(name, factory) in this process"
+      "message": "no controller backend \"lab's Ω\\n\" is installed (installed: none); install a backend that registers an entry point in the 'cudaq_pulse.backends' group, or call backends.register(name, factory) in this process",
+      "problems": [],
+      "location": null
     },
     {
       "name": "readout_alph",
@@ -43,7 +49,9 @@
         "readout_beta",
         "readout_alpha"
       ],
-      "message": "no controller backend 'readout_alph' is installed (installed: readout_alpha, readout_beta); did you mean 'readout_alpha'?; install a backend that registers an entry point in the 'cudaq_pulse.backends' group, or call backends.register(name, factory) in this process"
+      "message": "no controller backend 'readout_alph' is installed (installed: readout_alpha, readout_beta); did you mean 'readout_alpha'?; install a backend that registers an entry point in the 'cudaq_pulse.backends' group, or call backends.register(name, factory) in this process",
+      "problems": [],
+      "location": null
     },
     {
       "name": "!?",
@@ -51,7 +59,9 @@
         "readout_beta",
         "readout_alpha"
       ],
-      "message": "no controller backend '!?' is installed (installed: readout_alpha, readout_beta); install a backend that registers an entry point in the 'cudaq_pulse.backends' group, or call backends.register(name, factory) in this process"
+      "message": "no controller backend '!?' is installed (installed: readout_alpha, readout_beta); install a backend that registers an entry point in the 'cudaq_pulse.backends' group, or call backends.register(name, factory) in this process",
+      "problems": [],
+      "location": null
     },
     {
       "name": "cit",
@@ -59,7 +69,9 @@
         "cot",
         "cat"
       ],
-      "message": "no controller backend 'cit' is installed (installed: cat, cot); did you mean 'cot'?; install a backend that registers an entry point in the 'cudaq_pulse.backends' group, or call backends.register(name, factory) in this process"
+      "message": "no controller backend 'cit' is installed (installed: cat, cot); did you mean 'cot'?; install a backend that registers an entry point in the 'cudaq_pulse.backends' group, or call backends.register(name, factory) in this process",
+      "problems": [],
+      "location": null
     },
     {
       "name": "無形式_予備",
@@ -67,25 +79,102 @@
         "無形式",
         "readout"
       ],
-      "message": "no controller backend '無形式_予備' is installed (installed: readout, 無形式); did you mean '無形式'?; install a backend that registers an entry point in the 'cudaq_pulse.backends' group, or call backends.register(name, factory) in this process"
+      "message": "no controller backend '無形式_予備' is installed (installed: readout, 無形式); did you mean '無形式'?; install a backend that registers an entry point in the 'cudaq_pulse.backends' group, or call backends.register(name, factory) in this process",
+      "problems": [],
+      "location": null
     },
     {
       "name": "baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "available": [
         "caaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       ],
-      "message": "no controller backend 'baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' is installed (installed: caaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); install a backend that registers an entry point in the 'cudaq_pulse.backends' group, or call backends.register(name, factory) in this process"
+      "message": "no controller backend 'baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' is installed (installed: caaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa); install a backend that registers an entry point in the 'cudaq_pulse.backends' group, or call backends.register(name, factory) in this process",
+      "problems": [],
+      "location": null
     },
     {
       "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaxb",
       "available": [
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaayb"
       ],
-      "message": "no controller backend 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaxb' is installed (installed: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaayb); did you mean 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaayb'?; install a backend that registers an entry point in the 'cudaq_pulse.backends' group, or call backends.register(name, factory) in this process"
+      "message": "no controller backend 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaxb' is installed (installed: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaayb); did you mean 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaayb'?; install a backend that registers an entry point in the 'cudaq_pulse.backends' group, or call backends.register(name, factory) in this process",
+      "problems": [],
+      "location": null
     }
   ],
   "execution": {
     "message": "backend execution failed on a device",
-    "display": "backend execution failed on a device"
+    "display": "backend execution failed on a device",
+    "problems": [],
+    "location": null
+  },
+  "supplied": {
+    "missing": "unknown_controller",
+    "cases": [
+      {
+        "kind": "BackendError",
+        "header": "could not configure the controller",
+        "display": "could not configure the controller:\n  controller.status: no status returned\n  controller.toml:9:4: program.lines[2]: line is unavailable; choose an active line\n  installation.json: check the device mapping"
+      },
+      {
+        "kind": "BackendNotFoundError",
+        "header": "no controller backend 'unknown_controller' is installed (installed: none); install a backend that registers an entry point in the 'cudaq_pulse.backends' group, or call backends.register(name, factory) in this process",
+        "display": "no controller backend 'unknown_controller' is installed (installed: none); install a backend that registers an entry point in the 'cudaq_pulse.backends' group, or call backends.register(name, factory) in this process:\n  controller.status: no status returned\n  controller.toml:9:4: program.lines[2]: line is unavailable; choose an active line\n  installation.json: check the device mapping"
+      },
+      {
+        "kind": "IncompatibleBackendError",
+        "header": "the controller cannot play this program",
+        "display": "the controller cannot play this program:\n  controller.status: no status returned\n  controller.toml:9:4: program.lines[2]: line is unavailable; choose an active line\n  installation.json: check the device mapping"
+      }
+    ],
+    "metadata": {
+      "problems": [
+        {
+          "message": "no status returned",
+          "path": "controller.status",
+          "fix": null,
+          "file": null,
+          "line": null,
+          "column": null,
+          "source": null,
+          "value": null
+        },
+        {
+          "message": "line is unavailable",
+          "path": "program.lines[2]",
+          "fix": "choose an active line",
+          "file": "controller.toml",
+          "line": 9,
+          "column": 4,
+          "source": "line = 2",
+          "value": 2
+        },
+        {
+          "message": "check the device mapping",
+          "path": "",
+          "fix": null,
+          "file": "installation.json",
+          "line": null,
+          "column": null,
+          "source": null
+        }
+      ],
+      "location": {
+        "message": "line is unavailable",
+        "path": "program.lines[2]",
+        "fix": "choose an active line",
+        "file": "controller.toml",
+        "line": 9,
+        "column": 4,
+        "source": "line = 2",
+        "value": 2
+      }
+    },
+    "validation_row": [
+      "REFUSED",
+      "annotated",
+      "the controller cannot play this program:\n  controller.status: no status returned\n  controller.toml:9:4: program.lines[2]: line is unavailable; choose an active line\n  installation.json: check the device mapping"
+    ],
+    "capped": "too many problems:\n  controller.status: no status returned\n  controller.status: no status returned\n  controller.status: no status returned\n  controller.status: no status returned\n  controller.status: no status returned\n  controller.status: no status returned\n  controller.status: no status returned\n  controller.status: no status returned\n  controller.status: no status returned\n  controller.status: no status returned\n  ... and 1 more"
   }
 }

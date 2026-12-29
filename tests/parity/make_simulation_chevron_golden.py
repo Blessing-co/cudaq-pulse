@@ -42,7 +42,12 @@ def fixture():
             dt_ns=DT_NS,
             backend="cpu",
         )
-        density = sweep.density_matrix.reshape(-1, levels * levels)
+        members = [sweep[index] for index in np.ndindex(sweep.shape)]
+        shape = (len(DETUNINGS_HZ), len(AMPLITUDES))
+        reshaped = pulse.SweepResult(members=members, shape=shape)
+        assert reshaped.shape == shape
+        assert reshaped[1, 0] is members[shape[1]]
+        density = reshaped.density_matrix.reshape(-1, levels * levels)
         cases.append(
             {
                 "levels": levels,

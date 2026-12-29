@@ -5,7 +5,9 @@
 
 import json
 
+import cudaq_pulse as pulse
 import numpy as np
+import pytest
 
 from .make_simulation_chevron_golden import GOLDEN, fixture
 
@@ -23,3 +25,7 @@ def test_simulation_chevron_matches_python():
         actual.pop("anharmonicity_hz"), expected.pop("anharmonicity_hz"), rtol=1e-12, atol=0
     )
     assert actual == expected
+    with pytest.raises(ValueError):
+        pulse.SweepResult(
+            members=[], shape=(len(actual["amplitudes"]), len(actual["detunings_hz"]))
+        )

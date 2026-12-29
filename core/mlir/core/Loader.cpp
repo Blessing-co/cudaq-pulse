@@ -1565,11 +1565,10 @@ public:
     return out;
   }
 
-  /// `source` (a module read() gave, which this takes and changes) loaded
-  /// as `entry`: see loader::function().
+  /// Load `entry` by copying just the program and declarations it needs.
   mlir::OwningOpRef<mlir::ModuleOp>
-  load_function(mlir::OwningOpRef<mlir::ModuleOp> source,
-                const std::string &entry, double clock_ghz, int64_t qudits,
+  load_function(mlir::ModuleOp source, const std::string &entry,
+                double clock_ghz, int64_t qudits,
                 const std::map<std::string, std::array<double, 3>> &latencies,
                 const std::map<std::string, int64_t> &keys,
                 const std::map<int64_t, int64_t> &devices,
@@ -1582,7 +1581,7 @@ public:
                                   " has no exact period in femtoseconds");
     // A module that states its clock must state the quantum system's: its
     // times are counted in that clock's cycles.
-    if (pulse::ControlSystemAttr stated = pulse::controlSystemOf(*source))
+    if (pulse::ControlSystemAttr stated = pulse::controlSystemOf(source))
       if (stated.getClockPeriodFsNumerator() !=
               controlSystem.getClockPeriodFsNumerator() ||
           stated.getClockPeriodFsDenominator() !=
@@ -1595,7 +1594,7 @@ public:
     // The entry is a function of the module's own symbol table, where the
     // functions it calls are found too.
     mlir::Operation *named = mlir::SymbolTable::lookupSymbolIn(
-        source->getOperation(), llvm::StringRef(entry));
+        source.getOperation(), llvm::StringRef(entry));
     if (!named)
       throw std::invalid_argument("load: the module has no function named " +
                                   entry);
@@ -1633,7 +1632,7 @@ public:
     }
     std::vector<std::string> names;
     if (!valued.empty() || !given.empty())
-      names = valueNames(*source, found, entry, valued, given);
+      names = valueNames(source, found, entry, valued, given);
     if (!llvm::hasSingleElement(found.getBody()))
       throw std::invalid_argument("load: " + entry +
                                   " has more than one block");
@@ -1647,16 +1646,19 @@ public:
     // The values that set a length are put in first, so that what is
     // checked and scheduled below counts with them: a loop's bounds among
     // them. The others stay arguments, named in the loaded module.
+    mlir::OwningOpRef<mlir::func::FuncOp> working(
+        mlir::cast<mlir::func::FuncOp>(found->clone()));
+    auto main = *working;
     mlir::ArrayAttr keptNames;
     bool putIn = false;
     if (!valued.empty())
-      keptNames = bindValues(*source, found, valued, names, given, putIn);
+      keptNames = bindValues(source, main, valued, names, given, putIn);
     if (putIn)
-      refuseRunTimeLengths(found, entry);
-    refuseUnsupported(found, /*called=*/false);
+      refuseRunTimeLengths(main, entry);
+    refuseUnsupported(main, /*called=*/false);
     // With a policy to schedule it by, the function is one that is not
     // scheduled, and its caller schedules what this returns.
-    pulse::ScheduleState state = pulse::scheduleStateOf(found);
+    pulse::ScheduleState state = pulse::scheduleStateOf(main);
     if (!schedule.empty() && state != pulse::ScheduleState::Unscheduled)
       throw std::invalid_argument(
           "load: " + entry + " is scheduled already and schedule=\"" +
@@ -1683,13 +1685,13 @@ public:
     module->getOperation()->setAttr(pulse::kControlSystemAttr, controlSystem);
     // A module that holds a coupling line says so, as its ops verify only
     // there.
-    if ((*source)->hasAttr(pulse::kCouplingLinesAttr))
+    if (source->hasAttr(pulse::kCouplingLinesAttr))
       module->getOperation()->setAttr(pulse::kCouplingLinesAttr,
                                       builder_.getUnitAttr());
     // The classical functions the program calls are stated by the module,
     // beside its functions; the links they travel on are the control
     // system's, written by the caller.
-    for (mlir::Operation &op : *source->getBody())
+    for (mlir::Operation &op : *source.getBody())
       if (auto stated = mlir::dyn_cast<classical::CallableOp>(op)) {
         if (stated.getSymName() == "main")
           throw std::invalid_argument(
@@ -1722,12 +1724,11 @@ public:
                             builder_.getI64IntegerAttr(device->second));
         module->push_back(callable);
       }
-    auto main = mlir::cast<mlir::func::FuncOp>(found->clone());
-    module->push_back(main);
+    module->push_back(working.release());
     // Only a call the loader writes out names the call a pulse came from
     // (pulse::expandCallsMarked): a pulse.from_call the module writes is
     // not read.
-    if ((*source)->hasAttr(pulse::kCouplingLinesAttr)) [[unlikely]] {
+    if (source->hasAttr(pulse::kCouplingLinesAttr)) [[unlikely]] {
       mlir::StringAttr fromCall;
       main.walk([&](pulse::DriveBasebandOp baseband) {
         if (!fromCall)
@@ -1740,13 +1741,13 @@ public:
     // its own: it is held to the range again.
     bool keepsCalls = false, wrote = false, written = false;
     if (!schedule.empty())
-      keepsCalls = keepCalled(*source, *module, main, entry);
+      keepsCalls = keepCalled(source, *module, main, entry);
     else if (putIn && holdsCall(main)) [[unlikely]]
       // As written, with values put in: the calls are kept until each runs
       // its function timed for the numbers it passes (below).
-      written = keepCalled(*source, *module, main, entry);
+      written = keepCalled(source, *module, main, entry);
     else
-      wrote = writeCalls(*source, *module, main, entry);
+      wrote = writeCalls(source, *module, main, entry);
     // A value a call passes on reaches the lengths of the operations it
     // wrote: they are folded too, and the marks of the values go.
     if (putIn)
@@ -1832,7 +1833,7 @@ public:
     // that tone follows are given again from the quantum system once the
     // function is bound (loader::placeCouplingLines): the module's are not
     // read.
-    const bool coupled = (*source)->hasAttr(pulse::kCouplingLinesAttr);
+    const bool coupled = source->hasAttr(pulse::kCouplingLinesAttr);
     main.walk([&](mlir::Operation *op) {
       if (op == main.getOperation())
         return;
@@ -3116,14 +3117,19 @@ std::vector<std::string> heldCalls(mlir::ModuleOp module) {
   return names;
 }
 
+mlir::OwningOpRef<mlir::ModuleOp> function(mlir::ModuleOp module,
+                                           const LoadFunctionInputs &input) {
+  mlir::MLIRContext *ctx = module->getContext();
+  return Loader(ctx).load_function(
+      module, input.entry, input.clockGHz, input.qudits, input.latencies,
+      input.dispatchKeys, input.linkIds, input.schedule, input.values,
+      input.copyCalledFunctions);
+}
+
 mlir::OwningOpRef<mlir::ModuleOp>
 function(mlir::OwningOpRef<mlir::ModuleOp> module,
          const LoadFunctionInputs &input) {
-  mlir::MLIRContext *ctx = module->getContext();
-  return Loader(ctx).load_function(
-      std::move(module), input.entry, input.clockGHz, input.qudits,
-      input.latencies, input.dispatchKeys, input.linkIds, input.schedule,
-      input.values, input.copyCalledFunctions);
+  return function(*module, input);
 }
 
 bool setsLength(mlir::Value value, mlir::ModuleOp module, bool widthOnly) {

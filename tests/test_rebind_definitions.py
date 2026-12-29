@@ -163,6 +163,17 @@ def x_starts(program) -> list[int]:
 # ── The result is a fresh load's ────────────────────────────────────────────
 
 
+def test_a_swap_keeps_the_order_of_resolved_callees():
+    builder = native.PulseModuleBuilder()
+    source = shot().encode()
+    definitions = {"x": gate("x", 40), "y": gate("y", 16)}
+    changed = {"x": gate("x", 64)}
+    held = builder.read_module(source, definitions, "shot", [])
+    swapped = builder.swap_definitions(held, changed, "shot", [], 1.0)
+    fresh = builder.read_module(source, definitions | changed, "shot", [])
+    assert swapped.print() == fresh.print()
+
+
 @pytest.mark.parametrize("policy", POLICIES)
 def test_it_equals_a_fresh_load_with_the_new_definitions(plain, system, policy):
     program = load(system, shot(period=72), policy)

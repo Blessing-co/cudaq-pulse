@@ -44,6 +44,12 @@ fn checked_qudit_lookups_match_python() {
         assert_eq!(expected[name]["kind"], python_kind);
         assert_eq!(error.kind(), kind);
         assert_eq!(error.error_code(), None);
+        assert_eq!(expected[name].get("location"), Some(&Value::Null));
+        assert!(error.location().is_none());
+        assert_eq!(
+            error.problems().count(),
+            expected[name]["problems"].as_array().unwrap().len()
+        );
         assert_eq!(
             error.to_string(),
             expected[name]["message"].as_str().unwrap()

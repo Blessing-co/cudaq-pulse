@@ -9,7 +9,7 @@ from pathlib import Path
 from cudaq_pulse import electronics as e
 
 
-def run():
+def display_fixture():
     clock = e.Reference(0.1)
     drive_clock = e.Sequencer(0.5, clock, 4)
     read_clock = e.Sequencer(0.5, clock, 4)
@@ -64,8 +64,12 @@ def run():
         "nested": str(nested),
         "measured": str(nested.with_measured({element.readout.probe: 16.0})),
     }
+    return cases
+
+
+def run():
     Path(__file__).with_name("electronics_system_display.json").write_text(
-        json.dumps(cases, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        json.dumps(display_fixture(), indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
 
 

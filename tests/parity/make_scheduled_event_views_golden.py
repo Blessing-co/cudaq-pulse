@@ -35,7 +35,7 @@ def event_fields(event):
     }
 
 
-def main():
+def fixture():
     system = pulse.quantum_system("transmon_surface17")
     program = pulse.compile(timeline, quantum_system=system, schedule="asap").lower(
         system.qudits[0]
@@ -56,7 +56,7 @@ def main():
                 "last_sample": [float(samples[-1].real), float(samples[-1].imag)],
             }
         )
-    values = {
+    return {
         "schedule": [event_fields(event) for event in program.schedule],
         "pulses": pulses,
         "synthetic": [
@@ -65,10 +65,9 @@ def main():
             event_fields(ScheduledEvent("wait", 5, 2, None, None)),
         ],
     }
-    Path(__file__).with_name("scheduled_event_views.json").write_text(
-        json.dumps(values, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
 
 
 if __name__ == "__main__":
-    main()
+    Path(__file__).with_name("scheduled_event_views.json").write_text(
+        json.dumps(fixture(), indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )

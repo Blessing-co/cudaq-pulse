@@ -6,14 +6,18 @@
 
 #include "ContextDialects.h"
 #include "InPlacePool.h"
+#include "Schedule.h"
 #include "cudaq-pulse/Dialect/Pulse/CouplingLines.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/Support/ThreadPool.h"
 #include "mlir/AsmParser/AsmParser.h"
+#include "mlir/IR/Block.h"
+#include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/MLIRContext.h"
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Rewrite/FrozenRewritePatternSet.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <cstdlib>
@@ -22,6 +26,7 @@
 #include <mutex>
 #include <optional>
 #include <pthread.h>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -88,7 +93,9 @@ public:
     return *current;
   }
 
-  /// Run `context`'s passes on the pool. `context` has threading disabled.
+  /// Install the pool before publishing the context. MLIR's setThreadPool
+  /// enables multithreading and the shared type and attribute uniquer locks,
+  /// even when the load pool executes passes on the caller's thread.
   static void share(mlir::MLIRContext &context, Pool which = Pool::Compile) {
     context.setThreadPool(pool(which));
   }
@@ -127,10 +134,9 @@ private:
 /// texts set_attributes() parsed in it.
 class ContextStore {
 public:
-  /// (policy, rcp's four resource limits or zeros, whether the classical
-  /// calls are checked, whether the frame-changes pass runs).
-  using Options =
-      std::tuple<std::string, int64_t, int64_t, int64_t, int64_t, bool, bool>;
+  using Options = SchedulePipelineOptions;
+  using ParsedDefinition =
+      std::shared_ptr<const mlir::OwningOpRef<mlir::ModuleOp>>;
 
   /// `pool` is the pool `context` runs its passes on (CompileThreads).
   explicit ContextStore(
@@ -315,6 +321,58 @@ public:
     return attr;
   }
 
+  /// Retain small parsed definitions in their load context. Exact source and
+  /// name determine both the IR and its recorded diagnostic locations.
+  static ParsedDefinition parsedDefinition(
+      mlir::MLIRContext *context, llvm::StringRef name, llvm::StringRef text,
+      llvm::function_ref<mlir::OwningOpRef<mlir::ModuleOp>()> parse) {
+    const bool cacheable = text.size() <= kMaxDefinitionBytes;
+    auto matches = [&](const DefinitionEntry &entry) {
+      return name == entry.name && text == entry.text;
+    };
+    if (cacheable) {
+      std::lock_guard<std::mutex> guard(lock());
+      auto found = contexts().find(context);
+      if (found != contexts().end() && found->second->definitions) {
+        const auto &entries = *found->second->definitions;
+        auto entry = std::find_if(entries.begin(), entries.end(), matches);
+        if (entry != entries.end())
+          return entry->module;
+      }
+    }
+    auto module = parse();
+    if (!module)
+      return {};
+    // Deleting an unavailable drive line can compare the source's syncs.
+    // Assign operation order before publishing IR shared by concurrent loads,
+    // since isBeforeInBlock can otherwise populate those indices lazily.
+    if (cacheable)
+      (*module)->walk([](mlir::Block *block) { block->recomputeOpOrder(); });
+    auto made = std::make_shared<const mlir::OwningOpRef<mlir::ModuleOp>>(
+        std::move(module));
+    if (!cacheable)
+      return made;
+    ParsedDefinition evicted;
+    {
+      std::lock_guard<std::mutex> guard(lock());
+      auto found = contexts().find(context);
+      if (found == contexts().end())
+        return made;
+      auto &entries = found->second->definitions;
+      if (!entries)
+        entries = std::make_unique<std::vector<DefinitionEntry>>();
+      auto entry = std::find_if(entries->begin(), entries->end(), matches);
+      if (entry != entries->end())
+        return entry->module;
+      if (entries->size() == kMaxDefinitions) {
+        evicted = std::move(entries->front().module);
+        entries->erase(entries->begin());
+      }
+      entries->push_back({name.str(), text.str(), made});
+    }
+    return made;
+  }
+
   /// The lock is held across fork, so that a child inherits it unlocked.
   /// The child runs every context's passes on a pool of its own, of the
   /// same kind: the parent's threads are not in it.
@@ -342,6 +400,13 @@ private:
   std::unique_ptr<AttrNames> attrNames;
   static constexpr size_t kMaxTexts = 64;
   std::unordered_map<std::string, mlir::Attribute> texts;
+  struct DefinitionEntry {
+    std::string name, text;
+    ParsedDefinition module;
+  };
+  static constexpr size_t kMaxDefinitions = 8;
+  static constexpr size_t kMaxDefinitionBytes = 16 * 1024;
+  std::unique_ptr<std::vector<DefinitionEntry>> definitions;
   // Frozen pattern sets by key (canonicalPatternsFor, foldBinding).
   static constexpr size_t kMaxPatternSets = 64;
   std::unordered_map<std::string,
@@ -370,6 +435,9 @@ makeContext(const mlir::DialectRegistry &registry,
         : context(registry, mlir::MLIRContext::Threading::DISABLED),
           store(&context, pool) {
       CompileThreads::share(context, pool);
+      if (!context.isMultithreadingEnabled())
+        throw std::runtime_error(
+            "Pulse requires thread-safe pooled MLIR contexts");
     }
     mlir::MLIRContext context;
     ContextStore store;

@@ -59,9 +59,28 @@ typedef struct {
   int64_t end_cycles;
 } cqp_idle_fill;
 
+typedef struct {
+  size_t size;
+  const char *bytecode;
+  size_t bytecode_size;
+  int64_t qudit;
+  /* The traced source site. -1 means the end of the entry function. */
+  int64_t site;
+  /* Zero-based occurrence of that site in the prepared source. */
+  size_t occurrence;
+  uint32_t after;
+  /* A marker n is exported by the site table as site -n-1. */
+  uint32_t marker;
+  int64_t wait_before_cycles;
+  int64_t wait_after_cycles;
+} cqp_idle_source_drive;
+
 /* Caller owns each acquired handle. Calls on one handle are serialized.
  * Release and free require all prior uses of that handle to have finished. */
 CQP_API cqp_status cqp_context_acquire(cqp_context *out);
+/* Create one independent compiler context per parallel worker. Passes
+ * execute on the calling thread. Release with cqp_context_release. */
+CQP_API cqp_status cqp_context_acquire_private(cqp_context *out);
 CQP_API void cqp_context_release(cqp_context context);
 
 /* Input buffers are borrowed for the call. The module keeps its context
@@ -92,6 +111,13 @@ CQP_API cqp_status cqp_module_schedule(cqp_module module,
  * for same-timing definition swaps. The caller owns a non-NULL snapshot. */
 CQP_API cqp_status cqp_module_schedule_with_placed(
     cqp_module module, const cqp_schedule_options *options, cqp_module *placed);
+/* Consume an exclusively owned handle in *module and schedule it. On success,
+ * ownership returns through *module. On failure, *module is NULL and the old
+ * handle is freed. A separate placed output can retain a loaded call snapshot.
+ */
+CQP_API cqp_status cqp_module_schedule_owned(
+    cqp_module *module, const cqp_schedule_options *options,
+    cqp_module *placed);
 
 typedef enum {
   CQP_RESULT_WAIT_DRIVE = 0,
@@ -100,6 +126,7 @@ typedef enum {
 } cqp_result_wait_line_kind;
 
 typedef struct {
+  size_t size;
   int64_t readout_operation;
   /* One cqp_result_wait_line_kind, validated even for foreign callers. */
   uint32_t line_kind;
@@ -110,8 +137,9 @@ typedef struct {
 /* Clone an unscheduled module, assign transport operation IDs and replace
  * its per-line result waits. A wait's cycles are relative to readout end,
  * in program cycles. The qudit is -1 for other lines without a carrier.
- * Pass zero waits to assign IDs for the first scheduled export.
- * The caller owns the returned unscheduled module. */
+ * Set size to sizeof(cqp_result_wait) on each wait. Pass zero waits to assign
+ * IDs for the first scheduled export. The caller owns the returned
+ * unscheduled module. */
 CQP_API cqp_status cqp_module_with_result_waits(cqp_module module,
                                                 const cqp_result_wait *waits,
                                                 size_t wait_count,
@@ -127,7 +155,7 @@ CQP_API cqp_status cqp_module_swap_placed(cqp_module placed,
 
 CQP_API cqp_status cqp_module_check_program_limits(cqp_module module,
                                                    int64_t readout_latency);
-/* Apply attached line delays to a timed loaded entry and place its frame
+/* Apply attached line delays to a timed loaded entry and place its tone-state
  * changes again. An entry already placed is left as is. On failure the
  * module is unchanged. Readout latency is in program cycles. */
 CQP_API cqp_status cqp_module_apply_loaded_line_delays(cqp_module module,
@@ -135,14 +163,31 @@ CQP_API cqp_status cqp_module_apply_loaded_line_delays(cqp_module module,
 /* Clone a fixed schedule and place the recorded fills at their absolute
  * times. Reading fills require the base to hold their synchronized lines.
  * A reading fill can submit classical requests without taking the answers.
- * The caller owns the result. */
+ * In a single fixed-period drive loop, a same-round window in the first
+ * round places its ordinary drives in the retained body for every round.
+ * Set size to sizeof(cqp_idle_fill) on each fill. The caller owns the result. */
 CQP_API cqp_status cqp_module_insert_idle_fills(cqp_module module,
                                                 const cqp_idle_fill *fills,
                                                 size_t fill_count,
                                                 cqp_module *out);
+/* Copy a prepared program and insert fixed drives and waits on one ordinary
+ * drive line per fill, with their padding.
+ * Apply the program's scheduling policy to the returned module separately.
+ * Set size to sizeof(cqp_idle_source_drive) on each drive. All input buffers
+ * are borrowed for this call. Release *out with cqp_module_free on success. */
+CQP_API cqp_status cqp_module_splice_idle_drives(
+    cqp_module module, const cqp_idle_source_drive *drives, size_t count,
+    cqp_module *out);
+
 CQP_API cqp_status cqp_module_serialize(cqp_module module, cqp_buffer *out);
 CQP_API cqp_status cqp_module_bind(cqp_module module, const double *values,
                                    size_t count, cqp_module *out);
+/* Bind, fold and schedule a copy of a packed kernel entry whose qudits are
+ * already placed. Values and options are borrowed. Release *out with
+ * cqp_module_free on success. */
+CQP_API cqp_status cqp_module_bind_and_schedule(
+    cqp_module module, cqp_span_f64 values, const cqp_schedule_options *options,
+    cqp_module *out);
 /* Bind and fold a copy before scheduling its now-concrete durations. */
 CQP_API cqp_status cqp_module_specialize(cqp_module module, cqp_span_f64 floats,
                                          cqp_span_i64 integers,
@@ -161,6 +206,12 @@ typedef struct {
 CQP_API cqp_status cqp_module_place_qudits(cqp_module module,
                                            const cqp_qudit_placement *placement,
                                            cqp_module *out);
+
+/* Place runtime qudits on an exclusively owned module. On success, *module
+ * retains ownership. On failure the module is freed and *module is NULL.
+ * Placement spans are borrowed for the duration of the call. */
+CQP_API cqp_status cqp_module_place_qudits_owned(
+    cqp_module *module, const cqp_qudit_placement *placement);
 
 /* Bind runtime qudits and numeric arguments on a copy before scheduling.
  * The input module and all spans are borrowed for the call. */
@@ -189,21 +240,24 @@ CQP_API cqp_status cqp_module_rebind_amplitude(cqp_module module,
                                                cqp_module *out);
 
 typedef struct {
+  size_t size;
   int64_t tone;
   double phase_rad;
 } cqp_window_phase;
 
 /* Cut a scheduled module to [start_cycles, end_cycles) and move its origin
- * to cycle zero. Each gap phase is applied to the named tone. A NaN
- * restart_ns preserves oscillators between programs; otherwise their phase
- * restarts after this much time from the shot's beginning. The independently
- * owned result is released with cqp_module_free. */
+ * to cycle zero. Each gap phase is applied to the named tone. Set size to
+ * sizeof(cqp_window_phase) on each phase. A NaN restart_ns preserves
+ * oscillators between programs. Otherwise their phase restarts after this
+ * much time from the shot's beginning. Release the independently owned
+ * result with cqp_module_free. */
 CQP_API cqp_status cqp_module_program_window(
     cqp_module module, int64_t start_cycles, int64_t end_cycles,
     const cqp_window_phase *gap_phases, size_t gap_phase_count,
     double restart_ns, cqp_module *out);
 
 typedef struct {
+  size_t size;
   const char *name;
   int64_t cycles;
 } cqp_calibration_length;
@@ -218,8 +272,10 @@ typedef struct {
   const cqp_schedule_options *schedule;
 } cqp_kernel_definition_options;
 
-/* Make validated calibration MLIR from a generic kernel module. The source
- * stays borrowed for the call. Free the returned text with cqp_buffer_free. */
+/* Make validated calibration MLIR from a generic kernel module. Set size to
+ * sizeof(record) for the options, schedule and each length default. The
+ * source stays borrowed for the call. Free the returned text with
+ * cqp_buffer_free. */
 CQP_API cqp_status cqp_definition_from_kernel(
     cqp_module module, const cqp_kernel_definition_options *options,
     cqp_buffer *out);

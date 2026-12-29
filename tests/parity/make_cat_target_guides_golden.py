@@ -14,7 +14,7 @@ from tests.test_tutorials import code_blocks
 
 ROOT = Path(__file__).resolve().parents[2]
 GUIDE = ROOT / "docs/targets/cat_qubits/target.rst"
-FIXTURE = ROOT / "docs/rust/targets/cat_target_guides.json"
+GOLDEN = ROOT / "docs/rust/targets/cat_target_guides.json"
 
 
 def controller_targets():
@@ -63,8 +63,11 @@ def chain_parameters():
     }
 
 
+def fixture():
+    return {"controller_targets": controller_targets(), "chain": chain_parameters()}
+
+
 if __name__ == "__main__":
-    fixture = {"controller_targets": controller_targets(), "chain": chain_parameters()}
-    FIXTURE.write_text(
-        json.dumps(fixture, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n"
+    GOLDEN.write_text(
+        json.dumps(fixture(), sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n"
     )

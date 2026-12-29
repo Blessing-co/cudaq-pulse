@@ -55,13 +55,13 @@ def rows(lowered):
     }
 
 
-def main():
+def fixture():
     with_processors = _device(True, processors=True)
     without_processors = _device(True)
     single = pulse.compile(one_round, quantum_system=with_processors, schedule="asap").lower(
         with_processors.qudits[0]
     )
-    data = {
+    return {
         "target": export(with_processors),
         "cases": {
             "resolved": usage(two_rounds, with_processors),
@@ -70,10 +70,9 @@ def main():
             "zero_calls_on_second": rows(single),
         },
     }
-    Path(__file__).with_name("controller_usage_placement.json").write_text(
-        json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
 
 
 if __name__ == "__main__":
-    main()
+    Path(__file__).with_name("controller_usage_placement.json").write_text(
+        json.dumps(fixture(), indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )

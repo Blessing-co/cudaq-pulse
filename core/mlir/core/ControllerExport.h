@@ -43,6 +43,14 @@ Value fromModule(mlir::ModuleOp module, bool runtime, Value metadata,
 Value flatFromModule(mlir::ModuleOp module, bool runtime, Value metadata,
                      const FlatRole *role, bool emulator = false);
 
+/// Project a typed detail walk onto one controller, including probe windows.
+Value detailPartFromModule(mlir::ModuleOp module, bool runtime,
+                           int64_t selector);
+
+/// Filter and convert the typed detail projection without changing global IDs.
+void selectControllerDetailPart(mlir::ModuleOp module, Value &program,
+                                int64_t selector);
+
 /// Project the selected event occurrences into an emulator artifact.
 Value emulatorArtifact(Value program);
 

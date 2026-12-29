@@ -6,7 +6,10 @@
 use cudaq_pulse::{BuildResult, CompileOptions, EventKind, Gate, NS, compile, kernel};
 use cudaq_pulse::{
     gpu::GpuRuntime,
-    simulation::{CpuProgramOptions, SimOptions, SimulationBackend, SimulationResult, simulate},
+    simulation::{
+        CpuProgramOptions, SimOptions, SimulationBackend, SimulationIntegrator, SimulationResult,
+        simulate,
+    },
     system::Coupling,
 };
 use cudaq_pulse_examples::{ExampleResult, transmon_target};
@@ -100,6 +103,7 @@ fn simulate_pair(backend: SimulationBackend<'_>) -> ExampleResult<SimulationResu
             program: options,
             dt_ns: Some(0.02),
             backend,
+            integrator: Some(SimulationIntegrator::Rk4),
             ..Default::default()
         },
     )?)
@@ -125,7 +129,7 @@ fn main() -> ExampleResult {
             .map_or(SimulationBackend::Cpu, SimulationBackend::Gpu),
     )?;
     let dimension = result.density.dimension();
-    println!("=== Final state: qudits [{D2}, {X1}], shape ({dimension}, {dimension}) ===");
+    println!("=== Final state: qudits ({D2}, {X1}), shape ({dimension}, {dimension}) ===");
     println!("Density-matrix trace: {:.8}", trace(&result));
     let x1 = result.level_populations(X1 as i64).unwrap()[1];
     let d2 = result.level_populations(D2 as i64).unwrap()[1];
@@ -137,6 +141,7 @@ fn main() -> ExampleResult {
 #[test]
 fn cpu_matches_python_reference() -> ExampleResult {
     let result = simulate_pair(SimulationBackend::Cpu)?;
+    assert_eq!(result.qudits, [D2 as i64, X1 as i64]);
     assert_eq!(result.density.dimension(), LEVELS * LEVELS);
     assert!((trace(&result) - 1.0).abs() < 1e-9);
     let x1 = result.level_populations(X1 as i64).unwrap()[1];

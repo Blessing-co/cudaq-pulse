@@ -1,0 +1,195 @@
+{
+  "new_resources": {
+    "windows": [
+      [
+        0,
+        64,
+        true,
+        "filled by pump_on()"
+      ]
+    ],
+    "drives": [
+      [
+        0,
+        64,
+        "coupling",
+        0.0,
+        1.0
+      ],
+      [
+        0,
+        64,
+        "drive",
+        0.0,
+        -0.4
+      ],
+      [
+        0,
+        64,
+        "drive",
+        0.0,
+        0.1
+      ]
+    ]
+  },
+  "busy_buffer": {
+    "windows": [
+      [
+        0,
+        64,
+        false,
+        "left alone: pump_on() drives the coupling line of qudits 0 and 1, and qudit 1 is busy from 0 to 32"
+      ]
+    ],
+    "drives": [
+      [
+        0,
+        32,
+        "drive",
+        0.0,
+        0.2
+      ],
+      [
+        0,
+        64,
+        "drive",
+        0.0,
+        0.1
+      ]
+    ]
+  },
+  "continued_tone": {
+    "windows": [
+      [
+        32,
+        96,
+        true,
+        "filled by pump_on()"
+      ]
+    ],
+    "drives": [
+      [
+        0,
+        32,
+        "coupling",
+        0.0,
+        0.5
+      ],
+      [
+        32,
+        64,
+        "coupling",
+        0.25,
+        1.0
+      ],
+      [
+        32,
+        64,
+        "drive",
+        0.0,
+        -0.4
+      ],
+      [
+        32,
+        64,
+        "drive",
+        0.0,
+        0.1
+      ],
+      [
+        96,
+        32,
+        "coupling",
+        0.25,
+        0.5
+      ]
+    ]
+  },
+  "half_pump": {
+    "windows": [
+      [
+        0,
+        64,
+        true,
+        "filled by pump_on()"
+      ]
+    ],
+    "drives": [
+      [
+        0,
+        64,
+        "coupling",
+        0.0,
+        0.5
+      ],
+      [
+        0,
+        64,
+        "drive",
+        0.0,
+        -0.2
+      ],
+      [
+        0,
+        64,
+        "drive",
+        0.0,
+        0.1
+      ]
+    ]
+  },
+  "companion_grid": {
+    "available": {
+      "windows": [
+        [
+          0,
+          64,
+          true,
+          "filled by short_pump()"
+        ]
+      ],
+      "drives": [
+        [
+          0,
+          64,
+          "drive",
+          0.0,
+          0.1
+        ],
+        [
+          16,
+          32,
+          "coupling",
+          0.0,
+          0.5
+        ]
+      ]
+    },
+    "busy": {
+      "windows": [
+        [
+          0,
+          64,
+          false,
+          "left alone: short_pump() drives the coupling line of qudits 0 and 1, and qudit 1 is busy from 0 to 32"
+        ]
+      ],
+      "drives": [
+        [
+          0,
+          32,
+          "drive",
+          0.0,
+          0.2
+        ],
+        [
+          0,
+          64,
+          "drive",
+          0.0,
+          0.1
+        ]
+      ]
+    }
+  }
+}

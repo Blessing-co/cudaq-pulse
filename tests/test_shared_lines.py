@@ -764,6 +764,50 @@ def test_rounds_in_one_arm_of_a_branch_do_not_play_with_the_other_arm():
     _lowered(either, shared, 0, 1, 2, unroll_threshold=10)
 
 
+def test_a_branch_across_different_periods_is_checked_by_walking_the_loop(monkeypatch):
+    from cudaq_pulse import _shared_lines
+    from cudaq_pulse.controller import _walk
+
+    @pulse.kernel
+    def different_periods(a, b, c):
+        ra = get_readout_line(a)
+        rc = get_readout_line(c)
+        m = readout(get_readout_line(b), square(100, 0.05))
+        sync(ra, rc)
+        if m:
+            for _ in range(1000):
+                readout(ra, square(100, 0.05))
+                readout(rc, square(160, 0.05))
+
+    dedicated = _system([0, 1, 2], drive_lines=(0, 1, 2))
+    options = {"unroll_threshold": 10, "schedule": "asap"}
+    lowered = _lowered(different_periods, dedicated, 0, 1, 2, **options)
+    repeats, periods = [], []
+    lines, _, _, _, problems = _walk(lowered, values=False, summary=(repeats, periods))
+    assert not problems and len(repeats) == 1
+    assert {(lines[line]["qudit"], period) for _, line, period in periods} == {(0, 100), (2, 160)}
+
+    sentinels = []
+    count = _shared_lines._count_copies
+
+    def observe(*args, **kwargs):
+        try:
+            return count(*args, **kwargs)
+        except _shared_lines._WalkedError as error:
+            sentinels.append(str(error))
+            raise
+
+    monkeypatch.setattr(_shared_lines, "_count_copies", observe)
+    shared = _system([ReadoutLine([0, 2], max_concurrent_tones=1), 1], drive_lines=(0, 1, 2))
+    feedline = shared.control_system.controllers[0]
+    found = _shared_lines.against(lowered, feedline)
+    assert sentinels == ["a branch across lines of different periods"]
+    assert found == _walked(lowered, feedline)
+    assert len(found) == 1 and "and does so 1499 more times" in found[0]
+    with pytest.raises(pulse.controller.ControllerLimitError, match="and does so 1499 more times"):
+        _lowered(different_periods, shared, 0, 1, 2, **options)
+
+
 def _rounds_in_an_arm(trips):
     """*trips* rounds in one arm of a branch whose other arm is empty,
     beside a readout of another qudit of the feedline."""

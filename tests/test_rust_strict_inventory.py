@@ -45,6 +45,24 @@ def test_strict_inventory_detects_new_members_and_keyword_options(tmp_path):
     assert tools["check_symbols"](names, symbols, additional_names=surface["members"]) == []
 
 
+def test_parity_generators_require_a_registered_check(tmp_path):
+    parity = tmp_path / "tests/parity"
+    parity.mkdir(parents=True)
+    (parity / "make_imported_golden.py").touch()
+    (parity / "make_runtime_golden.py").touch()
+    (parity / "make_orphaned_golden.py").touch()
+    (parity / "make_nightly.py").touch()
+    (parity / "test_direct.py").write_text("from .make_imported_golden import fixture\n")
+    (parity / "test_runtime_fixtures.py").write_text('FIXTURES = ("runtime",)\n')
+    nightly = tmp_path / ".github/workflows/property-nightly.yml"
+    nightly.parent.mkdir(parents=True)
+    nightly.write_text("run: python -m tests.parity.make_nightly\n")
+
+    errors = checker()["check_oracle_registrations"](tmp_path)
+    assert len(errors) == 1
+    assert errors[0].startswith("tests/parity/make_orphaned_golden.py:")
+
+
 def test_language_waiver_requires_a_compiled_rust_alternative():
     tools = checker()
     name = "cudaq_pulse.Kernel"
@@ -74,6 +92,31 @@ def test_completion_requires_resolving_symbols_and_keyword_options():
     ]
     symbols["cudaq_pulse.Reader.run"]["options"]["shots"]["status"] = "waived"
     assert tools["check_pending_entries"](symbols) == []
+
+
+def test_completion_requires_direct_keyword_evidence(tmp_path):
+    tools = checker()
+    source = tmp_path / "reader.rs"
+    source.write_text("#[test]\nfn reports_timing() {}\n")
+    option = {"status": "done"}
+    symbols = {
+        "cudaq_pulse.Reader.run": {
+            "status": "done",
+            "test": "reader.rs::reports_timing",
+            "options": {"timing": option},
+        },
+    }
+    check = tools["check_keyword_evidence"]
+    assert check(tmp_path, symbols) == [
+        f"{tools['PARITY']}: 1 done keyword options lack a direct Rust test reference"
+    ]
+    option["test"] = "reader.rs::missing"
+    assert check(tmp_path, symbols) == [
+        f"{tools['PARITY']}: cudaq_pulse.Reader.run.timing cites a missing Rust test: "
+        "reader.rs::missing"
+    ]
+    option["test"] = "reader.rs::reports_timing"
+    assert check(tmp_path, symbols) == []
 
 
 def test_public_field_parity_compiles_the_field_access():

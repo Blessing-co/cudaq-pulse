@@ -111,6 +111,10 @@ META, DOCS, PYTHON, RUST, NATIVE = (
         (["examples/rust/02_two_qubit_cross_resonance.rs"], PYTHON | {"rust": True}),
         (["core/capi/abi/cqp-0.symbols", "core/schema/packed.toml"], RUST),
         (["tests/parity/cases.toml"], PYTHON | {"rust": True}),
+        (["tools/check-full-parity.py"], PYTHON | {"rust": True}),
+        (["tools/check-kernel-language.py"], PYTHON | {"rust": True}),
+        (["tools/check-rust-parity.py"], PYTHON | {"rust": True}),
+        (["tools/gen-rust-builder-oracle.py"], PYTHON | {"rust": True}),
         (["core/capi/lib/Version.cpp"], NATIVE),
         # What the native build reads from those directories is native: the
         # pinned toolchain and its fetcher, the compiled fake of the GPU
@@ -218,6 +222,7 @@ _CI = {
     "perf-gate": "python == 'true'",
     "perf-gate-base": "python == 'true'",
     "perf-gate-rust": "rust == 'true'",
+    "full-parity": "rust == 'true'",
     "test-free-threaded": "python == 'true'",
     "old-compilers": "native == 'true'",
     "test-docs": "docs == 'true'",
@@ -443,7 +448,7 @@ def test_no_compiler_cache_key_is_another_s_prefix():
         elif key == "linux-x86_64-${{ matrix.compiler }}":
             keys |= {f"linux-x86_64-{c}" for c in compilers}
         elif key == "${{ matrix.platform }}-rust":
-            keys.update(("linux-x86_64-rust", "macos-aarch64-rust"))
+            keys |= {f"{p}-rust" for p in platforms}
         else:
             assert "${{" not in key, key
             keys.add(key)
@@ -603,6 +608,7 @@ _ALL = (
     "perf-gate",
     "perf-gate-base",
     "perf-gate-rust",
+    "full-parity",
     "build-free-threaded",
     "test-free-threaded",
     "old-compilers",
@@ -631,7 +637,8 @@ _PYTHON_JOBS = (
     "native-equivalence-build",
     "native-equivalence",
 )
-_NATIVE_JOBS = (*_PYTHON_JOBS, "old-compilers", "rust", "perf-gate-rust")
+_RUST_JOBS = ("rust", "perf-gate-rust", "full-parity")
+_NATIVE_JOBS = (*_PYTHON_JOBS, "old-compilers", *_RUST_JOBS)
 _DOCS_JOBS = ("changes", "lint", "test-docs", "native-equivalence-build", "native-equivalence")
 
 
@@ -642,7 +649,8 @@ _DOCS_JOBS = ("changes", "lint", "test-docs", "native-equivalence-build", "nativ
         ("native", _results(_NATIVE_JOBS), True),
         ("python", _results(_PYTHON_JOBS), True),
         ("docs", _results(_DOCS_JOBS), True),
-        ("rust", _results(("changes", "lint", "rust", "perf-gate-rust")), True),
+        ("rust", _results(("changes", "lint", *_RUST_JOBS)), True),
+        ("rust", _results(("changes", "lint", "rust", "perf-gate-rust")), False),
         ("rust", _results(("changes", "lint", "rust")), False),
         ("rust", _results(("changes", "lint")), False),
         ("none", _results(("changes", "lint")), True),
@@ -804,8 +812,8 @@ def test_the_summary_runs_the_tool_with_the_whole_context():
 @pytest.mark.parametrize(
     ("workflow", "job", "wanted"),
     [
-        ("docs.yml", "build", "docs"),
-        ("sanitizers.yml", "sanitizers", "python"),
+        ("docs.yml", "build", ("docs",)),
+        ("sanitizers.yml", "sanitizers", ("python", "native", "rust")),
     ],
 )
 def test_the_other_workflows_skip_their_job_only_on_the_classifiers_word(workflow, job, wanted):
@@ -815,9 +823,9 @@ def test_the_other_workflows_skip_their_job_only_on_the_classifiers_word(workflo
     the first stopped) failing unless the classifier succeeded and answered."""
     needs, condition = _jobs(workflow)[job]
     assert "changes" in needs
+    class_checks = " || ".join(f"needs.changes.outputs.{name} != 'false'" for name in wanted)
     assert condition == (
-        "${{ !cancelled() && (needs.changes.result != 'success' || "
-        f"needs.changes.outputs.{wanted} != 'false') }}}}"
+        "${{ !cancelled() && (needs.changes.result != 'success' || " + class_checks + ") }}"
     )
     text = (_WORKFLOWS / workflow).read_text(encoding="utf-8")
     steps = text[text.index(f"\n  {job}:\n") :]
@@ -826,7 +834,7 @@ def test_the_other_workflows_skip_their_job_only_on_the_classifiers_word(workflo
     )
     assert steps[:2] == ["checkout", "steps.checkout.outcome != 'success'"]
     assert steps[2] == "The classifier succeeded and answered"
-    assert f"run: python3 tools/ci-ok.py classifier {wanted}\n" in text
+    assert f"run: python3 tools/ci-ok.py classifier {' '.join(wanted)}\n" in text
 
 
 @pytest.mark.parametrize(
@@ -1080,13 +1088,15 @@ def test_no_test_reads_a_file_that_runs_lint_alone():
     """A file of META runs no test, so no test may read one."""
     names = [name.rstrip("/") for name in _module().META if not name.startswith(".github/")]
     names.remove(".gitignore")
-    readers = {
-        (path.name, name)
-        for path in (_ROOT / "tests").rglob("*.py")
-        if path.name != "test_ci_changes.py"
-        for name in names
-        if re.search(rf"[\"'/]{re.escape(name)}[\"']", path.read_text(encoding="utf-8"))
-    }
+    patterns = {name: re.compile(rf"[\"'/]{re.escape(name)}[\"']") for name in names}
+    readers = set()
+    for path in (_ROOT / "tests").rglob("*.py"):
+        if path.name == "test_ci_changes.py":
+            continue
+        source = path.read_text(encoding="utf-8")
+        readers.update(
+            (path.name, name) for name, pattern in patterns.items() if pattern.search(source)
+        )
     assert not readers
 
 

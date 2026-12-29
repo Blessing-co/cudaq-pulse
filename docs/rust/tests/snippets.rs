@@ -1,7 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::{collections::BTreeMap, fs, io, path::Path, process::Command};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env, fs, io,
+    path::Path,
+    process::Command,
+};
 
 use serde::Deserialize;
 
@@ -142,6 +147,12 @@ fn run_example(package: &Path, name: &str, example: Example) -> Result<(), Strin
 #[test]
 fn rust_snippets_match_the_documented_outputs() {
     let package = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let selection = env::var("CUDAQ_PULSE_DOCS_EXAMPLES").ok();
+    let mut requested = selection
+        .as_deref()
+        .into_iter()
+        .flat_map(|names| names.split(',').map(str::trim))
+        .collect::<BTreeSet<_>>();
     let paths = match fs::read_dir(package.join("expected")) {
         Ok(paths) => paths,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return,
@@ -153,12 +164,20 @@ fn rust_snippets_match_the_documented_outputs() {
         if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
             continue;
         }
-        let example = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let name = path.file_stem().unwrap().to_str().unwrap();
+        if selection.is_some() && !requested.remove(name) {
+            continue;
+        }
+        let example = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         if let Err(error) = run_example(package, name, example) {
             failures.push(format!("{name}: {error}"));
         }
     }
+    failures.extend(
+        requested
+            .into_iter()
+            .map(|name| format!("unknown Rust example {name:?}")),
+    );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

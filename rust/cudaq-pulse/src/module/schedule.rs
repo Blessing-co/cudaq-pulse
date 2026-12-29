@@ -6,7 +6,7 @@ use std::{mem, ops::Range, ptr};
 use cudaq_pulse_sys as sys;
 
 use super::{Buffer, Module, c_string, check_status};
-use crate::{Error, Target};
+use crate::{Error, ErrorCode, Target};
 
 /// Policy and resource limits for native pulse scheduling.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -47,6 +47,43 @@ impl ScheduleOptions<'_> {
             ..Self::default()
         }
     }
+
+    fn with_native<T>(
+        &self,
+        run: impl FnOnce(&sys::cqp_schedule_options) -> T,
+    ) -> Result<T, Error> {
+        let allocated;
+        let policy = match self.policy {
+            "asap" => c"asap",
+            "alap" => c"alap",
+            "rcp" => c"rcp",
+            "alap_rcp" => c"alap_rcp",
+            name => {
+                allocated = c_string(name, "schedule policy")?;
+                &allocated
+            }
+        };
+        Ok(run(&sys::cqp_schedule_options {
+            size: mem::size_of::<sys::cqp_schedule_options>(),
+            policy: policy.as_ptr(),
+            max_drives: self.max_drives,
+            max_readouts: self.max_readouts,
+            readout_latency: self.readout_latency,
+            switch_penalty: self.switch_penalty,
+        }))
+    }
+}
+
+fn check_schedule_status(status: sys::cqp_status) -> Result<(), Error> {
+    check_status(status).map_err(|error| match error {
+        Error::Native(error) => match error.error_code() {
+            Some(
+                code @ (ErrorCode::Timing | ErrorCode::ScheduleBlock | ErrorCode::ControlSystem),
+            ) => Error::Compilation { error, code },
+            _ => Error::Native(error),
+        },
+        error => error,
+    })
 }
 
 /// The line on which a branch waits for a readout result.
@@ -298,6 +335,7 @@ impl Module {
             .map(|wait| {
                 let (line_kind, qudit) = wait.line.native();
                 sys::cqp_result_wait {
+                    size: mem::size_of::<sys::cqp_result_wait>(),
                     readout_operation: wait.readout_operation,
                     line_kind,
                     qudit,
@@ -321,62 +359,34 @@ impl Module {
 
     /// Schedule this module in place with the selected native policy.
     pub fn schedule(&self, options: &ScheduleOptions<'_>) -> Result<(), Error> {
-        self.schedule_native(options, false).map(|_| ())
+        let status = options.with_native(|raw_options| {
+            // SAFETY: The module, options and policy are live for the call.
+            unsafe { sys::cqp_module_schedule(self.raw.as_ptr(), raw_options) }
+        })?;
+        check_schedule_status(status)
     }
 
-    pub(crate) fn schedule_with_placed(
-        &self,
-        options: &ScheduleOptions<'_>,
-    ) -> Result<Option<Self>, Error> {
-        self.schedule_native(options, true)
-    }
-
-    fn schedule_native(
-        &self,
+    pub(crate) fn schedule_owned(
+        self,
         options: &ScheduleOptions<'_>,
         keep_placed: bool,
-    ) -> Result<Option<Self>, Error> {
-        let allocated;
-        let policy = match options.policy {
-            "asap" => c"asap",
-            "alap" => c"alap",
-            "rcp" => c"rcp",
-            "alap_rcp" => c"alap_rcp",
-            name => {
-                allocated = c_string(name, "schedule policy")?;
-                &allocated
-            }
-        };
-        let raw_options = sys::cqp_schedule_options {
-            size: mem::size_of::<sys::cqp_schedule_options>(),
-            policy: policy.as_ptr(),
-            max_drives: options.max_drives,
-            max_readouts: options.max_readouts,
-            readout_latency: options.readout_latency,
-            switch_penalty: options.switch_penalty,
-        };
-        let mut placed = ptr::null_mut();
-        // SAFETY: The module, options and C string remain live for the call.
-        // The optional output slot receives an independently owned snapshot.
-        let status = unsafe {
-            if keep_placed {
-                sys::cqp_module_schedule_with_placed(self.raw.as_ptr(), &raw_options, &mut placed)
+    ) -> Result<(Self, Option<Self>), Error> {
+        options.with_native(|raw_options| {
+            let mut module = mem::ManuallyDrop::new(self).raw.as_ptr();
+            let mut placed = ptr::null_mut();
+            let snapshot = if keep_placed {
+                ptr::from_mut(&mut placed)
             } else {
-                sys::cqp_module_schedule(self.raw.as_ptr(), &raw_options)
-            }
-        };
-        check_status(status).map_err(|error| match error {
-            Error::Native(error) => match error.scheduling_error_code() {
-                Some(code) => Error::Compilation { error, code },
-                None => Error::Native(error),
-            },
-            error => error,
-        })?;
-        if placed.is_null() {
-            Ok(None)
-        } else {
-            Self::from_raw(placed, "retain placed calibration calls").map(Some)
-        }
+                ptr::null_mut()
+            };
+            // SAFETY: The module is exclusively owned and the options and
+            // policy stay live. On failure the call frees the consumed module.
+            check_schedule_status(unsafe {
+                sys::cqp_module_schedule_owned(&mut module, raw_options, snapshot)
+            })?;
+            let placed = ptr::NonNull::new(placed).map(|raw| Self { raw });
+            Ok((Self::from_raw(module, "schedule owned module")?, placed))
+        })?
     }
 
     pub(crate) fn swap_placed(
@@ -424,6 +434,7 @@ impl Module {
         let rows: Vec<_> = defaults
             .iter()
             .map(|(name, cycles)| sys::cqp_calibration_length {
+                size: mem::size_of::<sys::cqp_calibration_length>(),
                 name: name.as_ptr(),
                 cycles: *cycles,
             })
@@ -440,8 +451,9 @@ impl Module {
             size: mem::size_of::<sys::cqp_kernel_definition_options>(),
             name: name.as_ptr(),
             returned_readouts: sys::cqp_span_i64 {
+                size: mem::size_of::<sys::cqp_span_i64>(),
                 data: returned_readouts.as_ptr(),
-                size: returned_readouts.len(),
+                count: returned_readouts.len(),
             },
             length_defaults: rows.as_ptr(),
             length_default_count: rows.len(),
@@ -480,15 +492,37 @@ impl Module {
         Ok(Self { raw })
     }
 
+    pub(crate) fn bind_and_schedule(
+        &self,
+        values: &[f64],
+        options: &ScheduleOptions<'_>,
+    ) -> Result<Self, Error> {
+        let values = sys::cqp_span_f64 {
+            size: mem::size_of::<sys::cqp_span_f64>(),
+            data: values.as_ptr(),
+            count: values.len(),
+        };
+        let mut out = ptr::null_mut();
+        // SAFETY: The module, values and options borrow live inputs. On
+        // success the writable output receives an independently owned module.
+        let status = options.with_native(|raw_options| unsafe {
+            sys::cqp_module_bind_and_schedule(self.raw.as_ptr(), values, raw_options, &mut out)
+        })?;
+        check_status(status)?;
+        Self::from_raw(out, "bind and schedule module")
+    }
+
     /// Bind numeric arguments and fold a copy before scheduling its durations.
     pub fn specialize(&self, floats: &[f64], integers: &[i64]) -> Result<Self, Error> {
         let real = sys::cqp_span_f64 {
+            size: mem::size_of::<sys::cqp_span_f64>(),
             data: floats.as_ptr(),
-            size: floats.len(),
+            count: floats.len(),
         };
         let integer = sys::cqp_span_i64 {
+            size: mem::size_of::<sys::cqp_span_i64>(),
             data: integers.as_ptr(),
-            size: integers.len(),
+            count: integers.len(),
         };
         let mut out = ptr::null_mut();
         // SAFETY: The module and both slices stay live through the call.
@@ -547,6 +581,21 @@ impl Module {
         Self::from_raw(out, "place module qudits")
     }
 
+    pub(crate) fn place_qudits_owned(
+        self,
+        carriers: &[i64],
+        drive_frequencies_hz: &[f64],
+        readout_frequencies_hz: &[f64],
+    ) -> Result<Self, Error> {
+        let placement = qudit_placement(carriers, drive_frequencies_hz, readout_frequencies_hz);
+        let mut module = mem::ManuallyDrop::new(self).raw.as_ptr();
+        // SAFETY: The handle is exclusively owned and the placement borrows
+        // live inputs. The native call returns ownership on success and frees
+        // the handle on failure.
+        check_status(unsafe { sys::cqp_module_place_qudits_owned(&mut module, &placement) })?;
+        Self::from_raw(module, "place owned module qudits")
+    }
+
     /// Bind runtime qudit slots and numeric arguments on a copy.
     /// Frequency tables are indexed by physical carrier ID. Missing readout
     /// entries use the corresponding drive frequency.
@@ -559,12 +608,14 @@ impl Module {
         readout_frequencies_hz: &[f64],
     ) -> Result<Self, Error> {
         let real = sys::cqp_span_f64 {
+            size: mem::size_of::<sys::cqp_span_f64>(),
             data: floats.as_ptr(),
-            size: floats.len(),
+            count: floats.len(),
         };
         let integer = sys::cqp_span_i64 {
+            size: mem::size_of::<sys::cqp_span_i64>(),
             data: integers.as_ptr(),
-            size: integers.len(),
+            count: integers.len(),
         };
         let placement = qudit_placement(carriers, drive_frequencies_hz, readout_frequencies_hz);
         let mut out = ptr::null_mut();
@@ -596,6 +647,19 @@ impl Module {
         check_status(status)?;
         copy_event_table(&table, &storage)
     }
+
+    pub(crate) fn root_operation_count(&self) -> Result<usize, Error> {
+        let mut count = 0;
+        let mut available = 0;
+        // SAFETY: The module is live and both output pointers are writable.
+        check_status(unsafe {
+            sys::cqp_module_root_event_count(self.raw.as_ptr(), &mut count, &mut available)
+        })?;
+        if available == 0 {
+            return Ok(self.events(-1)?.root_operation_count());
+        }
+        Ok(count)
+    }
 }
 
 fn qudit_placement(
@@ -606,16 +670,19 @@ fn qudit_placement(
     sys::cqp_qudit_placement {
         size: mem::size_of::<sys::cqp_qudit_placement>(),
         carriers: sys::cqp_span_i64 {
+            size: mem::size_of::<sys::cqp_span_i64>(),
             data: carriers.as_ptr(),
-            size: carriers.len(),
+            count: carriers.len(),
         },
         drive_frequencies_hz: sys::cqp_span_f64 {
+            size: mem::size_of::<sys::cqp_span_f64>(),
             data: drive_frequencies_hz.as_ptr(),
-            size: drive_frequencies_hz.len(),
+            count: drive_frequencies_hz.len(),
         },
         readout_frequencies_hz: sys::cqp_span_f64 {
+            size: mem::size_of::<sys::cqp_span_f64>(),
             data: readout_frequencies_hz.as_ptr(),
-            size: readout_frequencies_hz.len(),
+            count: readout_frequencies_hz.len(),
         },
     }
 }
@@ -676,7 +743,7 @@ fn copy_event_table(raw: &sys::cqp_event_table, storage: &Buffer) -> Result<Even
             storage.column(raw.shift_offsets, offset_count, OPERATION)?,
             storage.column(raw.call_line_offsets, offset_count, OPERATION)?,
             storage.column(raw.definitions, raw.definition_count, OPERATION)?,
-            storage.column(raw.qudits_by_line.data, raw.qudits_by_line.size, OPERATION)?,
+            storage.column(raw.qudits_by_line.data, raw.qudits_by_line.count, OPERATION)?,
             storage.table_strings(raw.strings, OPERATION)?,
         )
     };

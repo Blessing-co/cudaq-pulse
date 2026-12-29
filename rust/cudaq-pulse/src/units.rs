@@ -5,6 +5,7 @@
 
 use std::{borrow::Cow, cmp::Ordering, f64::consts::PI, fmt, ops::Neg};
 
+pub(crate) use cudaq_pulse_electronics::timing::limit_denominator;
 use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::{FromPrimitive, Signed, ToPrimitive, Zero};
@@ -102,6 +103,8 @@ enum Nanoseconds {
 /// example, `US.checked_scale(0.1)` is exactly 100 nanoseconds.
 /// Use `checked_add`, `checked_sub`, `checked_scale`, and `checked_div`
 /// to keep wall-clock time distinct from cycle counts.
+/// Width, fill, and alignment alone pad the displayed value and its unit.
+/// Format `as_nanoseconds()` to use numeric format options.
 ///
 /// ```compile_fail,E0369
 /// use cudaq_pulse::{NS, US};
@@ -139,6 +142,7 @@ impl Time {
     }
 
     /// Return the exact number of nanoseconds.
+    #[doc = include_str!("python_links/units/Time/exact_ns.md")]
     pub fn exact_ns(&self) -> BigRational {
         self.ratio().into_owned()
     }
@@ -253,7 +257,13 @@ impl fmt::Display for Time {
             .find(|&(_, scale)| magnitude >= nanoseconds.denom() * scale)
             .unwrap_or(("ns", 1));
         let value = nanoseconds.as_ref() / BigRational::from_integer(scale.into());
-        write!(f, "{} {unit}", time_decimal(&value))
+        let mut text = time_decimal(&value);
+        if f.width().is_none() || f.precision().is_some() {
+            return write!(f, "{text} {unit}");
+        }
+        text.push(' ');
+        text.push_str(unit);
+        f.pad(&text)
     }
 }
 
@@ -331,34 +341,6 @@ impl Neg for Time {
                 Self::from_exact(-Self(value).ratio().into_owned()).expect("negation is finite")
             }
         }
-    }
-}
-
-/// Closest rational with at most `bound` in its denominator, for positive clocks and periods.
-pub(crate) fn limit_denominator(value: BigRational, bound: u64) -> BigRational {
-    let max = BigInt::from(bound);
-    let (mut a, mut b, mut c, mut d) = (0.into(), 1.into(), 1.into(), 0.into());
-    let (mut n, mut den) = (value.numer().clone(), value.denom().clone());
-    loop {
-        let term = &n / &den;
-        let next_den = &b + &term * &d;
-        if next_den > max {
-            let k = (&max - &b) / &d;
-            let first = BigRational::new(&a + &k * &c, &b + &k * &d);
-            let second = BigRational::new(c, d);
-            break if (&second - &value).abs() <= (&first - &value).abs() {
-                second
-            } else {
-                first
-            };
-        }
-        (a, c) = (c.clone(), &a + &term * &c);
-        (b, d) = (d, next_den);
-        let remainder = n - &term * &den;
-        if remainder.is_zero() {
-            break BigRational::new(c, d);
-        }
-        (n, den) = (den, remainder);
     }
 }
 

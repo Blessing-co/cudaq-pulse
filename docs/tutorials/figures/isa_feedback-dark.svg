@@ -279,7 +279,7 @@ L 485.03 124.14
     <text style="font-size: 8px; font-family:NVIDIA, Arial, Helvetica, sans-serif; text-anchor: middle; fill: #b4bac1" x="180.08" y="22.13" transform="rotate(-0 180.08 22.13)">acquire into m0</text>
    </g>
    <g id="text_12">
-    <text style="font-size: 8px; font-family:NVIDIA, Arial, Helvetica, sans-serif; text-anchor: end; fill: #b4bac1" x="429.59" y="115.41" transform="rotate(-0 429.59 115.41)">play if m0 is 1</text>
+    <text style="font-size: 8px; font-family:NVIDIA, Arial, Helvetica, sans-serif; text-anchor: end; fill: #b4bac1" x="429.59" y="115.41" transform="rotate(-0 429.59 115.41)">drive if m0 is 1</text>
    </g>
    <g id="text_13">
     <text style="font-size: 7.5px; font-family:NVIDIA, Arial, Helvetica, sans-serif; text-anchor: middle; fill: #b4bac1" x="295.77" y="8.57" transform="rotate(-0 295.77 8.57)">sync</text>

@@ -194,11 +194,11 @@ pub struct ControllerSettings {
     pub version: Option<String>,
     /// Maximum envelope change per nanosecond, in units of full scale.
     #[doc = include_str!("../python_links/controller/ControllerSettings/max_slew_per_ns.md")]
-    #[serde(default)]
+    #[serde(default, deserialize_with = "analog_limit")]
     pub max_slew_per_ns: Option<f64>,
     /// Maximum absolute drive frequency offset, in hertz.
     #[doc = include_str!("../python_links/controller/ControllerSettings/max_frequency_offset_hz.md")]
-    #[serde(default)]
+    #[serde(default, deserialize_with = "analog_limit")]
     pub max_frequency_offset_hz: Option<f64>,
     /// Maximum distinct readouts in a branch condition.
     #[doc = include_str!("../python_links/controller/ControllerSettings/max_condition_readouts.md")]
@@ -223,4 +223,13 @@ fn cycle_count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Err
     super::nonnegative_count(&value).ok_or_else(|| {
         D::Error::custom("acquisition_stop_dead_cycles requires a nonnegative whole number")
     })
+}
+
+fn analog_limit<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<f64>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    if value.as_str() == Some("inf") {
+        Ok(Some(f64::INFINITY))
+    } else {
+        Option::<f64>::deserialize(value).map_err(D::Error::custom)
+    }
 }

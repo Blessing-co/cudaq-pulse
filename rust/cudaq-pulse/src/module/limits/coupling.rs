@@ -105,9 +105,11 @@ impl CouplingVoltage {
             .iter()
             .zip(&names)
             .map(|(line, name)| sys::cqp_coupling_voltage_line {
+                size: mem::size_of::<sys::cqp_coupling_voltage_line>(),
                 qudits: sys::cqp_span_i64 {
+                    size: mem::size_of::<sys::cqp_span_i64>(),
                     data: line.qudits.as_ptr(),
-                    size: line.qudits.len(),
+                    count: line.qudits.len(),
                 },
                 amplitude_per_volt: line.amplitude_per_volt,
                 max_volts: line.max_volts,

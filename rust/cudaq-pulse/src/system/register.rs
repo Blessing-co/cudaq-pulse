@@ -4,12 +4,13 @@
 use std::{
     fmt,
     hash::{Hash, Hasher},
+    panic::Location,
 };
 
-use super::{Frequency, QuantumSystem, Register, SystemError};
+use super::{Frequency, Problem, QuantumSystem, Register, SystemError};
 use crate::{
-    Argument, BuildError, BuildResult, CompileError, CompileOptions, CompiledKernel, Kernel,
-    Scheduled, Target, compile,
+    Argument, BuildError, BuildResult, CompileError, CompileOptions, CompiledKernel, Gate,
+    GateCalibration, Kernel, Scheduled, Target, compile, formatting::PythonString,
 };
 
 /// A fixed physical carrier together with the quantum system that defines it.
@@ -62,6 +63,23 @@ impl<'a> QuditHandle<'a> {
             Frequency::Offset(_) => Frequency::Offset(hz),
             Frequency::OwnCarrier => Frequency::OwnCarrier,
         }
+    }
+
+    /// Look up the resolved pulse of a gate on this carrier.
+    /// The transition defaults to levels zero and one. An unavailable pulse
+    /// returns `None`.
+    ///
+    /// # Errors
+    ///
+    /// Propagates an error if the system cannot produce a compile target.
+    #[doc = include_str!("../python_links/system/QuditHandle/get_calibration.md")]
+    pub fn get_calibration(
+        self,
+        gate: Gate,
+        transition: Option<[i64; 2]>,
+    ) -> Result<Option<GateCalibration>, SystemError> {
+        let target = self.system.target()?;
+        Ok(target.gate_calibration(self.carrier, gate, transition.unwrap_or([0, 1])))
     }
 
     fn same_system(self, other: Self) -> bool {
@@ -124,6 +142,17 @@ pub enum RegisterCompileError {
         expected: String,
         /// The system of a later selected qudit.
         found: String,
+        /// Physical carriers in the first system's logical order.
+        expected_layout: Vec<i64>,
+        /// Physical carriers in the other system's logical order.
+        found_layout: Vec<i64>,
+    },
+    /// A caller-supplied quantum system mismatch diagnostic.
+    MismatchDiagnostic {
+        /// Summary of the mismatch.
+        message: String,
+        /// Details in reporting order.
+        problems: Vec<Problem>,
     },
     /// The register's quantum system could not supply a target.
     Target(SystemError),
@@ -135,15 +164,60 @@ pub enum RegisterCompileError {
     Compile(CompileError),
 }
 
+impl RegisterCompileError {
+    /// Return the Rust kernel location for a recording or compilation error.
+    #[doc = include_str!("../python_links/system/RegisterCompileError/location.md")]
+    pub const fn location(&self) -> Option<&'static Location<'static>> {
+        match self {
+            Self::Record(error) => error.location(),
+            Self::Compile(error) => error.location(),
+            _ => None,
+        }
+    }
+
+    /// Return validation problems from target inference or a supplied mismatch.
+    #[doc = include_str!("../python_links/system/RegisterCompileError/problems.md")]
+    pub fn problems(&self) -> &[Problem] {
+        match self {
+            Self::MismatchDiagnostic { problems, .. } => problems,
+            Self::Target(error) => error.problems(),
+            _ => &[],
+        }
+    }
+}
+
 impl fmt::Display for RegisterCompileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoQudits => f.write_str("target inference needs at least one qudit handle"),
-            Self::MixedSystems { expected, found } => {
-                write!(
-                    f,
-                    "the selected qudits come from quantum systems {expected:?} and {found:?}"
-                )
+            Self::NoQudits => f.write_str(
+                "Register::from_qudits() needs at least one qudit handle to infer a quantum \
+                 system: pass handles of a quantum system, or compile the kernel with an explicit target",
+            ),
+            Self::MixedSystems {
+                expected,
+                found,
+                expected_layout,
+                found_layout,
+            } => {
+                f.write_str("Register::from_qudits() got qudits of two different quantum systems, ")?;
+                if expected == found {
+                    write!(f, "both named {}", PythonString(expected))?;
+                } else {
+                    write!(f, "named {} and {}", PythonString(expected), PythonString(found))?;
+                }
+                if expected_layout != found_layout {
+                    write!(
+                        f,
+                        ": one with layout {}, the other with layout {}",
+                        LayoutRanges(expected_layout),
+                        LayoutRanges(found_layout)
+                    )?;
+                }
+                f.write_str("; pass handles of one quantum system")
+            }
+            Self::MismatchDiagnostic { message, problems } => {
+                f.write_str(message)?;
+                super::write_problem_lines(f, problems.len(), problems.iter())
             }
             Self::Target(error) => {
                 write!(f, "could not derive the register's compile target: {error}")
@@ -159,12 +233,36 @@ impl fmt::Display for RegisterCompileError {
     }
 }
 
+struct LayoutRanges<'a>(&'a [i64]);
+
+impl fmt::Display for LayoutRanges<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut sorted = self.0.to_vec();
+        sorted.sort_unstable();
+        let ranges = sorted.chunk_by(|left, right| left.checked_add(1) == Some(*right));
+        for (index, run) in ranges.enumerate() {
+            if index > 0 {
+                f.write_str(", ")?;
+            }
+            if let [first, .., last] = run {
+                write!(f, "{first}..{last}")?;
+            } else {
+                write!(f, "{}", run[0])?;
+            }
+        }
+        Ok(())
+    }
+}
+
 impl std::error::Error for RegisterCompileError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Target(error) => Some(error),
             Self::Record(error) => Some(error),
-            Self::NoQudits | Self::MixedSystems { .. } | Self::TargetMismatch => None,
+            Self::NoQudits
+            | Self::MixedSystems { .. }
+            | Self::MismatchDiagnostic { .. }
+            | Self::TargetMismatch => None,
             Self::Compile(error) => Some(error),
         }
     }
@@ -206,6 +304,8 @@ impl<'a> Register<'a> {
                 return Err(RegisterCompileError::MixedSystems {
                     expected: first.system().name().into(),
                     found: qudit.system().name().into(),
+                    expected_layout: first.system().layout().to_vec(),
+                    found_layout: qudit.system().layout().to_vec(),
                 });
             }
             carriers.push(qudit.carrier());

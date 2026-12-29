@@ -19,7 +19,7 @@ def calibrated_drive(q):
     drive(line, line.get_calibration(pulse.gates.X90, transition=(0, 1)))
 
 
-def main():
+def fixture():
     line = DriveLine(
         0,
         name="ef",
@@ -64,10 +64,10 @@ def main():
                 }
             )
         output.append({"drive_lines": controller.as_dict()["drive_lines"], "pulses": events})
-    Path(__file__).with_name("named_drive_calibration.json").write_text(
-        json.dumps(output, indent=2) + "\n", encoding="utf-8"
-    )
+    return output
 
 
 if __name__ == "__main__":
-    main()
+    Path(__file__).with_name("named_drive_calibration.json").write_text(
+        json.dumps(fixture(), indent=2) + "\n", encoding="utf-8"
+    )

@@ -15,7 +15,16 @@ const MAX_OUTCOMES: usize = 64;
 
 /// A recorded choice between host values. Arithmetic is evaluated separately
 /// for each possible outcome, before the chosen value is read by an operation.
+/// Use [`Chosen::map`] to apply a method available on the value type.
+///
+/// ```compile_fail,E0599
+/// use cudaq_pulse::Chosen;
+///
+/// let choice = Chosen::value(1.0_f64);
+/// let _ = choice.map(|value| value.missing_method());
+/// ```
 #[derive(Debug)]
+#[doc = include_str!("../python_links/Chosen.md")]
 pub struct Chosen<T> {
     node: Arc<Choice<T>>,
     outcomes: usize,

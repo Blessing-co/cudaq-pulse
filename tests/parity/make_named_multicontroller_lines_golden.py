@@ -24,7 +24,7 @@ def operate():
     readout(r1, square(22, 0.04))
 
 
-def main():
+def configuration_fixture():
     control = pulse.ControlSystem(
         controllers=[
             pulse.Controller(
@@ -58,8 +58,12 @@ def main():
     )
     target = export_target(system, control)
     data = {"target": target, "details": details}
+    return data
+
+
+def main():
     Path(__file__).with_name("named_multicontroller_lines.json").write_text(
-        json.dumps(data, indent=2) + "\n", encoding="utf-8"
+        json.dumps(configuration_fixture(), indent=2) + "\n", encoding="utf-8"
     )
 
 

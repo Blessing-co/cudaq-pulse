@@ -2,9 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """CUDA-major selection and driver checks of the GPU loader, without a GPU."""
 
+import json
+from pathlib import Path
+
 import pytest
 from cudaq_pulse import _build_config
-from cudaq_pulse.runtime import gpu
+from cudaq_pulse.runtime import gpu, require_gpu_runtime
 
 
 @pytest.fixture(autouse=True)
@@ -101,6 +104,33 @@ def test_override_uses_the_installed_major_for_preloading(monkeypatch, tmp_path)
     assert gpu._resolve_runtime() == (12, override)
     _install(monkeypatch, 12, 13)
     assert gpu._resolve_runtime() == (None, override)
+
+
+@pytest.mark.parametrize("major", [None, 13])
+def test_required_runtime_metadata_matches_display(monkeypatch, tmp_path, major):
+    fixture = Path(__file__).parents[1] / "parity/fixtures/frontend_diagnostics.json"
+    reference = json.loads(fixture.read_bytes())["gpu_runtime_metadata"]
+    path = tmp_path / f"{reference['filename']}.so"
+    path.touch()
+    monkeypatch.setenv("CUDM_RUNTIME_LIB", str(path))
+    _install(monkeypatch)
+    if major is not None:
+        monkeypatch.setenv("CUDAQ_PULSE_CUDA", str(major))
+
+    library = object()
+    monkeypatch.setattr(gpu, "_load", lambda *_: library)
+    monkeypatch.setattr(gpu, "_preload_cuda_wheels", lambda _: [])
+    monkeypatch.setattr(gpu, "_check_cudensitymat_version", lambda *_: None)
+    monkeypatch.setattr(gpu, "_check_driver", lambda *_: None)
+    monkeypatch.setattr(gpu, "_device_count", lambda *_: reference["device_count"])
+
+    runtime = require_gpu_runtime()
+    assert runtime is gpu.require_gpu_runtime()
+    assert runtime.path == path
+    assert runtime.cuda_major == major
+    assert runtime.device_count == reference["device_count"]
+    display = str(runtime).replace(f"library={library!r}, ", "", 1)
+    assert display == reference["display"].format(path=path, cuda_major=major)
 
 
 def test_cuda13_libraries_share_one_wheel_directory():

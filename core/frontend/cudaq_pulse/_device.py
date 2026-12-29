@@ -18,6 +18,7 @@ in them.
 from __future__ import annotations
 
 import dataclasses
+import operator
 import os
 from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
 from operator import attrgetter
@@ -394,9 +395,13 @@ class Register(Sequence[Qudit]):
             if index.__class__ is int:
                 qudit = self._qudits[index]
                 return qudit
+            if isinstance(index, bool):
+                raise _not_an_index(index)
             if isinstance(index, slice):
                 return _register(self._qudits[index])
             if isinstance(index, Sequence) and not isinstance(index, str):
+                if any(isinstance(i, bool) for i in index):
+                    raise _not_an_index(index)
                 return _register([self._qudits[i] for i in index])
             qudit = self._qudits[index]
         except IndexError:
@@ -499,10 +504,15 @@ def _out_of_range(index: Any, n: int, owner: str) -> IndexOutOfRangeError:
 def _not_an_index(index: Any) -> InvalidTypeError:
     wrong = index
     if isinstance(index, Sequence) and not isinstance(index, str):
-        wrong = next((i for i in index if not hasattr(i, "__index__")), index)
-    return InvalidTypeError(
+        wrong = next(
+            (i for i in index if isinstance(i, bool) or not hasattr(i, "__index__")), index
+        )
+    message = (
         f"a register is indexed by an int, a slice or a list of ints, got {type(wrong).__name__}"
     )
+    if isinstance(wrong, str):
+        message += f"; to find a qudit by its label, use qs.qudit({wrong!r})"
+    return InvalidTypeError(message)
 
 
 class QuantumSystem:
@@ -1384,13 +1394,15 @@ def _layout(
     known = target.qudits if target is not None else None
     for k, entry in enumerate(layout):
         path = f"layout[{k}]"
-        index = getattr(type(entry), "__index__", None)
-        if index is None or isinstance(entry, bool):
+        try:
+            carrier = None if isinstance(entry, bool) else operator.index(entry)
+        except TypeError:
+            carrier = None
+        if carrier is None:
             problems.append(
                 Problem(f"must be a carrier index, got {entry!r}", path=path, value=entry)
             )
             continue
-        carrier: int = index(entry)
         if known is not None and carrier not in known and carrier not in rejected_qudit_indices:
             problems.append(
                 Problem(
@@ -1695,6 +1707,7 @@ def _json_positions(text: str) -> dict[str, tuple[int, int]]:
 
 def _located(problems: list[Problem], file: str, text: str) -> list[Problem]:
     positions = _json_positions(text)
+    lines = text.split("\n")
     located = []
     for problem in problems:
         # A path the file has no value at (a missing key) points at the
@@ -1703,7 +1716,10 @@ def _located(problems: list[Problem], file: str, text: str) -> list[Problem]:
         while path and path not in positions:
             path = path[: max(path.rfind("."), path.rfind("["), 0)]
         line, column = positions.get(path, (None, None))
-        located.append(dataclasses.replace(problem, file=file, line=line, column=column))
+        source = lines[line - 1].strip() if line is not None else ""
+        located.append(
+            dataclasses.replace(problem, file=file, line=line, column=column, source=source)
+        )
     return located
 
 
@@ -1825,6 +1841,15 @@ def quantum_system(
                 if not isinstance(qudit, PhysicalQudit):
                     raise InvalidTypeError(
                         f"qudits[{key!r}] must be a PhysicalQudit, got {type(qudit).__name__}"
+                    )
+            for arg, value, kind in (
+                ("couplings", couplings, "couplings"),
+                ("residual_zz", residual_zz, "residual ZZ entries"),
+            ):
+                if not isinstance(value, Iterable) or isinstance(value, (str, bytes)):
+                    raise InvalidTypeError(
+                        f"pulse.quantum_system's {arg} must be an iterable of {kind}, "
+                        f"got {type(value).__name__}"
                     )
             described: _Description = _Description(
                 name=name,
@@ -2081,7 +2106,20 @@ def _from_file(path: str | os.PathLike[str]) -> QuantumSystem:
 
     file = os.fspath(path)
     with open(file, encoding="utf-8") as f:
-        text = f.read()
+        try:
+            text = f.read()
+        except UnicodeDecodeError as error:
+            prefix = error.object[: error.start].decode("utf-8")
+            prefix = prefix.replace("\r\n", "\n").replace("\r", "\n")
+            problem = Problem(
+                f"not valid UTF-8: {error.reason}",
+                file=file,
+                line=prefix.count("\n") + 1,
+                column=len(prefix) - prefix.rfind("\n"),
+            )
+            raise QuantumSystemDefinitionError(
+                f"1 problem in quantum system file {file}", problems=[problem]
+            ) from error
     try:
         data = json.loads(text)
     except json.JSONDecodeError as error:
@@ -2095,7 +2133,9 @@ def _from_file(path: str | os.PathLike[str]) -> QuantumSystem:
             line = column = 1
         elif file.endswith((".toml", ".yaml", ".yml")):
             message += "; a quantum system file is JSON, whatever its extension"
-        problem = Problem(message, file=file, line=line, column=column)
+        lines = text.split("\n")
+        source = lines[line - 1].strip() if line <= len(lines) else ""
+        problem = Problem(message, file=file, line=line, column=column, source=source)
         raise QuantumSystemDefinitionError(
             f"1 problem in quantum system file {file}", problems=[problem]
         ) from error

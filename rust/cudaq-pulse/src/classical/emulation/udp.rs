@@ -26,7 +26,7 @@ pub use server::{UdpHandler, UdpServer, serve_udp};
 /// Reach an already configured CUDA-Q Realtime service, one UDP packet per request.
 #[doc = include_str!("../../python_links/classical/emulation/UdpChannel.md")]
 pub struct UdpChannel {
-    socket: UdpSocket,
+    socket: Option<UdpSocket>,
     address: SocketAddr,
     timeout: Duration,
     slot: Vec<u8>,
@@ -62,11 +62,17 @@ impl UdpChannel {
                 Error::ClassicalExecution(format!("UDP channel to {address}: {error}"))
             })?;
         Ok(Self {
-            socket,
+            socket: Some(socket),
             address,
             timeout,
             slot: vec![0; slot_bytes],
         })
+    }
+
+    /// Release this channel's socket. Closing an already closed channel has no effect.
+    #[doc = include_str!("../../python_links/classical/emulation/UdpChannel/close.md")]
+    pub fn close(&mut self) {
+        self.socket = None;
     }
 }
 
@@ -98,9 +104,12 @@ impl Channel for UdpChannel {
                 function.name, self.address
             ))
         };
+        let socket = self.socket.as_ref().ok_or_else(|| {
+            Error::ClassicalExecution(format!("UDP channel to {} is closed", self.address))
+        })?;
         let start = Instant::now();
-        self.socket.send(request).map_err(problem)?;
-        let count = self.socket.recv(&mut self.slot).map_err(|error| {
+        socket.send(request).map_err(problem)?;
+        let count = socket.recv(&mut self.slot).map_err(|error| {
             if matches!(error.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) {
                 Error::ClassicalCallTimeout {
                     function: function.name.clone(),
@@ -138,6 +147,19 @@ fn packet_reply(data: &[u8], round_trip_ns: f64) -> Result<ChannelReply, Error> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_a_channel_releases_its_local_port() {
+        let peer = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = peer.local_addr().unwrap();
+        let mut channel = UdpChannel::connect(address, 128, Duration::from_secs(2)).unwrap();
+        let local = channel.socket.as_ref().unwrap().local_addr().unwrap();
+        assert!(UdpSocket::bind(local).is_err());
+        channel.close();
+        channel.close();
+        assert!(UdpSocket::bind(local).is_ok());
+        assert!(UdpSocket::bind(address).is_err());
+    }
 
     #[test]
     fn a_padded_slot_uses_only_the_answer_and_optional_service_time() {

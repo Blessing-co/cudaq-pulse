@@ -58,6 +58,11 @@ fn timed_load_matches_python_schedule_and_placement() {
     );
     assert_eq!(program.duration().unwrap(), Time::from(48));
     assert_eq!(program.metrics().op_count, 3);
+    assert_eq!(program.compile_timings().total_ms(), 0.0);
+    assert_eq!(
+        program.compile_report().to_string(),
+        "<CompileMetrics 3 ops, 0.00 ms: trace 0.00, ffi 0.00, passes 0.00, schedule 0.00>"
+    );
     assert!(
         !program
             .mlir(IrLevel::Pulse)

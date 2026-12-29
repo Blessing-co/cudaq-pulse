@@ -83,7 +83,7 @@
     "slower": {
       "abridged": false,
       "gpu": false,
-      "output": "- line 0: the drive at 0 lasts 40 cycles; minimum 64\n- line 0: the drive at 440 lasts 40 cycles; minimum 64\n- line 0: the drive at 440 depends on the readout ending at 240; the controller needs 400 cycles of feedback latency (start at 640 or later; schedule with rcp and readout_latency_cycles >= feedback_latency_cycles)"
+      "output": "- line 0 (drive of qudit 0): the drive at 0 lasts 40 cycles; the controller plays none shorter than 64 (Controller.min_pulse_cycles)\n- line 0 (drive of qudit 0): the drive at 440 lasts 40 cycles; the controller plays none shorter than 64 (Controller.min_pulse_cycles)\n- line 0: the drive at 440 depends on the readout ending at 240; the controller needs 400 cycles of feedback latency (start at 640 or later; schedule with rcp and readout_latency_cycles >= feedback_latency_cycles)"
     },
     "sweep": {
       "abridged": false,

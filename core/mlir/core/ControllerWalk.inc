@@ -976,6 +976,8 @@ struct ControllerWalk : ControllerExpressions {
   /// as the check walk plays at most (ControllerEventWalk::kMaxEvents), so
   /// that the walk again costs no more than the check.
   size_t recordLimit = SIZE_MAX;
+  /// When set, bound full replays even for loops that emit no records.
+  std::optional<uint64_t> remainingRounds;
   /// Whether the walk stops past `recordLimit` (TooLong), or only notes
   /// that it passed it (`passedLimit`).
   bool stopsAtLimit = true;
@@ -2392,6 +2394,12 @@ struct ControllerWalk : ControllerExpressions {
 
   /// Walk rounds `from` to `trips` of `loop` one by one.
   void everyIteration(mlir::scf::ForOp loop, int64_t trips, int64_t from = 0) {
+    if (remainingRounds && trips > from) [[unlikely]] {
+      auto count = static_cast<uint64_t>(trips) - static_cast<uint64_t>(from);
+      if (count > *remainingRounds)
+        throw TooLong{};
+      *remainingRounds -= count;
+    }
     iteration.push_back(0);
     for (int64_t k = from; k < trips; ++k) {
       iteration.back() = k;

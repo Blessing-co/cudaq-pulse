@@ -4,10 +4,10 @@
 use std::{collections::BTreeSet, fs, path::Path};
 
 use cudaq_pulse::{
-    BuildResult, CompileOptions, Target, compile,
+    BuildResult, CompileOptions, Gate, GateCalibration, Target, compile,
     export::ExportOptions,
     kernel,
-    system::{MeasurementCalibration, ProblemKind, QuantumSystem},
+    system::{MeasurementCalibration, ProblemKind, QuantumSystem, Readout},
 };
 use serde_json::{Value, json};
 
@@ -88,6 +88,103 @@ fn inline_systems_match_python() {
         compare_system_fields(&system.as_dict(), &read_json(normalized), name);
     }
     assert!(count > 0, "no inline system fixtures found");
+}
+
+#[test]
+fn system_constructor_options_match_python() -> Result<(), Box<dyn std::error::Error>> {
+    let reference: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/system_constructor_options.json"
+    ))?;
+    let custom = &reference["custom"];
+    let system = QuantumSystem::from_dict(&custom["source"])?;
+    compare_system_fields(&system.as_dict(), &custom["system"], "custom constructor");
+
+    let coupling = system.coupling(0, 2).unwrap();
+    assert_eq!(json!(coupling.qudits), custom["coupling"]);
+    assert_eq!(system.coupling(2, 0), Some(coupling));
+    let cz = coupling.get_calibration(Gate::Cz, [1, 2]).unwrap();
+    assert_eq!(
+        json!({
+            "duration_ns": cz.duration_ns,
+            "buffer_ns": cz.buffer_ns,
+            "interaction_frequency_hz": cz.interaction_frequency_hz,
+        }),
+        custom["cz"]
+    );
+    assert!(coupling.get_calibration(Gate::Cz, [0, 1]).is_none());
+
+    let target = system.target()?;
+    let Some(GateCalibration::Drag(drive)) = target.gate_calibration(0, Gate::X90, [1, 2]) else {
+        panic!("expected an X90 pulse from the published X calibration")
+    };
+    assert_eq!(
+        json!({
+            "duration_ns": drive.duration_ns,
+            "sigma_ns": drive.sigma_ns,
+            "amplitude": drive.amplitude,
+            "beta_ns": drive.beta_ns,
+            "phase_rad": drive.phase_rad,
+        }),
+        custom["drive"]
+    );
+
+    let registered = &reference["registered"];
+    let system = QuantumSystem::from_dict(&registered["source"])?;
+    compare_system_fields(
+        &system.as_dict(),
+        &registered["system"],
+        "registered constructor",
+    );
+    let calibration = system.measurement_calibration().unwrap();
+    assert_eq!(
+        calibration.name(),
+        registered["source"]["calibration"].as_str().unwrap()
+    );
+    assert_eq!(
+        calibration.measurement_run(),
+        registered["source"]["measurement_run"].as_str().unwrap()
+    );
+    Ok(())
+}
+
+#[test]
+fn qudit_handle_calibrations_match_python() -> Result<(), Box<dyn std::error::Error>> {
+    let reference: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/system_constructor_options.json"
+    ))?;
+    let custom = &reference["custom"];
+    let system = QuantumSystem::from_dict(&custom["source"])?;
+    for case in custom["handle_calibrations"].as_array().unwrap() {
+        let logical = isize::try_from(case["logical"].as_i64().unwrap())?;
+        let carrier = system.qudit_handle(logical)?;
+        let gate = serde_json::from_value(case["gate"].clone())?;
+        let transition = serde_json::from_value(case["transition"].clone())?;
+        let pulse = match carrier.get_calibration(gate, transition)? {
+            Some(GateCalibration::Drag(drive)) => json!({
+                "kind": "drag",
+                "duration_ns": drive.duration_ns,
+                "sigma_ns": drive.sigma_ns,
+                "amplitude": drive.amplitude,
+                "area_rad": null,
+                "beta_ns": drive.beta_ns,
+                "phase_rad": drive.phase_rad,
+            }),
+            Some(GateCalibration::VirtualZ { phase_rad }) => {
+                json!({"kind": "virtual_z", "phase_rad": phase_rad})
+            }
+            Some(GateCalibration::Readout(readout)) => json!({
+                "kind": "readout",
+                "duration_ns": readout.duration_ns,
+                "amplitude": readout.amplitude,
+                "sigma_ns": readout.sigma_ns,
+                "integration_ns": readout.integration_ns,
+            }),
+            None => Value::Null,
+            Some(pulse) => panic!("unexpected gate calibration {pulse:?}"),
+        };
+        assert_eq!(pulse, case["pulse"], "{case}");
+    }
+    Ok(())
 }
 
 #[test]
@@ -318,6 +415,48 @@ fn measurement_configuration_matches_python() {
     assert!(!inline.measurement_runs()["run-b"].is_null());
     assert!(MeasurementCalibration::from_dict(&document, "inline", Some("unknown")).is_err());
     assert!(MeasurementCalibration::load(None, Some("unknown")).is_err());
+}
+
+#[test]
+fn calibration_identity_and_measured_charge_coupling_match_python() {
+    let path = Path::new(SYSTEMS);
+    let reference = read_json(&path.join("../targets/measurement_circuit.json"));
+    let expected = &reference["configuration"];
+    let identity = &expected["identity"];
+    let shipped = MeasurementCalibration::load(None, None).unwrap();
+    assert_eq!(json!(shipped.fingerprint()), identity["shipped"]);
+    let published_file = path.join(
+        "../../../core/frontend/cudaq_pulse/quantum_systems/calibrations/transmon_surface17.json",
+    );
+    let file = MeasurementCalibration::load(Some(&published_file), None).unwrap();
+    assert_eq!(file.fingerprint(), shipped.fingerprint());
+
+    let document = &identity["inline"];
+    let reordered = Value::Object(
+        ["metadata", "measurement_runs", "_schema"]
+            .into_iter()
+            .map(|name| (name.into(), document[name].clone()))
+            .collect(),
+    );
+    for (run, digest) in identity["runs"].as_object().unwrap() {
+        let first = MeasurementCalibration::from_dict(document, "inline", Some(run)).unwrap();
+        let second = MeasurementCalibration::from_dict(&reordered, "renamed", Some(run)).unwrap();
+        assert_eq!(json!(first.fingerprint()), *digest);
+        assert_eq!(first.fingerprint(), second.fingerprint());
+    }
+
+    let calibrated = QuantumSystem::from_spec("transmon_surface17").unwrap();
+    let expected = &expected["measured_charge_coupling"];
+    let [a, b] = serde_json::from_value::<[i64; 2]>(expected["carriers"].clone()).unwrap();
+    let measured = expected["coupling_hz"].as_f64();
+    assert!(measured.is_some());
+    assert_eq!(calibrated.measured_charge_coupling_hz(a, b), measured);
+    assert_eq!(calibrated.measured_charge_coupling_hz(b, a), measured);
+    assert_eq!(calibrated.measured_charge_coupling_hz(a, a), None);
+
+    let unmeasured = QuantumSystem::from_spec("transmon_lattice:4").unwrap();
+    assert!(unmeasured.coupling(0, 1).is_some());
+    assert_eq!(unmeasured.measured_charge_coupling_hz(0, 1), None);
 }
 
 #[test]
@@ -748,11 +887,22 @@ fn neutral_atom_model_and_imaging_match_python() {
     let atom = system.qudit(0).unwrap();
     let imaging = atom.fluorescence_readout.unwrap();
     assert_eq!((imaging.error_1to0, imaging.error_0to1), (0.02, 0.01));
+    let component = atom.readout().unwrap();
+    assert_eq!(
+        component,
+        Readout::Fluorescence(atom.fluorescence_readout.as_ref().unwrap())
+    );
+    assert_eq!(component.frequency(), None);
+    assert_eq!(component.to_string(), imaging.to_string());
 
     source["qudits"][0]["readout"] = serde_json::json!({"kind": "fluorescence"});
     let defaulted = QuantumSystem::from_dict(&source).unwrap();
     let imaging = defaulted.qudit(0).unwrap().fluorescence_readout.unwrap();
     assert_eq!((imaging.error_1to0, imaging.error_0to1), (0.0, 0.0));
+
+    source["qudits"][0]["readout"] = Value::Null;
+    let without_readout = QuantumSystem::from_dict(&source).unwrap();
+    assert!(without_readout.qudit(0).unwrap().readout().is_none());
 }
 
 #[test]
@@ -869,5 +1019,29 @@ fn inline_system_problem_paths_match_python() {
             })
             .collect();
         assert_eq!(actual, expected, "{name}");
+    }
+}
+
+#[test]
+fn missing_measurement_labels_are_reported_before_calibration_math() {
+    let calibration = MeasurementCalibration::load(None, None).unwrap();
+    let expected_qudit = "calibration 'transmon_surface17' has no idle flux for qudit 'D40'";
+    let error = calibration.idle_flux("D40").unwrap_err();
+    assert_eq!(error.problems()[0].message, expected_qudit);
+
+    for pair in ["X2D4", "X2-D40"] {
+        let expected_pair =
+            format!("calibration 'transmon_surface17' has no coupling for pair '{pair}'");
+        for error in [
+            calibration
+                .pair(pair, None)
+                .err()
+                .expect("missing calibrated pair"),
+            calibration.charge_coupling_hz(pair).unwrap_err(),
+            calibration.exchange_hz(pair, None, None).unwrap_err(),
+            calibration.idle_zz_hz(pair).unwrap_err(),
+        ] {
+            assert_eq!(error.problems()[0].message, expected_pair);
+        }
     }
 }
