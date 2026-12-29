@@ -109,6 +109,7 @@ name = "cudaq-pulse"
 version = "0.0.0"
 dependencies = [
  "blake2",
+ "cudaq-pulse-codec",
  "cudaq-pulse-electronics",
  "cudaq-pulse-macros",
  "cudaq-pulse-spectra",
@@ -134,6 +135,15 @@ dependencies = [
  "iai-callgrind",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "cudaq-pulse-codec"
+version = "0.0.0"
+dependencies = [
+ "cudaq-pulse-electronics",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

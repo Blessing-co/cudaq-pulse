@@ -28,7 +28,34 @@ ERROR_CLASSES = Path("tests/parity/fixtures/frontend_error_classes.json")
 PACKED_SCHEMA = Path("core/schema/packed.toml")
 RUST_DOCS = Path("rust/cudaq-pulse/src")
 ELECTRONICS_DOCS = Path("rust/cudaq-pulse-electronics/src")
-RUST_DOC_ROOTS = (RUST_DOCS, ELECTRONICS_DOCS)
+CODEC_DOCS = Path("rust/cudaq-pulse-codec/src")
+RUST_DOC_ROOTS = (RUST_DOCS, ELECTRONICS_DOCS, CODEC_DOCS)
+CODEC_BACKEND_ITEMS = {
+    "BackendError",
+    "BackendProblem",
+    "FlatCondition",
+    "FlatEvent",
+    "FlatGain",
+    "FlatLimits",
+    "FlatLine",
+    "FlatLink",
+    "FlatProgram",
+    "FORMAT",
+    "GROUP",
+    "MissingBackend",
+    "PeerLatency",
+    "STRUCTURED_FORMAT",
+    "TimedInstruction",
+}
+FRONTEND_EXPORT_ITEMS = {
+    "ExportOptions",
+    "ExportRole",
+    "ExportSymbol",
+    "ExportSymbolValue",
+    "WaveformError",
+    "sample_waveform",
+    "sample_waveform_at",
+}
 PYTHON_LINKS = RUST_DOCS / "python_links"
 PYTHON_LINK_INDEX = RUST_DOCS / "python_links.rs"
 PYTHON_DOCS_URL = "https://nvidia.github.io/cudaq-pulse/"
@@ -814,8 +841,16 @@ def render_rustdoc_links(root: Path, symbols: dict[str, Any]) -> dict[Path, str]
         index.append(f"- `{rust}`: " + ", ".join(links))
         segments = rust.split("::")[1:]
         docs = RUST_DOCS
-        if len(segments) > 1 and segments[0] == "electronics":
-            docs = ELECTRONICS_DOCS
+        if len(segments) > 1:
+            module, item = segments[:2]
+            if module == "electronics":
+                docs = ELECTRONICS_DOCS
+            elif (
+                (module == "export" and item not in FRONTEND_EXPORT_ITEMS)
+                or (module == "backends" and item in CODEC_BACKEND_ITEMS)
+                or (module == "system" and item in {"Problem", "ProblemKind"})
+            ):
+                docs = CODEC_DOCS
         fragment = docs.joinpath("python_links", *segments).with_suffix(".md")
         if rust == KERNEL_MACRO:
             fragment = KERNEL_MACRO_DOC

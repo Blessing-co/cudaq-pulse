@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::{Condition, ControllerLine, EventKind, Tone};
 use crate::backends::{FORMAT, STRUCTURED_FORMAT};
+use cudaq_pulse_electronics::timing::controller_ratio;
 
 mod lines;
 mod waveforms;
@@ -96,7 +97,7 @@ pub fn unroll(program: &Value, max_events: usize) -> Result<Value, UnrollError> 
         let clock = program["clock_ghz"]
             .as_f64()
             .ok_or(UnrollError::Invalid("invalid program clock"))?;
-        if !matches!(crate::system::controller_ratio(rate, clock), Some([_, 1])) {
+        if !matches!(controller_ratio(rate, clock), Some([_, 1])) {
             return Err(UnrollError::Invalid(
                 "format /1 samples at a whole multiple of the program clock",
             ));
