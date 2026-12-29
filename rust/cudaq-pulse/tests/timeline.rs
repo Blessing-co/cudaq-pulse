@@ -293,18 +293,23 @@ fn timeline_save_preserves_the_non_directory_error() {
     ));
     fs::File::create_new(&file).unwrap();
     let results = [file.join("schedule.svg"), file.join("nested/schedule.svg")].map(|path| {
-        [
+        let expected = fs::write(&path, "").unwrap_err().raw_os_error();
+        let outcomes = [
             timeline.save_schedule(&path, "Timeline"),
             timeline.save_schedule_with_size(&path, "Timeline", [8.0, 4.0]),
-        ]
+        ];
+        (expected, outcomes)
     });
     fs::remove_file(file).unwrap();
 
-    for result in results.into_iter().flatten() {
-        let Err(TimelineError::Io(error)) = result else {
-            panic!("expected a non-directory I/O error, got {result:?}");
-        };
-        assert_eq!(error.kind(), std::io::ErrorKind::NotADirectory);
+    for (expected, outcomes) in results {
+        for result in outcomes {
+            let Err(TimelineError::Io(error)) = result else {
+                panic!("expected a non-directory I/O error, got {result:?}");
+            };
+            assert_eq!(error.kind(), std::io::ErrorKind::NotADirectory);
+            assert_eq!(error.raw_os_error(), expected);
+        }
     }
 }
 

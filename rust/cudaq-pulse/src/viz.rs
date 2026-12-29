@@ -439,8 +439,8 @@ fn check_schedule_parent(path: &Path) -> Result<(), TimelineError> {
         return Ok(());
     };
     match fs::metadata(folder) {
-        Ok(metadata) if metadata.is_dir() => Ok(()),
-        Ok(_) => Err(TimelineError::Io(io::ErrorKind::NotADirectory.into())),
+        // For an existing file parent, let the write return the native error.
+        Ok(_) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             Err(TimelineError::Io(io::Error::new(
                 io::ErrorKind::NotFound,
