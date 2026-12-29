@@ -428,6 +428,17 @@ fn a_long_repeated_round_reports_exact_lane_peaks() {
     compare_summary(&report, &expected["long_rounds_with_waits"]);
 }
 
+fn probe_summary_target() -> Target {
+    let mut source: Value = serde_json::from_slice(CONTROLLER).unwrap();
+    let control = &mut source["control_system"];
+    control["max_concurrent_drives"] = Value::Null;
+    control["readout_latency_cycles"] = json!(0);
+    control["controllers"][0]["limits"]["feedback_latency_cycles"] = json!(0);
+    control["controllers"][0]["limits"]["detectors"] = json!({"0": 4});
+    control["controllers"][0]["limits"]["detector_recovery_cycles"] = json!(7);
+    Target::from_json(source.to_string()).unwrap()
+}
+
 #[test]
 fn probe_waveforms_preserve_python_schedule_resource_counts() {
     #[kernel]
@@ -446,14 +457,7 @@ fn probe_waveforms_preserve_python_schedule_resource_counts() {
 
     let expected: Value =
         serde_json::from_str(include_str!("../../../tests/parity/schedule_usage.json")).unwrap();
-    let mut source: Value = serde_json::from_slice(CONTROLLER).unwrap();
-    let control = &mut source["control_system"];
-    control["max_concurrent_drives"] = Value::Null;
-    control["readout_latency_cycles"] = json!(0);
-    control["controllers"][0]["limits"]["feedback_latency_cycles"] = json!(0);
-    control["controllers"][0]["limits"]["detectors"] = json!({"0": 4});
-    control["controllers"][0]["limits"]["detector_recovery_cycles"] = json!(7);
-    let target = Target::from_json(source.to_string()).unwrap();
+    let target = probe_summary_target();
     let options = CompileOptions {
         schedule: Schedule::Asap,
         ..CompileOptions::default()
@@ -461,6 +465,104 @@ fn probe_waveforms_preserve_python_schedule_resource_counts() {
     let report =
         compile_summary(&probe_with_readout(&target).unwrap(), &options, &[], &[]).unwrap();
     compare_summary(&report, &expected["probe_with_readout"]);
+}
+
+#[test]
+fn probes_contribute_pulses_and_line_timing_in_recorded_rounds() {
+    #[kernel]
+    fn probed_rounds() -> BuildResult<()> {
+        let mut drive_channel = drive_line(&qudit(0)?)?;
+        let mut readout_channel = readout_line(&qudit(0)?)?;
+        repeat(0..3, LoopMode::Recorded, {
+            drive(&mut drive_channel, square(20, 0.1)?)?;
+            sync(&mut drive_channel, &mut readout_channel)?;
+            let signal = probe(&mut readout_channel, square(100, 0.05)?)?;
+            acquire(
+                signal,
+                square_complex(60, 1.0, 0.0)?,
+                10,
+                &[[0.0, 0.0, 0.002], [1.0, 0.0, 0.0]],
+            )?;
+            sync(&mut drive_channel, &mut readout_channel)?;
+        })?;
+        readout(&mut readout_channel, square(40, 0.05)?)?;
+        Ok(())
+    }
+
+    let target = probe_summary_target();
+    let options = CompileOptions {
+        schedule: Schedule::Asap,
+        ..CompileOptions::default()
+    };
+    let kernel = probed_rounds(&target).unwrap();
+    let report = compile_summary(&kernel, &options, &[], &[]).unwrap();
+    assert_eq!(report.duration_cycles, 400);
+    assert_eq!(report.pulses, 7);
+    let [drive, readout] = report.lines.as_slice() else {
+        panic!("expected one drive line and one readout line");
+    };
+    assert_eq!(drive.role, LineRole::Drive);
+    assert_eq!(readout.role, LineRole::Readout);
+    assert_eq!(readout.pulses, 4);
+    assert_eq!(readout.busy_cycles, 340);
+    assert_eq!(readout.idle_cycles, 60);
+    let [round] = report.loops.as_slice() else {
+        panic!("expected one recorded loop");
+    };
+    assert_eq!(round.trips, 3);
+    assert_eq!(round.start_cycles, Some(0));
+    assert_eq!(round.period_cycles, Some(120));
+    assert_eq!(round.line_period_cycles, [Some(120), Some(120)]);
+    assert_eq!(round.line_busy_cycles, [20, 100]);
+    assert_eq!(round.line_ends_round, [false, true]);
+    let [detector] = report.detectors.as_slice() else {
+        panic!("expected one detector");
+    };
+    assert_eq!(detector.readouts, 1);
+    assert_eq!(detector.busy_cycles, 40);
+    assert_eq!(detector.held_cycles, 47);
+}
+
+#[test]
+fn probe_line_usage_and_detector_usage_can_select_different_branch_arms() {
+    #[kernel]
+    fn conditional_probe() -> BuildResult<()> {
+        let mut line = readout_line(&qudit(0)?)?;
+        let measured = readout(&mut line, square(32, 0.05)?)?;
+        if measured {
+            let signal = probe(&mut line, square(96, 0.05)?)?;
+            acquire(
+                signal,
+                square_complex(32, 1.0, 0.0)?,
+                8,
+                &[[0.0, 0.0, 0.002], [1.0, 0.0, 0.0]],
+            )?;
+        } else {
+            readout(&mut line, square(20, 0.05)?)?;
+            readout(&mut line, square(20, 0.05)?)?;
+        }
+        Ok(())
+    }
+
+    let target = probe_summary_target();
+    let options = CompileOptions {
+        schedule: Schedule::Asap,
+        ..CompileOptions::default()
+    };
+    let kernel = conditional_probe(&target).unwrap();
+    let report = compile_summary(&kernel, &options, &[], &[]).unwrap();
+    let [line] = report.lines.as_slice() else {
+        panic!("expected one readout line");
+    };
+    assert_eq!(report.pulses, 2);
+    assert_eq!(line.pulses, 2);
+    assert_eq!(line.busy_cycles, 128);
+    let [detector] = report.detectors.as_slice() else {
+        panic!("expected one detector");
+    };
+    assert_eq!(detector.readouts, 3);
+    assert_eq!(detector.busy_cycles, 72);
+    assert_eq!(detector.held_cycles, 93);
 }
 
 #[test]

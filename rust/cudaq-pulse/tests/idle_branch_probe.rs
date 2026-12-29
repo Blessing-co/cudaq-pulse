@@ -103,3 +103,89 @@ fn plain_branch_probe_leaves_the_window_alone_like_python() -> Result<(), Box<dy
     }
     Ok(())
 }
+
+#[kernel]
+fn own_probe() -> BuildResult<()> {
+    let carrier = qudit(0)?;
+    let mut drive_channel = drive_line(&carrier)?;
+    let mut readout_channel = readout_line(&carrier)?;
+    let mut neighbor = drive_line(&qudit(1)?)?;
+    drive(&mut drive_channel, square(40, 0.1)?)?;
+    drive(&mut neighbor, square(800, 0.1)?)?;
+    wait(&mut readout_channel, 200)?;
+    let signal = probe(&mut readout_channel, square(300, 0.05)?)?;
+    acquire(
+        signal,
+        square(300, 1.0)?,
+        0,
+        &[[0.0, 0.0, 0.002], [1.0, 0.0, 0.0]],
+    )?;
+    sync(&mut drive_channel, &mut readout_channel, &mut neighbor)?;
+    drive(&mut drive_channel, square(40, 0.1)?)
+}
+
+#[kernel]
+fn probe_fills_the_gap() -> BuildResult<()> {
+    let carrier = qudit(0)?;
+    let mut drive_channel = drive_line(&carrier)?;
+    let mut readout_channel = readout_line(&carrier)?;
+    drive(&mut drive_channel, square(40, 0.1)?)?;
+    sync(&mut drive_channel, &mut readout_channel)?;
+    let signal = probe(&mut readout_channel, square(300, 0.05)?)?;
+    acquire(
+        signal,
+        square(300, 1.0)?,
+        0,
+        &[[0.0, 0.0, 0.002], [1.0, 0.0, 0.0]],
+    )?;
+    sync(&mut drive_channel, &mut readout_channel)?;
+    drive(&mut drive_channel, square(40, 0.1)?)
+}
+
+#[test]
+fn own_probe_occupies_the_qudits_idle_window() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture: Fixture = serde_json::from_str(include_str!(
+        "../../../tests/parity/fixtures/idle_branch_probe.json"
+    ))?;
+    let system = QuantumSystem::from_dict(&fixture.system)?;
+    let target = system.target()?;
+    let options = CompileOptions {
+        schedule: Schedule::Asap,
+        ..CompileOptions::default()
+    };
+    let rule = IdleReplacement {
+        threshold_cycles: 100,
+        qudits: Some(&[0]),
+        fill: Some(&branch_probe_fill),
+        ..IdleReplacement::default()
+    };
+
+    let plain = compile_for_idle(&own_probe(&target)?, &options)?.lower(&[])?;
+    let placed = plain.replace_idle(&target, &rule)?;
+    let [before_probe, after_probe] = placed.windows.as_slice() else {
+        panic!(
+            "expected two idle windows around the probe: {:?}",
+            placed.windows
+        );
+    };
+    for (window, (start, end, fill)) in [
+        (before_probe, (40, 200, 100)),
+        (after_probe, (500, 800, 630)),
+    ] {
+        assert_eq!(window.interval.qudit, 0);
+        assert_eq!(window.interval.start_cycles, start);
+        assert_eq!(window.interval.end_cycles, end);
+        assert_eq!(window.rounds(), 1);
+        assert_eq!(window.status, IdleWindowStatus::Filled);
+        assert_eq!(window.fill_start_cycles, Some(fill));
+    }
+    let boundary = before_probe.before.expect("missing probe boundary");
+    assert_eq!(boundary.operation, "probe");
+    assert!(boundary.to_string().starts_with("probe()"));
+
+    let plain = compile_for_idle(&probe_fills_the_gap(&target)?, &options)?.lower(&[])?;
+    let placed = plain.replace_idle(&target, &rule)?;
+    assert!(placed.windows.is_empty());
+    assert_eq!(placed.schedule.serialize()?, plain.serialize()?);
+    Ok(())
+}

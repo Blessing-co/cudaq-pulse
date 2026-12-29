@@ -609,7 +609,7 @@
     "duration_cycles": 80,
     "clock_ghz": 2.0,
     "exact": true,
-    "pulses": 1,
+    "pulses": 2,
     "min_feedback_cycles": null,
     "lanes": {
       "drive": {
@@ -627,9 +627,9 @@
         "role": "readout",
         "qudit": 0,
         "controller": 0,
-        "pulses": 1,
-        "busy_cycles": 32,
-        "idle_cycles": 48,
+        "pulses": 2,
+        "busy_cycles": 80,
+        "idle_cycles": 0,
         "tones": 1,
         "waveform_samples": 80
       }
