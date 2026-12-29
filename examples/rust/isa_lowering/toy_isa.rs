@@ -20,12 +20,17 @@ fn main() -> ExampleResult {
     println!("{}", backend.validate()?.summary());
 
     let idle = backend.run(&artifact)?;
-    assert_eq!(idle.iter().filter(|step| step.plays()).count(), 3);
+    assert_eq!(
+        idle.iter()
+            .filter(|step| step.is_drive_or_acquire())
+            .count(),
+        3
+    );
     let parts = [artifact];
     let taken = toy_isa::run(&parts, &BTreeMap::from([("m4", true)]))?;
     let starts = taken
         .iter()
-        .filter(|step| step.plays())
+        .filter(|step| step.is_drive_or_acquire())
         .map(|step| step.start_cycles)
         .collect::<Vec<_>>();
     assert_eq!(starts, [0, 140, 180, 460]);

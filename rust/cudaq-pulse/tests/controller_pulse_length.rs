@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cudaq_pulse::{
-    BuildResult, CompileError, CompileOptions, Definition, DefinitionLines, Error, ErrorCode,
-    ErrorKind, LoopMode, Schedule, Target, compile,
-    controller::{MinimumPulseViolation, minimum_pulse_report},
+    BuildResult, CompileError, CompileOptions, ControllerLimits, Definition, DefinitionLines,
+    Error, ErrorCode, ErrorKind, LoopMode, Schedule, Target, compile,
+    controller::{MinimumPulseViolation, check, minimum_pulse_report},
     kernel,
     system::QuantumSystem,
 };
+use serde_json::{Value, json};
+
+const ORACLE: &str = include_str!("../../../tests/parity/fixtures/frontend_diagnostics.json");
 
 #[test]
 fn minimum_pulse_report_keeps_nested_counts_and_caps_diagnostics() {
@@ -72,6 +75,10 @@ fn minimum_pulse_report_keeps_nested_counts_and_caps_diagnostics() {
 }
 
 fn controller_target(controller_clock: f64, minimum: u64) -> Target {
+    bounded_target(controller_clock, minimum, None)
+}
+
+fn bounded_target(controller_clock: f64, minimum: u64, maximum: Option<u64>) -> Target {
     QuantumSystem::from_dict(&serde_json::json!({
         "format": "cudaq-pulse.system/1",
         "name": "minimum_pulse",
@@ -82,7 +89,7 @@ fn controller_target(controller_clock: f64, minimum: u64) -> Target {
             "t1_us": 0.0, "t2_star_us": 0.0,
         }],
         "control_system": {"controllers": [{
-            "clock_ghz": controller_clock, "min_pulse_cycles": minimum,
+            "clock_ghz": controller_clock, "min_pulse_cycles": minimum, "max_pulse_cycles": maximum,
         }]},
     }))
     .unwrap()
@@ -106,19 +113,22 @@ fn small_compilation_failures_keep_each_diagnostic_in_controller_cycles() {
     let error = compile(&kernel, &CompileOptions::default())
         .expect_err("the controller should refuse the short pulses");
     assert_eq!(error.kind(), ErrorKind::ControllerLimit);
-    let oracle: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../tests/parity/fixtures/frontend_diagnostics.json"
-    ))
-    .unwrap();
+    let oracle: Value = serde_json::from_str(ORACLE).unwrap();
     let expected = &oracle["compile_minimum_pulse"];
+    assert_eq!(error.to_string(), expected["exact_message"]);
     assert_eq!(
         error.error_code().map(ErrorCode::as_str),
         expected["code"].as_str()
     );
-    let message = error.to_string();
-    assert!(
-        message.contains(expected["message"].as_str().unwrap()),
-        "{message}"
+    assert_eq!(error.location().is_none(), expected["location"].is_null());
+    assert_eq!(
+        error.problems().count(),
+        expected["problems"].as_array().unwrap().len()
+    );
+    assert!(error.controller_usage().is_none());
+    assert_eq!(
+        json!(error.controller_limits_exceeded().unwrap()),
+        expected["exceeded"]
     );
     let CompileError::Native {
         error: Error::ControllerLimit { violations },
@@ -127,13 +137,8 @@ fn small_compilation_failures_keep_each_diagnostic_in_controller_cycles() {
     else {
         unreachable!();
     };
-    assert_eq!(violations.len(), 2);
-    for (message, cycle) in violations.iter().zip([0, 12]) {
-        assert!(
-            message.contains(&format!("the drive at {cycle} lasts 8 cycles")),
-            "{message}"
-        );
-    }
+    assert_eq!(json!(violations.len()), expected["violation_count"]);
+    assert_eq!(json!(violations), expected["violation_prefix"]);
 }
 
 #[test]
@@ -152,7 +157,23 @@ fn lowering_large_placed_loops_returns_the_bounded_summary() {
     let compiled = compile(&kernel, &CompileOptions::default()).unwrap();
     let error = compiled.lower_placed(&[], &[0]).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::ControllerLimit);
-    assert_eq!(error.error_code(), Some(ErrorCode::ControllerLimit));
+    let oracle: Value = serde_json::from_str(ORACLE).unwrap();
+    let expected = &oracle["lower_minimum_pulse_rolled"];
+    assert_eq!(error.to_string(), expected["exact_message"]);
+    assert_eq!(
+        error.error_code().map(ErrorCode::as_str),
+        expected["code"].as_str()
+    );
+    assert_eq!(error.location().is_none(), expected["location"].is_null());
+    assert_eq!(
+        error.problems().count(),
+        expected["problems"].as_array().unwrap().len()
+    );
+    assert!(error.controller_usage().is_none());
+    assert_eq!(
+        json!(error.controller_limits_exceeded().unwrap()),
+        expected["exceeded"]
+    );
     let CompileError::Native {
         error: Error::SummarizedControllerLimit { minimum_pulses, .. },
         ..
@@ -160,20 +181,42 @@ fn lowering_large_placed_loops_returns_the_bounded_summary() {
     else {
         panic!("expected a summarized minimum-pulse error");
     };
-    assert_eq!(minimum_pulses.violation_count, 100_000);
+    assert_eq!(
+        json!(minimum_pulses.violation_count),
+        expected["violation_count"]
+    );
     assert_eq!(minimum_pulses.diagnostics.len(), 64);
-    assert!(minimum_pulses.diagnostics[1].contains("the drive at 16 lasts 16 cycles"));
-    assert_eq!(minimum_pulses.exceeded[0].line, 0);
-    assert_eq!(minimum_pulses.exceeded[0].minimum_cycles, 64);
-    assert_eq!(minimum_pulses.exceeded[0].first_cycle, 0);
+    let prefix_count = expected["violation_prefix"].as_array().unwrap().len();
+    assert_eq!(
+        json!(minimum_pulses.diagnostics[..prefix_count]),
+        expected["violation_prefix"]
+    );
     let unchecked = CompileOptions {
         check_program_limits: false,
         ..CompileOptions::default()
     };
-    compile(&kernel, &unchecked)
+    let placed = compile(&kernel, &unchecked)
         .unwrap()
         .lower_placed(&[], &[0])
         .unwrap();
+    let report = placed.check_configured_limits().unwrap();
+    assert_eq!(report.violation_count, minimum_pulses.violation_count);
+    assert_eq!(report.violations, minimum_pulses.diagnostics);
+    let limits = ControllerLimits {
+        min_pulse_cycles: 64,
+        ..ControllerLimits::default()
+    };
+    let explicit = placed.check_limits(&limits).unwrap();
+    assert_eq!(explicit.violation_count, minimum_pulses.violation_count);
+    assert_eq!(explicit.violations, minimum_pulses.diagnostics);
+    let explicit = check(&placed, Some(&limits)).unwrap();
+    assert_eq!(explicit.violation_count, minimum_pulses.violation_count);
+    assert_eq!(explicit.violations, minimum_pulses.diagnostics);
+    let fits = ControllerLimits {
+        min_pulse_cycles: 16,
+        ..limits
+    };
+    assert_eq!(check(&placed, Some(&fits)).unwrap().violation_count, 0);
 }
 
 #[test]
@@ -199,7 +242,7 @@ fn minimum_length_uses_the_bound_of_each_lines_controller() {
     }
     let kernel = two_controllers(&target).unwrap();
     let Err(CompileError::Native {
-        error: Error::ControllerLimit { violations },
+        error: Error::ControlSystemLimit { violations },
         ..
     }) = compile(&kernel, &CompileOptions::default())
     else {
@@ -245,4 +288,91 @@ fn minimum_length_checks_pulses_from_calibration_definitions() {
         error.to_string().contains("the drive at 0 lasts 40 cycles"),
         "{error}"
     );
+}
+
+#[kernel]
+fn bounded_pulses() -> BuildResult<()> {
+    let carrier = qudit(0)?;
+    let mut d = drive_line(&carrier)?;
+    let mut r = readout_line(&carrier)?;
+    drive(&mut d, square(8, 0.1)?)?;
+    sync(&mut d, &mut r)?;
+    readout(&mut r, square(100, 0.05)?)?;
+    sync(&mut d, &mut r)?;
+    drive(&mut d, square(8, 0.1)?)
+}
+
+#[test]
+fn both_pulse_bounds_match_python_in_program_and_controller_cycles() {
+    let oracle: Value = serde_json::from_str(ORACLE).unwrap();
+    let expected = &oracle["pulse_length_bounds"];
+    let options = CompileOptions {
+        schedule: Schedule::Asap,
+        passes: &[],
+        ..Default::default()
+    };
+    let target = controller_target(2.0, 0);
+    let placed = compile(&bounded_pulses(&target).unwrap(), &options)
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+    let explicit = ControllerLimits {
+        min_pulse_cycles: 16,
+        max_pulse_cycles: Some(16),
+        ..Default::default()
+    };
+    let report = check(&placed, Some(&explicit)).unwrap();
+    assert_eq!(json!(report.violations), expected["explicit"]);
+    assert_eq!(report.violation_count, 3);
+    let fits = ControllerLimits {
+        max_pulse_cycles: Some(100),
+        ..Default::default()
+    };
+    assert_eq!(check(&placed, Some(&fits)).unwrap().violation_count, 0);
+
+    let target = bounded_target(1.0, 8, Some(8));
+    let recorded = bounded_pulses(&target).unwrap();
+    let result = compile(&recorded, &options).and_then(|compiled| compiled.lower(&[]));
+    let Err(CompileError::Native {
+        error: Error::ControllerLimit { violations },
+        ..
+    }) = result
+    else {
+        panic!("expected three controller-clock pulse-length violations");
+    };
+    assert_eq!(json!(violations), expected["configured"]);
+}
+
+#[test]
+fn maximum_pulse_report_keeps_the_full_count_of_a_rolled_loop() {
+    #[kernel]
+    fn long_rounds() -> BuildResult<()> {
+        let mut line = drive_line(&qudit(0)?)?;
+        repeat(0..100_000, LoopMode::Recorded, {
+            drive(&mut line, square(16, 0.1)?)?;
+        })?;
+        Ok(())
+    }
+    let target = bounded_target(2.0, 0, Some(15));
+    let recorded = long_rounds(&target).unwrap();
+    let options = CompileOptions {
+        check_program_limits: false,
+        ..Default::default()
+    };
+    let compiled = compile(&recorded, &options).unwrap();
+    let placed = compiled.lower(&[]).unwrap();
+    let report = placed.check_configured_limits().unwrap();
+    assert_eq!(report.violation_count, 100_000);
+    assert_eq!(report.violations.len(), 64);
+    let exceeded = json!(compiled.summary(&[]).unwrap().exceeded);
+    assert_eq!(exceeded[0]["limit"], "max_pulse_cycles");
+    assert_eq!(exceeded[0]["count"], 100_000);
+    assert_eq!(exceeded[0]["value"], 16);
+    let explicit = ControllerLimits {
+        max_pulse_cycles: Some(15),
+        ..Default::default()
+    };
+    let explicit = check(&placed, Some(&explicit)).unwrap();
+    assert_eq!(explicit.violation_count, report.violation_count);
+    assert_eq!(explicit.violations, report.violations);
 }

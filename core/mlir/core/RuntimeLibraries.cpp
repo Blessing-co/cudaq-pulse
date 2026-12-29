@@ -31,6 +31,10 @@ void *RuntimeLibraries::lookup(const std::string &name) const {
   return nullptr;
 }
 
+void *RuntimeLibraries::lookupLast(const char *name) const noexcept {
+  return handles_.empty() ? nullptr : dlsym(handles_.back(), name);
+}
+
 void RuntimeLibraries::close() {
   for (auto it = handles_.rbegin(); it != handles_.rend(); ++it)
     dlclose(*it);

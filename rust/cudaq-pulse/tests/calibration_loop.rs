@@ -10,7 +10,7 @@ use cudaq_pulse::{
     wire::Value,
 };
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value as JsonValue, json};
 
 #[derive(Deserialize)]
 struct LoopFixture {
@@ -97,7 +97,12 @@ fn estimate_log_methods_match_python() -> Result<(), LoopError> {
     }
     assert_eq!(log.to_string(), fixture.text);
     assert_eq!(EstimateLog::from_json(&fixture.json)?, log);
-    assert_eq!(EstimateLog::from_json(&log.to_json()?)?, log);
+    let written = log.to_json()?;
+    assert_eq!(
+        serde_json::from_str::<JsonValue>(&written).unwrap(),
+        serde_json::from_str::<JsonValue>(&fixture.json).unwrap()
+    );
+    assert_eq!(EstimateLog::from_json(&written)?, log);
     Ok(())
 }
 
@@ -225,6 +230,7 @@ fn calibration_records_and_diagnostics_match_python_display() -> Result<(), Loop
         path: path.into(),
         kind: ProblemKind::Invalid,
         message: message.into(),
+        value: None,
         fix: fix.map(str::to_owned),
     };
     let actual = BTreeMap::from([

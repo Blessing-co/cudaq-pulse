@@ -1,4 +1,80 @@
 {
+  "controller_instruction_limits": {
+    "flat": {
+      "violations": [
+        "4 instructions, a rolled loop's body counted once; the controller holds at most 3"
+      ],
+      "exceeded": [
+        {
+          "where": "controllers[0]",
+          "limit": "max_instructions",
+          "line": null,
+          "count": 1,
+          "value": 4,
+          "bound": 3,
+          "unit": "instructions",
+          "cycle": null
+        }
+      ]
+    },
+    "rolled": {
+      "violations": [
+        "2 instructions, a rolled loop's body counted once; the controller holds at most 1"
+      ],
+      "exceeded": [
+        {
+          "where": "controllers[0]",
+          "limit": "max_instructions",
+          "line": null,
+          "count": 1,
+          "value": 2,
+          "bound": 1,
+          "unit": "instructions",
+          "cycle": null
+        }
+      ]
+    },
+    "unrolled": {
+      "violations": [
+        "12 instructions; the controller holds at most 11. It does not support 'loop', so rolled loops are unrolled for it: the loop of 6 iterations from cycle 0 holds 10 more"
+      ],
+      "exceeded": [
+        {
+          "where": "controllers[0]",
+          "limit": "max_instructions",
+          "line": null,
+          "count": 1,
+          "value": 12,
+          "bound": 11,
+          "unit": "instructions",
+          "cycle": null
+        }
+      ]
+    },
+    "pieces": [
+      [
+        "4 instructions; the controller holds at most 3. It does not support 'loop', so rolled loops are unrolled for it: the loop of 2 iterations from cycle 0 holds 2 more"
+      ],
+      [
+        "4 instructions; the controller holds at most 3. It does not support 'loop', so rolled loops are unrolled for it: the loop of 2 iterations from cycle 0 holds 2 more"
+      ],
+      [
+        "4 instructions; the controller holds at most 3. It does not support 'loop', so rolled loops are unrolled for it: the loop of 2 iterations from cycle 0 holds 2 more"
+      ]
+    ]
+  },
+  "checks": {
+    "split": [],
+    "whole": [
+      "drive line of qudit 0: 12 instructions; the line holds at most 4. It does not support 'loop', so the loop of 6 rounds is unrolled for it: 2 per round on this line; at most 2 rounds fit"
+    ],
+    "split_with_stricter_memory": [
+      "program 0: line 0: its waveforms take 8 samples; the controller's waveform memory holds 7",
+      "program 1: line 0: its waveforms take 8 samples; the controller's waveform memory holds 7",
+      "program 2: line 0: its waveforms take 8 samples; the controller's waveform memory holds 7"
+    ],
+    "split_with_looser_memory": []
+  },
   "starts": [
     0,
     32,
@@ -61,6 +137,20 @@
         8
       ]
     ]
+  ],
+  "summary_programs": [
+    {
+      "start_cycles": 0,
+      "duration_cycles": 32
+    },
+    {
+      "start_cycles": 32,
+      "duration_cycles": 32
+    },
+    {
+      "start_cycles": 64,
+      "duration_cycles": 32
+    }
   ],
   "gap_ns": 4000.0
 }

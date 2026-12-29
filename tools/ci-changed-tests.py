@@ -61,6 +61,12 @@ MAX_CASES = 1000
 WATCHES = {
     "tests/test_benchmark_scripts.py": ("benchmarks/",),
     "tests/test_challenges.py": ("challenges/", "tests/challenge_submissions/"),
+    "tests/parity/test_drift_goldens.py": (
+        "core/frontend/cudaq_pulse/quantum_systems/drift.py",
+        "tests/parity/make_drift_golden.py",
+        "tests/parity/drift.json",
+        "tests/parity/nested_drift.json",
+    ),
     "tests/test_ci_changes.py": (".github/", "tools/ci-changes.py", "tools/ci-ok.py"),
     "tests/test_ci_changed_tests.py": (
         ".github/",
@@ -74,6 +80,7 @@ WATCHES = {
     "tests/test_pass_lit_tests.py": ("tools/check-pass-lit-tests.py",),
     "tests/test_perf_gate.py": (".github/", "tools/perf-gate.py", "benchmarks/perf_gate/"),
     "tests/test_release_tools.py": (".github/", "tools/"),
+    "tests/test_rust_strict_inventory.py": (".github/", "tools/check-rust-parity.py"),
     "tests/test_third_party_notices.py": (
         "tools/third-party-notices.py",
         "tools/check-wheel-contents.py",

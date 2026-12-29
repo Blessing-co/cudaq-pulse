@@ -192,8 +192,8 @@ impl ToyProgram {
     }
     // [/docs:frame]
 
-    // [docs:play]
-    fn play(&mut self, event: &Event) -> ExampleResult {
+    // [docs:drive_or_acquire]
+    fn drive_or_acquire(&mut self, event: &Event) -> ExampleResult {
         let (Some(shape), Some(amplitude), Some(frequency), Some(phase), None) = (
             shape_key(event.waveform.as_ref()),
             event.amplitude,
@@ -215,11 +215,11 @@ impl ToyProgram {
         self.code.push(if event.kind == "readout" {
             format!("acquire {operands} m{}", event.index)
         } else {
-            format!("play {operands}")
+            format!("drive {operands}")
         });
         Ok(())
     }
-    // [/docs:play]
+    // [/docs:drive_or_acquire]
 
     // [docs:waveforms]
     fn store_waveform(
@@ -288,7 +288,7 @@ impl ToyProgram {
     // [docs:emit]
     fn emit(&mut self, event: &Event) -> ExampleResult {
         match event.kind.as_str() {
-            "drive" | "readout" => self.play(event),
+            "drive" | "readout" => self.drive_or_acquire(event),
             "submit" => self.submit(event),
             "answer" => self.answer(event),
             _ => Err(refuse(format!("event {} is a {}", event.index, event.kind)).into()),
@@ -336,7 +336,7 @@ impl ToyProgram {
             .iter()
             .filter(|event| event.conditions[0].arm == taken)
         {
-            self.play(event)?;
+            self.drive_or_acquire(event)?;
         }
         self.wait_until(last)?;
         self.restore_phases(before);
@@ -499,7 +499,7 @@ fn lower_program(program: &Program) -> ExampleResult<ToyProgram> {
 
 /// A pulse or classical call read back from the instructions.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct PlayedEvent {
+pub struct ControllerEvent {
     pub kind: &'static str,
     pub line: i64,
     pub start_cycles: i64,
@@ -545,19 +545,19 @@ impl ToyProgram {
     }
 
     // [docs:read_back]
-    /// Read plays, acquisitions, calls and answers back from the listing.
-    pub fn events(&self) -> Result<Vec<PlayedEvent>, Error> {
+    /// Read drive pulses, acquisitions, calls and answers back from the listing.
+    pub fn events(&self) -> Result<Vec<ControllerEvent>, Error> {
         let mut found = Vec::new();
         for (now, instruction) in self.timed_listing()? {
             let words = instruction.split_ascii_whitespace().collect::<Vec<_>>();
             let (kind, line, duration) = match words.as_slice() {
-                [op @ ("play" | "acquire"), channel, waveform, ..] => {
+                [op @ ("drive" | "acquire"), channel, waveform, ..] => {
                     let line = self
                         .channels
                         .iter()
                         .find(|(name, _)| name == channel)
                         .map(|(_, line)| *line);
-                    let kind = if *op == "play" { "drive" } else { "readout" };
+                    let kind = if *op == "drive" { "drive" } else { "readout" };
                     (
                         kind,
                         required(line, "a known channel")?,
@@ -571,7 +571,7 @@ impl ToyProgram {
                 }
                 _ => continue,
             };
-            found.push(PlayedEvent {
+            found.push(ControllerEvent {
                 kind,
                 line,
                 start_cycles: now,
@@ -616,8 +616,8 @@ pub struct Issued<'a> {
 }
 
 impl Issued<'_> {
-    pub fn plays(&self) -> bool {
-        self.instruction.starts_with("play ") || self.instruction.starts_with("acquire ")
+    pub fn is_drive_or_acquire(&self) -> bool {
+        self.instruction.starts_with("drive ") || self.instruction.starts_with("acquire ")
     }
 }
 
@@ -726,7 +726,7 @@ impl ToyBackend {
         lower(bytes)
     }
 
-    pub fn events(&self, artifact: &ToyProgram) -> Result<Vec<PlayedEvent>, Error> {
+    pub fn events(&self, artifact: &ToyProgram) -> Result<Vec<ControllerEvent>, Error> {
         artifact.events()
     }
 

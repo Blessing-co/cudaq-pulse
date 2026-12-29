@@ -1,0 +1,5 @@
+{
+  "coarse_dt_ns": 1.0,
+  "fine_dt_ns": 0.025,
+  "message": "simulate(dt_ns=1): the integrator diverged: with a step of 1 ns its state grew without bound, so there is no result. Qudit 0 has 5 levels, and in its frame the coherence of levels 0 and 4 turns at 1.2 GHz, and a step of 1 ns takes 0.833 steps per period of it: a fixed-step integrator needs 20 to be accurate and diverges with fewer than about 2. Pass dt_ns=0.0385 or less (13 steps per 0.5 ns clock cycle keep pulse edges on the step grid)."
+}

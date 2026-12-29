@@ -39,11 +39,10 @@ void addAfterSchedulePasses(mlir::PassManager &pm, bool hasToneChanges,
 
 } // namespace
 
-SchedulePipelineOptions
-schedulePipelineOptions(mlir::ModuleOp module, const std::string &policy,
-                        int64_t maxDrives, int64_t maxReadouts,
-                        int64_t readoutLatency, int64_t switchPenalty,
-                        bool checkCalls, std::optional<bool> hasToneChanges) {
+SchedulePipelineOptions schedulePipelineOptions(
+    mlir::ModuleOp module, const std::string &policy, int64_t maxDrives,
+    int64_t maxReadouts, int64_t readoutLatency, int64_t switchPenalty,
+    bool checkCalls, std::optional<bool> hasToneChanges, bool foldBoundValues) {
   const bool rcp = policy == "rcp" || policy == "alap_rcp";
   return {policy,
           rcp ? maxDrives : 0,
@@ -51,13 +50,21 @@ schedulePipelineOptions(mlir::ModuleOp module, const std::string &policy,
           readoutLatency,
           rcp ? switchPenalty : 0,
           checkCalls && classical::declaresClassicalCalls(module),
-          hasToneChanges ? *hasToneChanges : pulse::hasFrameChangeWork(module)};
+          hasToneChanges ? *hasToneChanges : pulse::hasFrameChangeWork(module),
+          foldBoundValues};
 }
 
 void addSchedulePasses(mlir::PassManager &pm,
                        const SchedulePipelineOptions &options) {
   auto &[policy, maxDrives, maxReadouts, readoutLatency, switchPenalty,
-         checkCalls, hasToneChanges] = options;
+         checkCalls, hasToneChanges, foldBoundValues] = options;
+  if (foldBoundValues) {
+    const auto *fold = pulse::findRewriteStage("pulse-fold-constants");
+    if (!fold)
+      throw std::logic_error("the constant folding stage is unavailable");
+    pm.addNestedPass<mlir::func::FuncOp>(pulse::createPulseRewritePass(fold));
+    pm.addPass(pulse::createPulseVerifyPass());
+  }
   if (policy == "asap")
     pm.addNestedPass<mlir::func::FuncOp>(
         pulse::createPulseScheduleAsapPass(readoutLatency));

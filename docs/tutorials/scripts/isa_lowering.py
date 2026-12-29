@@ -187,11 +187,11 @@ for line in listing[:10]:
 #   .wave w0 40
 #   .wave w1 200
 #   set_freq ch0 5000000000
-#   play ch0 w0 0.25
+#   drive ch0 w0 0.25
 #   wait 35
 #   set_freq ch0 5002000000
 #   shift_phase ch0 2.827433
-#   play ch0 w0 0.25
+#   drive ch0 w0 0.25
 
 
 # %% The readout and the reset
@@ -206,7 +206,7 @@ for line in listing[10:]:
 #   branch !m4 end0
 #   set_freq ch0 5000000000
 #   shift_phase ch0 0.502655
-#   play ch0 w0 0.5
+#   drive ch0 w0 0.5
 #   shift_phase ch0 -0.502655
 #   end0:
 
@@ -236,16 +236,16 @@ for result in lines[:-1]:
 # %% Check your own programs
 from toy_isa import events
 
-played = []
+issued = []
 for event in events(toy):
-    played.append((event["kind"], event["line"], event["start_cycles"]))
+    issued.append((event["kind"], event["line"], event["start_cycles"]))
 
 expected = []
 for event in scheduled.schedule:
     if event.kind != "wait":
         expected.append((event.kind, event.line, event.start_cycles))
 
-print("plays as scheduled:", sorted(played) == sorted(expected))
+print("matches schedule:", sorted(issued) == sorted(expected))
 
 # Prints:
-#   plays as scheduled: True
+#   matches schedule: True

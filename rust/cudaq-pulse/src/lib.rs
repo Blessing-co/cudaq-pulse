@@ -2,24 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Rust frontend for CUDA-Q Pulse.
-#![doc = include_str!("python_links.rs")]
+//!
+//! The crate enables `serde_json/arbitrary_precision` to preserve controller
+//! integers during JSON parsing and round trips. Cargo unifies that feature
+//! with other uses of the same `serde_json` version in a dependency graph.
+#![cfg_attr(doc, doc = include_str!("python_links.rs"))]
 
 #[cfg(feature = "macros")]
 extern crate self as cudaq_pulse;
 
-/// Record the `cudaq-pulse-doctor` probe when the macros feature is disabled.
-#[cfg(not(feature = "macros"))]
-#[doc(hidden)]
-pub fn __doctor_probe(target: &Target) -> BuildResult<Kernel<'_>> {
-    Kernel::new("doctor_probe", target, |recorder| {
-        let qudit = recorder.qudit(0)?;
-        let mut control = recorder.drive_line(&qudit)?;
-        let pulse = recorder.square(4, 0.1)?;
-        recorder.drive(&mut control, pulse)
-    })
-}
-
-/// Expansion support for the kernel attribute.
+/// Implementation details for `#[kernel]` from the matching macros crate release.
 #[cfg(feature = "macros")]
 #[doc(hidden)]
 pub mod __rt;
@@ -31,6 +23,10 @@ pub mod __rt;
 /// arguments. It returns a [`Kernel`] for [`compile`]. Bare operation
 /// names such as `qudit`, `drive_line`, `square`, `drive` and `readout`
 /// are reserved inside this form. Use qualified calls for ordinary Rust functions.
+///
+/// For a typed shot return, spell the outer type as `BuildResult<T>` or
+/// `Result<T, BuildError>`. The macro uses that signature to generate a
+/// [`ReturningKernel`], and `T` can name a Rust type alias.
 ///
 /// ```
 /// use cudaq_pulse::{BuildResult, kernel};
@@ -50,6 +46,12 @@ pub mod __rt;
 /// Use `repeat(range, mode, { ... })?` to select a recorded or expanded
 /// loop with [`LoopMode`]. The block has a fixed shape and does not receive
 /// the range index. A Rust `for` loop can use the index in host code.
+/// `#[kernel(unroll_threshold = 0)]` keeps automatically counted loops
+/// recorded. A positive threshold expands a loop when its trip count times
+/// its counted pulse calls fits the threshold. The default is eight.
+/// `#[kernel(max_traced_operations = 1000)]` sets a recording budget shared
+/// with inline helpers. Large expanded kernels reach the limit before an
+/// additional operation is recorded. The default is 100 million operations.
 ///
 /// Use `repeat_measurement(range, name, { ... })?` to retain the last
 /// measurement of a recorded loop. The block's final expression is a
@@ -120,6 +122,22 @@ pub mod __rt;
 /// fn misspelled_drive() {
 ///     let mut control = drive_line(&qudit(0)?)?;
 ///     drvie(&mut control, square(40, 0.1)?)?;
+/// }
+/// ```
+///
+/// A value bound only inside a measured branch cannot be read after it.
+///
+/// ```compile_fail,E0425
+/// use cudaq_pulse::{BuildResult, Measurement, kernel};
+///
+/// #[kernel]
+/// fn unassigned_amplitude(measured: Measurement) -> BuildResult<()> {
+///     if measured {
+///         let amplitude = 0.3;
+///         square(40, amplitude)?;
+///     }
+///     square(40, amplitude)?;
+///     Ok(())
 /// }
 /// ```
 ///
@@ -241,22 +259,20 @@ pub use cudaq_pulse_macros::kernel;
 #[cfg(feature = "macros")]
 pub use cudaq_pulse_macros::classical_cost;
 
-/// Check a host condition while recording a kernel.
-///
-/// Use `?` to return the assertion diagnostic. Format arguments are evaluated
-/// only when the condition is false. The diagnostic carries the invocation's
-/// file and line.
+/// Lower an assertion in the kernel macro, evaluating its message on failure.
+#[cfg(feature = "macros")]
+#[doc(hidden)]
 #[macro_export]
-macro_rules! ensure {
+macro_rules! __kernel_assert {
     ($builder:expr, $condition:expr $(,)?) => {
-        ($builder).check($condition, "")
+        $crate::__rt::check($builder, $condition, "")
     };
     ($builder:expr, $condition:expr, $($message:tt)+) => {{
         let condition = $condition;
         if condition {
-            ($builder).check(true, "")
+            $crate::__rt::check($builder, true, "")
         } else {
-            ($builder).check(false, ::std::format!($($message)+))
+            $crate::__rt::check($builder, false, ::std::format!($($message)+))
         }
     }};
 }
@@ -307,11 +323,14 @@ pub mod classical;
 /// Kernel compilation, scheduling, and inspection.
 pub mod compiler;
 pub mod controller;
+pub use controller::load_controller as controller;
+mod diagnostics;
+pub mod doctor;
 #[doc = include_str!("python_links/electronics.md")]
 pub mod electronics;
 pub mod export;
 pub mod exposure;
-mod formatting;
+pub(crate) use cudaq_pulse_electronics::formatting;
 #[doc = include_str!("python_links/gates.md")]
 pub mod gates;
 pub mod gpu;
@@ -321,11 +340,22 @@ mod kernel_macro_corpus;
 #[path = "../tests/support/packed_opcodes.rs"]
 mod packed_opcodes;
 pub mod prelude;
+/// Availability checks and metadata for the GPU runtime.
+pub mod runtime {
+    pub use crate::gpu::{
+        self, GpuRuntime, GpuRuntimeError, GpuRuntimeLibrary, GpuRuntimeOptions, GpuRuntimeSymbol,
+        require_gpu_runtime,
+    };
+}
 pub mod simulation;
+#[doc = include_str!("python_links/system.md")]
 pub mod system;
+pub use system::UpgradeNotice;
 mod target;
 pub mod units;
+#[doc = include_str!("python_links/viz.md")]
 pub mod viz;
+#[doc = include_str!("python_links/wire.md")]
 pub mod wire;
 
 pub use builder::{
@@ -336,18 +366,26 @@ pub use builder::{
     Expectation, Expr, Kernel, KernelReturn, KernelRunError, LatencyMode, Line, LoopExit,
     Measurement, MoveLine, NumericType, Param, ParameterInfo, Probe, Qudit, ReadoutLine,
     ReturnSources, ReturnedSimulation, ReturningKernel, ShapeTime, ShotRecord, SiteMove,
-    SpecializationWarning, StandInCondition, Tone, UnitWarning, Waveform,
+    SpecializationWarning, StandInCondition, StoredGate, Tone, UnitWarning, Waveform,
 };
 pub use compiler::{
-    Argument, CacheInfo, CompileError, CompileMetrics, CompileOptions, CompiledKernel,
-    DEFAULT_PASSES, GenericSchedule, IdleAlign, IdleColour, IdleFill, IdleOutcome, IdleReplacement,
-    IdleReplacementError, IdleWindow, IdleWindowStatus, Pass, Schedule, ScheduleEvents, Scheduled,
-    ScheduledLine, ScheduledLineComponent, ShotReset, ShotTiming, ShotTimingOptions,
-    StaggeredIdleFill, StaggeredIdleReplacement, compile, load, load_with_classical,
+    Argument, CacheInfo, CompileError, CompileMetrics, CompileOptions, CompileReport,
+    CompileTimings, CompiledKernel, DEFAULT_PASSES, GenericSchedule, IdleAlign, IdleBoundary,
+    IdleColour, IdleFill, IdleOutcome, IdleReplacement, IdleReplacementDisplay,
+    IdleReplacementError, IdleWindow, IdleWindowStatus, IdleWindows, Pass, Schedule,
+    ScheduleEvents, Scheduled, ScheduledLine, ScheduledLineComponent, ShotReset, ShotTiming,
+    ShotTimingOptions, StaggeredIdleFill, StaggeredIdleReplacement, WaitRequirements, compile,
+    compile_for_idle, load, load_with_classical,
 };
+pub use diagnostics::{DiagnosticProblem, FrontendDiagnostic, ProblemLocation};
 pub use gates::{DragCalibration, DriveCalibration, Gate, GateCalibration, ReadoutCalibration};
-pub use simulation::{SimOptions, SimulationResult, SweepResult, simulate, simulate_sweep};
-pub use target::{LineGrid, LineRole, LineTones, ScheduleSettings, Target, TargetError};
+pub use simulation::{
+    Dephasing, ReadoutMode, SimOptions, SimulationIntegrator, SimulationResult, SweepResult,
+    simulate, simulate_sweep,
+};
+pub use target::{
+    LineGrid, LineRole, LineTones, MoveLineConfiguration, ScheduleSettings, Target, TargetError,
+};
 pub use units::{MS, NS, RoundDirection, S, Time, US, UnitError};
 
 mod module;
@@ -408,6 +446,20 @@ pub const EXPECTED_ABI: AbiVersion = AbiVersion {
     minor: sys::CQP_ABI_MINOR,
 };
 
+/// A warning from kernel recording, simulation, or quantum system loading.
+///
+/// Borrow different warning types as `&dyn PulseWarning` to format them
+/// through a common interface. The operation that produced a warning also
+/// exposes its concrete type and any associated fields.
+#[doc = include_str!("python_links/PulseWarning.md")]
+pub trait PulseWarning: fmt::Display + fmt::Debug {}
+
+impl PulseWarning for UnitWarning {}
+impl PulseWarning for SpecializationWarning {}
+impl PulseWarning for simulation::CoarseStepWarning {}
+impl PulseWarning for simulation::DressedLayoutWarning {}
+impl PulseWarning for UpgradeNotice {}
+
 /// Category of a Rust frontend diagnostic, independent of its message.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -437,6 +489,7 @@ pub enum ErrorKind {
     #[doc = include_str!("python_links/ErrorKind/Execution.md")]
     Execution,
     /// An internal error or invalid native-library output.
+    #[doc = include_str!("python_links/ErrorKind/Internal.md")]
     Internal,
     /// The native library has an incompatible ABI version.
     AbiMismatch,
@@ -453,6 +506,22 @@ pub enum ErrorKind {
 pub enum Error {
     /// Failure reported by the native C library.
     Native(NativeError),
+    /// A frontend diagnostic supplied by a caller or callback.
+    Diagnostic {
+        /// Category exposed by [Error::kind].
+        kind: ErrorKind,
+        /// Summary of the failure.
+        message: String,
+        /// Structured details in reporting order.
+        problems: Vec<system::Problem>,
+    },
+    /// A caller-supplied diagnostic with optional corrections and source coordinates.
+    FrontendDiagnostic {
+        /// Category exposed by [Error::kind].
+        kind: ErrorKind,
+        /// Summary and structured details.
+        diagnostic: Box<FrontendDiagnostic>,
+    },
     /// No item matched the requested name or key.
     NotFound(String),
     /// A requested index is outside the collection.
@@ -464,9 +533,28 @@ pub enum Error {
         /// Stable compilation diagnostic code.
         code: ErrorCode,
     },
+    /// An absolute path selected by `CUDM_RUNTIME_LIB` could not load because it was not a file.
+    GpuRuntimeOverrideNotFile {
+        /// Runtime path supplied through the environment.
+        path: String,
+        /// Native loader diagnostic.
+        error: NativeError,
+    },
     /// Limit violations reported while checking a scheduled program.
     ControllerLimit {
         /// Diagnostics for the controller limits that were exceeded.
+        violations: Vec<String>,
+    },
+    /// Limit violations from checking a schedule across its control system.
+    ControlSystemLimit {
+        /// Ordered diagnostics for the limits that were exceeded.
+        violations: Vec<String>,
+    },
+    /// Synchronized pulses can land outside their controllers' alignment tolerances.
+    UnclockedAlignment {
+        /// Raw diagnostic reported by the native program limit check.
+        error: NativeError,
+        /// Alignment violations in schedule order.
         violations: Vec<String>,
     },
     /// Other controller violations and a bounded report for a large minimum-pulse failure.
@@ -475,6 +563,13 @@ pub enum Error {
         violations: Vec<String>,
         /// Counts and bounded diagnostics for minimum-pulse violations.
         minimum_pulses: controller::MinimumPulseReport,
+    },
+    /// Controller violations and a bounded report for a pulse-length failure.
+    SummarizedPulseLengthLimits {
+        /// Controller violations outside the pulse-length report.
+        violations: Vec<String>,
+        /// The exact counts and sampled pulse-length diagnostics.
+        pulses: controller::PulseLengthReport,
     },
     /// The backend supplied invalid native instruction counts.
     InvalidBackendInstructionCounts(String),
@@ -491,6 +586,8 @@ pub enum Error {
     InvalidShotTiming(String),
     /// The schedule cannot be represented in a controller report.
     UnsupportedControllerReport(&'static str),
+    /// An optional capability is unavailable in this frontend.
+    UnsupportedFeature(&'static str),
     /// A string passed to the C API contains an interior NUL byte.
     InteriorNul {
         /// Name of the C API argument containing the NUL byte.
@@ -505,16 +602,52 @@ pub enum Error {
         /// Reason the returned value is invalid.
         reason: &'static str,
     },
+    /// An internal failure with diagnostics from the component that detected it.
+    Internal {
+        /// Summary of the failed invariant.
+        message: String,
+        /// Structured details, in reporting order.
+        problems: Vec<system::Problem>,
+        /// Rust source location of the failure, when the caller has one.
+        location: Option<&'static std::panic::Location<'static>>,
+    },
     /// A classical wire value does not match its schema.
     InvalidWireInput(&'static str),
     /// Invalid options for loading an MLIR entry.
     InvalidLoadInput(&'static str),
+    /// A physical carrier was supplied more than once for an MLIR entry.
+    DuplicateLoadCarrier,
     /// A named replacement is ambiguous, missing, or outside its valid range.
     InvalidRebindInput(String),
     /// A named replacement has the wrong type for the parameter.
     InvalidRebindType(String),
     /// A classical service could not execute a request.
     ClassicalExecution(String),
+    /// A classical service returned a failure status for its request.
+    ClassicalHostFailure {
+        /// Compiled name of the classical function.
+        function: String,
+        /// Identifier of the request answered by the host.
+        request_id: u32,
+        /// Nonzero status reported by the host.
+        status: i32,
+    },
+    /// A classical service answered a different request than the one sent.
+    ClassicalResponseMismatch {
+        /// Compiled name of the classical function.
+        function: String,
+        /// Identifier of the request sent.
+        request_id: u32,
+        /// Identifier the host placed in the answer.
+        response_id: u32,
+    },
+    /// A decoder returned NOT_READY to a call that has no timeout.
+    DecoderNotReadyWithoutTimeout {
+        /// Compiled name of the decoder function.
+        function: String,
+        /// Identifier of the request answered by the host.
+        request_id: u32,
+    },
     /// The simulation window ended before a measurement the kernel returns.
     MissingReturnMeasurement(i64),
     /// The simulation window ended before an expectation the kernel returns.
@@ -534,6 +667,13 @@ pub enum Error {
     ClassicalNotReady,
     /// A simulation option is inconsistent with the scheduled program.
     InvalidSimulationInput(String),
+    /// The CPU integrator produced a nonfinite density matrix.
+    SimulationDiverged {
+        /// Simulation diagnostic with guidance on a smaller timestep.
+        message: String,
+        /// Error from the native integrator.
+        error: NativeError,
+    },
     /// A gate analysis requires a single, known output tone for every drive line.
     UnsupportedGateMetrics(String),
     /// Postselection rejected all branches with positive probability.
@@ -583,6 +723,13 @@ impl fmt::Display for TimingProblem<'_> {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Diagnostic {
+                message, problems, ..
+            } => {
+                f.write_str(message)?;
+                system::write_problem_lines(f, problems.len(), problems.iter())
+            }
+            Self::FrontendDiagnostic { diagnostic, .. } => diagnostic.fmt(f),
             Self::Compilation {
                 error,
                 code: ErrorCode::Timing,
@@ -592,48 +739,128 @@ impl fmt::Display for Error {
                         f,
                         "kernel '{kernel}' cannot meet a timing it declares:\n  {problem}"
                     )
+                } else if let Some(problem) = error.classical_timing_diagnostic() {
+                    problem.fmt(f)
                 } else {
                     error.fmt(f)
                 }
             }
+            Self::Compilation {
+                error,
+                code: ErrorCode::WrongArgument,
+            } => match error.message.as_deref() {
+                Some(message) if message.starts_with("load: ") => f.write_str(message),
+                _ => error.fmt(f),
+            },
+            Self::Compilation {
+                error,
+                code: ErrorCode::ControllerLimit,
+            } => match &error.message {
+                Some(violation) => controller::write_limit_error(f, true, [violation], 1),
+                None => error.fmt(f),
+            },
             Self::Native(error) | Self::Compilation { error, .. } => error.fmt(f),
+            Self::GpuRuntimeOverrideNotFile { path, .. } => write!(
+                f,
+                "CUDM_RUNTIME_LIB is set to {}, which is not a file.",
+                formatting::PythonString(path)
+            ),
             Self::NotFound(message) | Self::IndexOutOfRange(message) => f.write_str(message),
-            Self::ControllerLimit { violations } => f.write_str(&violations.join("\n")),
+            Self::ControllerLimit { violations } => {
+                controller::write_limit_error(f, false, violations, violations.len() as u64)
+            }
+            Self::ControlSystemLimit { violations }
+            | Self::UnclockedAlignment { violations, .. } => {
+                controller::write_limit_error(f, true, violations, violations.len() as u64)
+            }
             Self::SummarizedControllerLimit {
                 violations,
                 minimum_pulses,
-            } => {
-                for message in violations.iter().chain(&minimum_pulses.diagnostics) {
-                    writeln!(f, "{message}")?;
-                }
-                write!(
+            } => controller::write_limit_error(
+                f,
+                minimum_pulses
+                    .exceeded
+                    .iter()
+                    .any(|violation| violation.controller.is_some()),
+                violations.iter().chain(&minimum_pulses.diagnostics),
+                (violations.len() as u64).saturating_add(minimum_pulses.violation_count),
+            ),
+            Self::SummarizedPulseLengthLimits { violations, pulses } => {
+                controller::write_limit_error(
                     f,
-                    "{} minimum-pulse violations",
-                    minimum_pulses.violation_count
+                    pulses.exceeded.iter().any(|row| row.controller.is_some()),
+                    violations.iter().chain(&pulses.diagnostics),
+                    (violations.len() as u64).saturating_add(pulses.violation_count),
                 )
             }
             Self::InvalidBackendInstructionCounts(reason)
             | Self::InvalidBackendResultTiming(reason) => f.write_str(reason),
             Self::BackendResultTiming { message, .. } => f.write_str(message),
             Self::InvalidShotTiming(reason) => write!(f, "shot timing: {reason}"),
-            Self::UnsupportedControllerReport(reason) => f.write_str(reason),
+            Self::UnsupportedControllerReport(reason) | Self::UnsupportedFeature(reason) => {
+                f.write_str(reason)
+            }
             Self::InteriorNul { argument, position } => {
                 write!(f, "{argument} contains a NUL byte at offset {position}")
             }
             Self::InvalidNativeOutput { operation, reason } => write!(f, "{operation}: {reason}"),
+            Self::Internal {
+                message, problems, ..
+            } => {
+                write!(
+                    f,
+                    "{message}; this is a bug in cudaq-pulse {}; please report it at \
+                     https://github.com/NVIDIA/cudaq-pulse/issues with the kernel that raised it",
+                    env!("CARGO_PKG_VERSION"),
+                )?;
+                system::write_problem_lines(f, problems.len(), problems.iter())
+            }
             Self::InvalidWireInput(reason) => write!(f, "classical wire input: {reason}"),
             Self::InvalidLoadInput(reason) => write!(f, "load: {reason}"),
+            Self::DuplicateLoadCarrier => f.write_str("load(qudits=) names a qudit twice"),
             Self::InvalidRebindInput(reason) | Self::InvalidRebindType(reason) => {
                 write!(f, "rebind: {reason}")
             }
             Self::ClassicalExecution(reason) => write!(f, "classical execution: {reason}"),
+            Self::ClassicalHostFailure {
+                function,
+                request_id,
+                status,
+            } => write!(
+                f,
+                "classical function {} failed on its host: request {request_id} was answered \
+                 with status {status} (0 means success); see the handler's log",
+                formatting::PythonString(function),
+            ),
+            Self::ClassicalResponseMismatch {
+                function,
+                request_id,
+                response_id,
+            } => write!(
+                f,
+                "classical function {} sent request {request_id} and got the answer to request \
+                 {response_id}: a late or repeated answer to an earlier request, or one meant for \
+                 another client; a channel must return the answer to the request it was given",
+                formatting::PythonString(function),
+            ),
+            Self::DecoderNotReadyWithoutTimeout {
+                function,
+                request_id,
+            } => write!(
+                f,
+                "decoder call {} was answered NOT_READY (status {status}) to request {request_id}, \
+                 and the call has no timeout to fall back on; take it with .result(timeout=...) and \
+                 branch on the flag",
+                formatting::PythonString(function),
+                status = classical::emulation::NOT_READY,
+            ),
             Self::MissingReturnMeasurement(number) => write!(
                 f,
                 "result.returned reads measurement {number} of the kernel (its readouts counted from 0 in program order), which this simulation's window ends before: no shot read it; lengthen window_ns, or leave it out to simulate to the end of the program"
             ),
             Self::MissingReturnExpectation(number) => write!(
                 f,
-                "result.returned reads expectation {number} of the kernel, which this simulation's window ends before; lengthen window_ns or omit it to simulate to the end of the program"
+                "result.returned reads expectation {number} of the kernel, which this simulation's window ends before; lengthen window_ns, or leave it out to simulate to the end of the program"
             ),
             Self::ClassicalCallTimeout {
                 function,
@@ -648,6 +875,7 @@ impl fmt::Display for Error {
             ),
             Self::ClassicalNotReady => f.write_str("classical decoder has no answer ready"),
             Self::InvalidSimulationInput(reason) => write!(f, "simulation: {reason}"),
+            Self::SimulationDiverged { message, .. } => f.write_str(message),
             Self::UnsupportedGateMetrics(reason) => f.write_str(reason),
             Self::EmptyPostselection(branches) => write!(
                 f,
@@ -664,7 +892,9 @@ impl fmt::Display for Error {
                  {resonator_of}'s resonator, which simulating needs as a DispersiveReadout with its \
                  dispersive_shift_hz and linewidth_hz; qudit {resonator_of} {reason}"
             ),
-            Self::CpuOnlySimulationModel(model) => write!(f, "{model} simulates on the CPU only"),
+            Self::CpuOnlySimulationModel(model) => {
+                write!(f, "{model} simulates on the CPU only; pass backend='cpu'")
+            }
             Self::InvalidExport(reason) => write!(f, "controller format /2: {reason}"),
             Self::AbiMismatch { expected, found } => {
                 write!(f, "CUDA-Q Pulse requires C ABI {expected}, found {found}")
@@ -677,13 +907,87 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Native(error) | Self::Compilation { error, .. } => Some(error),
+            Self::Native(error)
+            | Self::Compilation { error, .. }
+            | Self::SimulationDiverged { error, .. }
+            | Self::UnclockedAlignment { error, .. }
+            | Self::GpuRuntimeOverrideNotFile { error, .. } => Some(error),
             _ => None,
         }
     }
 }
 
 impl Error {
+    /// Create a caller-supplied diagnostic of the given category.
+    pub fn from_diagnostic(kind: ErrorKind, diagnostic: FrontendDiagnostic) -> Self {
+        Self::FrontendDiagnostic {
+            kind,
+            diagnostic: Box::new(diagnostic),
+        }
+    }
+
+    /// Caller-supplied diagnostic metadata, when available.
+    pub fn diagnostic(&self) -> Option<&FrontendDiagnostic> {
+        match self {
+            Self::FrontendDiagnostic { diagnostic, .. } => Some(diagnostic),
+            _ => None,
+        }
+    }
+
+    /// The first attached problem with source coordinates.
+    #[doc = include_str!("python_links/Error/located_problem.md")]
+    pub fn located_problem(&self) -> Option<&DiagnosticProblem> {
+        self.diagnostic()
+            .and_then(FrontendDiagnostic::located_problem)
+    }
+
+    /// Controller limit violations grouped by location, limit, and schedule line.
+    ///
+    /// Counts from summarized pulse-length checks include every loop execution.
+    /// Diagnostics without a recognized limit contribute count-only entries.
+    pub fn controller_limits_exceeded(&self) -> Vec<compiler::ScheduleLimitViolation> {
+        compiler::controller_limit_entries(self)
+    }
+
+    /// Source location attached to a runtime error, when available.
+    ///
+    /// Authored kernel locations from recording and compilation are exposed
+    /// through [BuildError::location] and [CompileError::location].
+    #[doc = include_str!("python_links/Error/location.md")]
+    pub const fn location(&self) -> Option<&'static std::panic::Location<'static>> {
+        match self {
+            Self::Internal { location, .. } => *location,
+            _ => None,
+        }
+    }
+
+    /// Structured problems attached to the diagnostic. A single-message
+    /// failure has no separate problems unless a check reported details.
+    #[doc = include_str!("python_links/Error/problems.md")]
+    pub fn problems(&self) -> impl Iterator<Item = system::Problem> + '_ {
+        let attached = match self {
+            Self::Internal { problems, .. } | Self::Diagnostic { problems, .. } => {
+                problems.as_slice()
+            }
+            _ => &[],
+        };
+        attached
+            .iter()
+            .chain(
+                self.diagnostic()
+                    .into_iter()
+                    .flat_map(|diagnostic| diagnostic.problems.iter().map(|entry| &entry.problem)),
+            )
+            .cloned()
+            .chain(self.timing_problems().map(|problem| system::Problem {
+                path: String::new(),
+                kind: system::ProblemKind::Invalid,
+                message: problem.message.into(),
+                value: None,
+                fix: Some(problem.fix.into()),
+            }))
+    }
+
     /// Structured problems for declared kernel duration failures.
     #[doc = include_str!("python_links/Error/timing_problems.md")]
     pub fn timing_problems(&self) -> impl Iterator<Item = TimingProblem<'_>> {
@@ -693,7 +997,8 @@ impl Error {
                 code: ErrorCode::Timing,
             } => error
                 .declared_duration_diagnostic()
-                .map(|(_, problem)| problem),
+                .map(|(_, problem)| problem)
+                .or_else(|| error.classical_timing_diagnostic()),
             _ => None,
         }
         .into_iter()
@@ -702,7 +1007,8 @@ impl Error {
     /// Return the frontend diagnostic category.
     pub const fn kind(&self) -> ErrorKind {
         match self {
-            Self::Native(error) => error.kind(),
+            Self::Diagnostic { kind, .. } | Self::FrontendDiagnostic { kind, .. } => *kind,
+            Self::Native(error) | Self::GpuRuntimeOverrideNotFile { error, .. } => error.kind(),
             Self::NotFound(_) => ErrorKind::NotFound,
             Self::InvalidRebindType(_) => ErrorKind::InvalidType,
             Self::IndexOutOfRange(_) => ErrorKind::IndexOutOfRange,
@@ -710,30 +1016,44 @@ impl Error {
                 code: ErrorCode::Timing,
                 ..
             } => ErrorKind::Timing,
+            Self::Compilation {
+                code: ErrorCode::ControllerLimit,
+                ..
+            } => ErrorKind::ControllerLimit,
             Self::Compilation { .. } | Self::BackendResultTiming { .. } => ErrorKind::Compilation,
-            Self::ControllerLimit { .. } | Self::SummarizedControllerLimit { .. } => {
-                ErrorKind::ControllerLimit
-            }
+            Self::ControllerLimit { .. }
+            | Self::ControlSystemLimit { .. }
+            | Self::UnclockedAlignment { .. }
+            | Self::SummarizedControllerLimit { .. }
+            | Self::SummarizedPulseLengthLimits { .. } => ErrorKind::ControllerLimit,
             Self::ClassicalExecution(_)
+            | Self::ClassicalHostFailure { .. }
+            | Self::ClassicalResponseMismatch { .. }
+            | Self::DecoderNotReadyWithoutTimeout { .. }
             | Self::MissingReturnMeasurement(_)
             | Self::MissingReturnExpectation(_)
             | Self::ClassicalCallTimeout { .. }
+            | Self::SimulationDiverged { .. }
             | Self::ClassicalNotReady => ErrorKind::Execution,
             Self::InvalidShotTiming(_) => ErrorKind::Timing,
             Self::CpuOnlySimulationModel(_)
             | Self::UnsupportedGateMetrics(_)
             | Self::UnsupportedReadoutCrosstalk { .. }
-            | Self::UnsupportedControllerReport(_) => ErrorKind::Unsupported,
+            | Self::UnsupportedControllerReport(_)
+            | Self::UnsupportedFeature(_) => ErrorKind::Unsupported,
             Self::InteriorNul { .. }
             | Self::InvalidBackendInstructionCounts(_)
             | Self::InvalidBackendResultTiming(_)
             | Self::InvalidWireInput(_)
             | Self::InvalidLoadInput(_)
+            | Self::DuplicateLoadCarrier
             | Self::InvalidRebindInput(_)
             | Self::InvalidSimulationInput(_)
             | Self::EmptyPostselection(_)
             | Self::InvalidExport(_) => ErrorKind::InvalidValue,
-            Self::InvalidNativeOutput { .. } | Self::InvalidBuildStamp => ErrorKind::Internal,
+            Self::InvalidNativeOutput { .. } | Self::InvalidBuildStamp | Self::Internal { .. } => {
+                ErrorKind::Internal
+            }
             Self::AbiMismatch { .. } => ErrorKind::AbiMismatch,
         }
     }
@@ -742,11 +1062,16 @@ impl Error {
     #[doc = include_str!("python_links/Error/error_code.md")]
     pub fn error_code(&self) -> Option<ErrorCode> {
         match self {
-            Self::Native(error) => error.error_code(),
-            Self::Compilation { code, .. } | Self::BackendResultTiming { code, .. } => Some(*code),
-            Self::ControllerLimit { .. } | Self::SummarizedControllerLimit { .. } => {
-                Some(ErrorCode::ControllerLimit)
+            Self::FrontendDiagnostic { kind, diagnostic } => diagnostic.error_code(*kind),
+            Self::Native(error) | Self::GpuRuntimeOverrideNotFile { error, .. } => {
+                error.error_code()
             }
+            Self::Compilation { code, .. } | Self::BackendResultTiming { code, .. } => Some(*code),
+            Self::ControllerLimit { .. }
+            | Self::ControlSystemLimit { .. }
+            | Self::UnclockedAlignment { .. }
+            | Self::SummarizedControllerLimit { .. }
+            | Self::SummarizedPulseLengthLimits { .. } => Some(ErrorCode::ControllerLimit),
             _ => None,
         }
         .filter(|code| *code != ErrorCode::None)

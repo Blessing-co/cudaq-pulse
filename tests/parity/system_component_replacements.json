@@ -1,0 +1,330 @@
+{
+  "amplitude": 0.25,
+  "components": {
+    "amplifier": {
+      "after": {
+        "gain_db": 21.0,
+        "noise_temperature_k": 0.9
+      },
+      "before": {
+        "gain_db": 18.0,
+        "noise_temperature_k": 0.9
+      },
+      "changes": {
+        "gain_db": 21.0
+      }
+    },
+    "drive": {
+      "after": {
+        "amplitude_scale_rad_per_ns": 1.25
+      },
+      "before": {
+        "amplitude_scale_rad_per_ns": 0.8
+      },
+      "changes": {
+        "amplitude_scale_rad_per_ns": 1.25
+      }
+    },
+    "exchange": {
+      "after": {
+        "amplitudes": [
+          -1.0,
+          0.0,
+          1.0
+        ],
+        "exchange_hz": [
+          -400.0,
+          100.0,
+          900.0
+        ],
+        "source": "sweep A",
+        "unit": "mV"
+      },
+      "at": 300.0,
+      "before": {
+        "amplitudes": [
+          -1.0,
+          0.0,
+          1.0
+        ],
+        "exchange_hz": [
+          -500.0,
+          200.0,
+          800.0
+        ],
+        "source": "sweep A",
+        "unit": "volt"
+      },
+      "changes": {
+        "exchange_hz": [
+          -400.0,
+          100.0,
+          900.0
+        ],
+        "unit": "mV"
+      }
+    },
+    "fluorescence": {
+      "after": {
+        "error_0to1": 0.2,
+        "error_1to0": 0.35
+      },
+      "before": {
+        "error_0to1": 0.2,
+        "error_1to0": 0.1
+      },
+      "changes": {
+        "error_1to0": 0.35
+      }
+    },
+    "flux": {
+      "after": {
+        "asymmetry": 0.47,
+        "ec_hz": 165000000.0,
+        "ej_max_hz": 26000000000.0,
+        "idle_flux": 0.2,
+        "source": "fit B"
+      },
+      "at": 3927790620.099393,
+      "before": {
+        "asymmetry": 0.47,
+        "ec_hz": 165000000.0,
+        "ej_max_hz": 26000000000.0,
+        "idle_flux": 0.5,
+        "source": "fit A"
+      },
+      "changes": {
+        "idle_flux": 0.2,
+        "source": "fit B"
+      }
+    },
+    "microwave": {
+      "after": {
+        "amplitude_scale_rad_per_ns": null
+      },
+      "before": {
+        "amplitude_scale_rad_per_ns": 0.9
+      },
+      "changes": {
+        "amplitude_scale_rad_per_ns": null
+      }
+    },
+    "table": {
+      "after": {
+        "amplitudes": [
+          -1.0,
+          0.0,
+          1.0
+        ],
+        "source": "cooldown A",
+        "values": [
+          4600000000.0,
+          4800000000.0,
+          5000000000.0
+        ]
+      },
+      "at": 4850000000.0,
+      "before": {
+        "amplitudes": [
+          -1.0,
+          0.0,
+          1.0
+        ],
+        "source": "cooldown A",
+        "values": [
+          4700000000.0,
+          4900000000.0,
+          5100000000.0
+        ]
+      },
+      "changes": {
+        "values": [
+          4600000000.0,
+          4800000000.0,
+          5000000000.0
+        ]
+      }
+    }
+  },
+  "model_records": {
+    "before": {
+      "clock_ghz": 2.0,
+      "couplings": [
+        {
+          "calibrations": [
+            {
+              "duration_ns": 80.0,
+              "gate": "cz"
+            },
+            {
+              "duration_ns": 90.0,
+              "gate": "cz",
+              "transition": [
+                1,
+                2
+              ]
+            }
+          ],
+          "qudits": [
+            0,
+            1
+          ],
+          "strength_hz": 5500000.0
+        }
+      ],
+      "model": {
+        "kind": "transmon"
+      },
+      "name": "editable_records",
+      "qudits": [
+        {
+          "calibrations": [
+            {
+              "amplitude": 0.2,
+              "duration_ns": 32.0,
+              "gate": "x",
+              "sigma_ns": 8.0
+            },
+            {
+              "gate": "z",
+              "phase_rad": 0.25
+            },
+            {
+              "gate": "z",
+              "phase_rad": 0.5,
+              "transition": [
+                1,
+                2
+              ]
+            }
+          ],
+          "frequency_hz": 5000000000.0,
+          "index": 0,
+          "t1_us": 20.0,
+          "t2_star_us": 30.0
+        },
+        {
+          "frequency_hz": 5300000000.0,
+          "index": 1,
+          "t1_us": 21.0,
+          "t2_star_us": 31.0
+        }
+      ]
+    },
+    "coupling": {
+      "calibrations": [
+        {
+          "buffer_ns": null,
+          "duration_ns": 88.0,
+          "gate": "cz",
+          "interaction_frequency_hz": null
+        },
+        {
+          "buffer_ns": null,
+          "duration_ns": 90.0,
+          "gate": "cz",
+          "interaction_frequency_hz": null,
+          "transition": [
+            1,
+            2
+          ]
+        }
+      ],
+      "qudits": [
+        0,
+        1
+      ],
+      "strength_hz": 4000000.0
+    },
+    "qudit": {
+      "anharmonicity_hz": null,
+      "calibrations": [
+        {
+          "amplitude": 0.25,
+          "beta_ns": 0.0,
+          "duration_ns": 32.0,
+          "gate": "x",
+          "phase_rad": 0.0,
+          "sigma_ns": 8.0
+        },
+        {
+          "amplitude": 0.125,
+          "beta_ns": 0.0,
+          "duration_ns": 24.0,
+          "gate": "y90",
+          "phase_rad": 0.0,
+          "sigma_ns": 6.0
+        },
+        {
+          "gate": "z",
+          "phase_rad": 0.25
+        }
+      ],
+      "drive": null,
+      "frequency_hz": 5000000000.0,
+      "index": 0,
+      "label": "updated",
+      "metadata": {
+        "run": "B"
+      },
+      "readout": null,
+      "t1_us": 28.0,
+      "t2_echo_us": null,
+      "t2_star_us": 30.0,
+      "thermal_population": 0.0
+    }
+  },
+  "readout_records": [
+    {
+      "carrier": 1,
+      "changes": {
+        "confusion": [
+          [
+            0.85,
+            0.15
+          ],
+          [
+            0.18,
+            0.82
+          ]
+        ],
+        "delay_ns": 6.5,
+        "depletion_ns": 17.0,
+        "frequency_hz": null,
+        "phase_rad": -0.0
+      },
+      "readout": {
+        "confusion": [
+          [
+            0.85,
+            0.15
+          ],
+          [
+            0.18,
+            0.82
+          ]
+        ],
+        "delay_ns": 6.5,
+        "depletion_ns": 17.0,
+        "dispersive_shift_hz": -1000000.0,
+        "frequency_hz": null,
+        "kind": "dispersive",
+        "linewidth_hz": 8000000.0,
+        "photons_at_unit_amplitude": 40.0
+      },
+      "source": "readout-crosstalk.json"
+    },
+    {
+      "carrier": 0,
+      "changes": {
+        "error_1to0": 0.35
+      },
+      "readout": {
+        "error_0to1": 0.01,
+        "error_1to0": 0.35,
+        "kind": "fluorescence"
+      },
+      "source": "neutral-atom.json"
+    }
+  ]
+}

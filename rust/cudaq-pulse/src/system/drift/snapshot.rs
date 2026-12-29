@@ -3,11 +3,14 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use cudaq_pulse_electronics::drift::{
+    drift_error, drift_error_message, qudit_parameter_field, read_age, readout_parameter_field,
+};
 use serde_json::{Value, json};
 
 use super::{
     ConstantRate, DriftError, DriftParameter, LogWalk, OrnsteinUhlenbeck, RandomWalk,
-    ReadoutParameter, Telegraph, read_age,
+    ReadoutParameter, Telegraph,
 };
 use crate::{
     S, Target, Time,
@@ -161,12 +164,12 @@ impl ParameterDrift {
             || !matches!(t1, None | Some(DriftLaw::Telegraph { .. }))
             || !matches!(amplitude, None | Some(DriftLaw::OrnsteinUhlenbeck { .. }))
         {
-            return Err(DriftError(
+            return Err(drift_error(
                 "frequency and amplitude need Ornstein–Uhlenbeck laws and T1 needs a telegraph law",
             ));
         }
         if frequency.is_none() && t1.is_none() && amplitude.is_none() {
-            return Err(DriftError(
+            return Err(drift_error(
                 "ParameterDrift must move at least one parameter",
             ));
         }
@@ -230,6 +233,7 @@ struct BoundLaw {
 }
 
 /// Independent, reproducible drift histories for selected system parameters.
+#[doc = include_str!("../../python_links/system/drift/Drift.md")]
 pub struct Drift {
     seed: u128,
     entries: Vec<BoundLaw>,
@@ -254,7 +258,7 @@ impl Drift {
                 _ => parameter,
             };
             if !seen.insert(unique) {
-                return Err(DriftError("each parameter can have only one drift law"));
+                return Err(drift_error("each parameter can have only one drift law"));
             }
             let sample = law.bind(seed, parameter)?;
             entries.push(BoundLaw {
@@ -293,7 +297,8 @@ impl Drift {
                 "drift needs a simulation model",
             ));
         }
-        read_age(0.0, age).map_err(|error| problem("age", ProblemKind::Invalid, error.0))?;
+        read_age(0.0, age)
+            .map_err(|error| problem("age", ProblemKind::Invalid, drift_error_message(error)))?;
         let mut qudits = BTreeMap::new();
         let mut couplings = system.couplings.clone();
         for rule in &self.entries {
@@ -320,8 +325,9 @@ impl Drift {
                             .bind(self.seed, DriftParameter::CouplingStrength(coupling.qudits))
                             .and_then(|sampler| sample(sampler.as_ref(), value, age))
                     };
-                    coupling.strength_hz =
-                        Some(moved.map_err(|error| problem(&path, ProblemKind::Invalid, error.0))?);
+                    coupling.strength_hz = Some(moved.map_err(|error| {
+                        problem(&path, ProblemKind::Invalid, drift_error_message(error))
+                    })?);
                     continue;
                 }
                 DriftParameter::Qudit(carrier, _)
@@ -352,7 +358,7 @@ impl Drift {
                 problem(
                     &format!("{path}.{}", field_path(rule.parameter)),
                     ProblemKind::Invalid,
-                    error.0,
+                    drift_error_message(error),
                 )
             })?;
         }
@@ -413,15 +419,16 @@ fn problem(path: &str, kind: ProblemKind, message: &str) -> SystemError {
         path: path.into(),
         kind,
         message: message.into(),
+        value: None,
         fix: None,
     }])
 }
 
 fn field_path(parameter: DriftParameter) -> String {
     match parameter {
-        DriftParameter::Qudit(_, field) => field.field().into(),
+        DriftParameter::Qudit(_, field) => qudit_parameter_field(field).into(),
         DriftParameter::DriveAmplitudeScale(_) => "drive.amplitude_scale_rad_per_ns".into(),
-        DriftParameter::Readout(_, field) => format!("readout.{}", field.field()),
+        DriftParameter::Readout(_, field) => format!("readout.{}", readout_parameter_field(field)),
         DriftParameter::AmplifierGain(_, stage) => format!("readout.amplifiers[{stage}].gain_db"),
         DriftParameter::AmplifierNoiseTemperature(_, stage) => {
             format!("readout.amplifiers[{stage}].noise_temperature_k")
@@ -433,7 +440,7 @@ fn field_path(parameter: DriftParameter) -> String {
 fn sample(sampler: &Sample, calibrated: f64, age: &Time) -> Result<f64, DriftError> {
     let value = sampler(calibrated, age)?;
     if !value.is_finite() {
-        return Err(DriftError("the drift law must produce a finite value"));
+        return Err(drift_error("the drift law must produce a finite value"));
     }
     Ok(value)
 }
@@ -451,7 +458,7 @@ fn move_field(
     } else {
         stated.as_f64()
     }
-    .ok_or(DriftError(
+    .ok_or(drift_error(
         "the calibrated parameter must be a stated number",
     ))?;
     let moved = sample(rule.sample.as_ref(), calibrated, age)?;
@@ -468,7 +475,9 @@ fn move_qudit(
     rule: &BoundLaw,
 ) -> Result<(), DriftError> {
     match rule.parameter {
-        DriftParameter::Qudit(_, field) => move_field(current, field.field(), None, age, rule),
+        DriftParameter::Qudit(_, field) => {
+            move_field(current, qudit_parameter_field(field), None, age, rule)
+        }
         DriftParameter::DriveAmplitudeScale(_) => {
             let implicit_microwave;
             let source = if calibrated.drive.is_some() {
@@ -484,7 +493,7 @@ fn move_qudit(
                 &implicit_microwave
             };
             let default = super::super::target::linear_drive_scale(source)
-                .map_err(|_| DriftError("could not read the calibrated drive amplitude scale"))?;
+                .map_err(|_| drift_error("could not read the calibrated drive amplitude scale"))?;
             let mut drive = current["drive"].clone();
             move_field(&mut drive, "amplitude_scale_rad_per_ns", default, age, rule)?;
             if !drive.is_null() && current["drive"].is_null() {
@@ -495,7 +504,7 @@ fn move_qudit(
         }
         DriftParameter::Readout(_, field) => {
             if calibrated.readout.is_none() {
-                return Err(DriftError("a dispersive readout is not stated"));
+                return Err(drift_error("a dispersive readout is not stated"));
             }
             let target = &mut current["readout"];
             let default = match field {
@@ -504,7 +513,7 @@ fn move_qudit(
                         .as_array()
                         .is_some_and(|stages| !stages.is_empty())
                     {
-                        return Err(DriftError(
+                        return Err(drift_error(
                             "drift amplifier gains or loss when the readout chain sets efficiency",
                         ));
                     }
@@ -517,13 +526,13 @@ fn move_qudit(
                 }
                 _ => None,
             };
-            move_field(target, field.field(), default, age, rule)
+            move_field(target, readout_parameter_field(field), default, age, rule)
         }
         DriftParameter::AmplifierGain(_, stage)
         | DriftParameter::AmplifierNoiseTemperature(_, stage) => {
             let target = current["readout"]["amplifiers"]
                 .get_mut(stage)
-                .ok_or(DriftError("amplifier stage is not in the readout chain"))?;
+                .ok_or(drift_error("amplifier stage is not in the readout chain"))?;
             let field = if matches!(rule.parameter, DriftParameter::AmplifierGain(..)) {
                 "gain_db"
             } else {

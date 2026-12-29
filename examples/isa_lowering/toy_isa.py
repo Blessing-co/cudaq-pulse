@@ -9,7 +9,7 @@ and ``ch1.1``. Only ``wait`` moves time::
 
     set_freq ch0 5002000000     set channel 0's oscillator (Hz)
     shift_phase ch0 0.502655    add to its phase (rad)
-    play ch0 w0 0.25            start waveform w0 at gain 0.25
+    drive ch0 w0 0.25           start waveform w0 at gain 0.25
     acquire ch1.0 w1 0.05 m4    start w1 and acquire into bit m4
     wait 35                     let 35 timesteps pass
     branch !m4 end0             jump to end0 when bit m4 is 0
@@ -279,8 +279,8 @@ def table_entry(toy: ToyProgram, event: Event) -> str:
     return f"w{toy.table[key]}"
 
 
-def play(toy: ToyProgram, event: Event) -> None:
-    """A drive as a ``play``. A readout as an ``acquire`` into a bit."""
+def drive_or_acquire(toy: ToyProgram, event: Event) -> None:
+    """Emit a ``drive`` or an ``acquire`` into a bit."""
     refuse_run_time_values(event)
     toy.wait_until(event["start_cycles"])
     channel = toy.channel(event)
@@ -296,7 +296,7 @@ def play(toy: ToyProgram, event: Event) -> None:
     if event["kind"] == "readout":
         toy.code.append(f"acquire {operands} m{event['index']}")
     else:
-        toy.code.append(f"play {operands}")
+        toy.code.append(f"drive {operands}")
 
 
 def submit(toy: ToyProgram, event: Event) -> None:
@@ -328,8 +328,8 @@ def answer(toy: ToyProgram, event: Event) -> None:
 
 # What the sequencer issues for each kind of event.
 EMIT: dict[str, Callable[[ToyProgram, Event], None]] = {
-    "drive": play,
-    "readout": play,
+    "drive": drive_or_acquire,
+    "readout": drive_or_acquire,
     "submit": submit,
     "answer": answer,
 }
@@ -379,7 +379,7 @@ def arm(
 
     for event in sorted(events, key=start_cycle):
         if event["conditions"][0]["arm"] is taken:
-            play(toy, event)
+            drive_or_acquire(toy, event)
     toy.wait_until(last)
     restore_phases(toy, before)
 
@@ -508,7 +508,7 @@ def lower(program: Mapping[str, Any]) -> ToyProgram:
 # ── Reading a listing back ────────────────────────────────────────────
 
 # The kind of export event each instruction plays.
-PULSES = {"play": "drive", "acquire": "readout"}
+PULSES = {"drive": "drive", "acquire": "readout"}
 CALLS = {"submit": "submit", "answer": "answer", "poll": "answer"}
 
 
@@ -573,8 +573,8 @@ class Issued:
     def op(self) -> str:
         return self.instruction.split()[0]
 
-    def plays(self) -> bool:
-        """Whether it starts a pulse: a ``play`` or an ``acquire``."""
+    def is_drive_or_acquire(self) -> bool:
+        """Whether it starts a pulse with ``drive`` or ``acquire``."""
         return self.op in PULSES
 
     def __str__(self) -> str:

@@ -23,7 +23,7 @@ def invalid(operation, *args, **kwargs):
     raise AssertionError("The oracle expected an invalid factory input")
 
 
-def main():
+def factory_fixture():
     examples = [
         systems.transmon_lattice(1),
         systems.transmon_lattice(5),
@@ -40,12 +40,15 @@ def main():
         "empty_array": invalid(systems.atom_array, 0),
         "empty_chain": invalid(systems.cat_chain, 0),
     }
-    result = {
+    return {
         "systems": {system.name: without_writer(system) for system in examples},
         "errors": errors,
     }
+
+
+def main():
     Path(__file__).with_name("parameterized_system_factories.json").write_text(
-        json.dumps(result, allow_nan=False, separators=(",", ":")) + "\n"
+        json.dumps(factory_fixture(), allow_nan=False, separators=(",", ":")) + "\n"
     )
 
 

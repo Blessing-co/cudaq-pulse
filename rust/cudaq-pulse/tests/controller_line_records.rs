@@ -14,6 +14,66 @@ use cudaq_pulse::{
 use serde_json::{Value, json};
 
 #[test]
+fn missing_named_line_diagnostics_match_python() {
+    use cudaq_pulse::{BuildError, BuildResult, ErrorCode, kernel};
+
+    #[kernel]
+    fn missing_drive(carrier: i64, name: &str) -> BuildResult<()> {
+        let q = qudit(carrier)?;
+        let mut line = drive_line_named(&q, name)?;
+        drive(&mut line, square(40, 0.05)?)
+    }
+
+    #[kernel]
+    fn missing_readout(carrier: i64, name: &str) -> BuildResult<()> {
+        let q = qudit(carrier)?;
+        let mut line = readout_line_named(&q, name)?;
+        readout(&mut line, square(40, 0.05)?)?;
+        Ok(())
+    }
+
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/controller_line_records.json"
+    ))
+    .unwrap();
+    let mut document: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/systems/oscillator.system.json"
+    ))
+    .unwrap();
+    for case in fixture["missing_names"].as_array().unwrap() {
+        document["control_system"] = case["control"].clone();
+        let system = QuantumSystem::from_dict(&document).unwrap();
+        let target = system.target().unwrap();
+        let carrier = case["carrier"].as_i64().unwrap();
+        let name = case["name"].as_str().unwrap();
+        let role = case["role"].as_str().unwrap();
+        let error = match role {
+            "drive" => missing_drive(&target, carrier, name),
+            "readout" => missing_readout(&target, carrier, name),
+            role => panic!("unknown line role {role}"),
+        }
+        .err()
+        .expect("the named line is absent");
+        assert_eq!(case["kind"], "CompilationError");
+        assert_eq!(case["code"], "control_system");
+        assert!(matches!(error, BuildError::UnknownNamedLine(_)));
+        assert_eq!(
+            error.error_code().map(ErrorCode::as_str),
+            case["code"].as_str()
+        );
+        assert_eq!(error.to_string(), case["message"]);
+        if name == "absent" {
+            let binding = &fixture["unnamed_binding"][role];
+            assert_eq!(binding["kind"], "LineKeywordError");
+            assert_eq!(
+                error.error_code().map(ErrorCode::as_str),
+                binding["code"].as_str()
+            );
+        }
+    }
+}
+
+#[test]
 fn move_lines_expose_the_controller_rule_and_trajectory() {
     let rule = |positions: &[Vec<f64>], at: &BTreeMap<i64, i64>, moving: &BTreeMap<i64, i64>| {
         let source = &positions[at[&0] as usize];
@@ -44,6 +104,17 @@ fn move_lines_expose_the_controller_rule_and_trajectory() {
         "../../../examples/rust/targets/neutral_atom_control_electronics.json"
     ))
     .unwrap();
+    let exported = Target::from_json(data.to_string()).unwrap();
+    let outputs = exported.controller_move_lines(0).collect::<Vec<_>>();
+    let [output] = outputs.as_slice() else {
+        panic!("expected the Python example's move output");
+    };
+    let published = &data["move_lines"][0];
+    assert_eq!(Some(output.index), published["index"].as_i64());
+    assert_eq!(output.name, published["name"].as_str());
+    assert!(output.rule.is_none());
+    assert!(exported.controller_move_lines(1).next().is_none());
+
     data["move_lines"][0]["name"] = json!("tweezers");
     let mut target = Target::from_json(data.to_string()).unwrap();
     assert!(target.move_line_rule(Some("tweezers")).unwrap().is_none());
@@ -63,6 +134,120 @@ fn move_lines_expose_the_controller_rule_and_trajectory() {
         [1.5, 2.0]
     );
     assert!(target.move_line_rule(None).unwrap().is_some());
+    let output = target.controller_move_lines(0).next().unwrap();
+    assert_eq!(output.name, Some("tweezers"));
+    assert!(std::ptr::eq(output.rule.unwrap(), attached));
+}
+
+#[test]
+fn controller_authored_move_lines_match_python_through_compilation() {
+    use cudaq_pulse::{
+        BuildError, CompileOptions, Schedule, SiteKind, compile, kernel, system::QuditHandle,
+    };
+
+    #[kernel]
+    fn round_trip(atom: QuditHandle<'_>) {
+        let atom = bound_qudit(atom)?;
+        let mut line = get_move_line(Some("tweezers"))?;
+        move_to(&mut line, &[atom], &[4], None)?;
+        move_to(&mut line, &[atom], &[0], None)?;
+    }
+
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/controller_line_records.json"
+    ))
+    .unwrap();
+    let expected = &fixture["authored_move_lines"];
+    let mut source: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/systems/neutral-atom.json"
+    ))
+    .unwrap();
+    source["sites"]
+        .as_array_mut()
+        .unwrap()
+        .push(expected["extra_site"].clone());
+    source["control_system"] = json!({"controllers": expected["controllers"]});
+    let base = QuantumSystem::from_dict(&source).unwrap();
+    let line =
+        |name| MoveLine::new(name, |_, at, _| Ok(if at[&0] == 0 { 13.25 } else { 1.5 })).unwrap();
+    let configured = base
+        .with_controller_move_lines(1, [line(None), line(Some("tweezers"))])
+        .unwrap()
+        .with_controller_move_lines(0, [line(Some("park"))])
+        .unwrap();
+    let control = configured.control_configuration().unwrap();
+    let names: Vec<Vec<_>> = control
+        .controllers()
+        .map(|controller| controller.move_lines().iter().map(MoveLine::name).collect())
+        .collect();
+    assert_eq!(names, [vec![Some("park")], vec![None, Some("tweezers")]]);
+    assert!(
+        base.control_configuration()
+            .unwrap()
+            .controller(1)
+            .unwrap()
+            .move_lines()
+            .is_empty()
+    );
+    assert_eq!(configured.as_dict(), base.as_dict());
+
+    let target = configured.target().unwrap();
+    let wire = target.canonical_json();
+    let document: Value = serde_json::from_str(&wire).unwrap();
+    assert_eq!(document["move_lines"], expected["target_rows"]);
+    let restored = Target::from_json(wire).unwrap();
+    assert!(restored.move_line_rule(Some("tweezers")).unwrap().is_none());
+    assert!(target.move_line_rule(Some("tweezers")).unwrap().is_some());
+
+    let options = CompileOptions {
+        schedule: Schedule::Asap,
+        ..CompileOptions::default()
+    };
+    let kernel = round_trip(&target, configured.qudit_handle(0).unwrap()).unwrap();
+    let program = compile(&kernel, &options).unwrap().lower(&[]).unwrap();
+    let tree = program.backend_tree().unwrap().sites;
+    let moves: Vec<_> = tree
+        .sites
+        .iter()
+        .filter(|site| matches!(site.kind, SiteKind::Move { .. }))
+        .map(|site| {
+            assert_eq!(tree.lines[site.line.unwrap()].carrier, Some(2));
+            (site.start_cycles, site.duration_cycles)
+        })
+        .collect();
+    assert_eq!(json!(moves), expected["moves"]);
+
+    let other_rules = configured
+        .with_controller_move_lines(1, [line(None), line(Some("tweezers"))])
+        .unwrap();
+    assert!(matches!(
+        round_trip(&target, other_rules.qudit_handle(0).unwrap()),
+        Err(BuildError::QuantumSystemMismatch { carrier: 0, .. })
+    ));
+    let cleared = configured.with_controller_move_lines(1, []).unwrap();
+    assert!(
+        cleared
+            .target()
+            .unwrap()
+            .controller_move_lines(1)
+            .next()
+            .is_none()
+    );
+    let duplicate = configured
+        .with_controller_move_lines(1, [line(Some("tweezers")), line(Some("tweezers"))])
+        .err()
+        .unwrap();
+    assert_eq!(
+        duplicate.problems()[0].path,
+        "control_system.controllers[1].move_lines"
+    );
+
+    source["control_system"]["controllers"][1]["move_lines"] = json!([{"name": "tweezers"}]);
+    let file_error = QuantumSystem::from_dict(&source).err().unwrap();
+    assert_eq!(
+        Some(file_error.problems()[0].path.as_str()),
+        expected["file_rejection"].as_str()
+    );
 }
 
 #[test]
@@ -200,6 +385,57 @@ fn drive_and_readout_records_match_python_system_files() {
     }
     assert!(system.controller_drive_line(0, 4).unwrap().is_none());
     assert!(system.controller_readout_line(1, 0).unwrap().is_none());
+}
+
+#[test]
+fn readout_line_role_defaults_match_python() -> Result<(), Box<dyn std::error::Error>> {
+    let reference: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/controller_line_records.json"
+    ))?;
+    let case = &reference["readout_role"];
+    let line = ReadoutLine::from_dict(&case["explicit"])?;
+    assert_eq!(line.as_dict(), case["record"]);
+    assert_eq!(
+        json!({
+            "broadcast": line.broadcast(),
+            "frequency_hz": line.frequency_hz(),
+            "amplitude_scale_rad_per_ns": line.amplitude_scale_rad_per_ns(),
+            "max_slew_per_ns": line.max_slew_per_ns(),
+            "max_frequency_offset_hz": line.max_frequency_offset_hz(),
+            "feedback_from": line.feedback_from(),
+            "reaches_moving": line.reaches_moving(),
+        }),
+        case["properties"]
+    );
+    let mut source: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/systems/oscillator.system.json"
+    ))?;
+    let control = |record: &Value| json!({"controllers": [{"readout_lines": [record]}]});
+    source["control_system"] = control(&case["explicit"]);
+    let system = QuantumSystem::from_dict(&source)?;
+    assert_eq!(system.controller_readout_line(0, 0)?, Some(line));
+    assert_eq!(
+        system.as_dict()["control_system"]["controllers"][0]["readout_lines"][0],
+        case["record"]
+    );
+    source["control_system"] = control(&case["record"]);
+    let plain = QuantumSystem::from_dict(&source)?;
+    assert_eq!(
+        system.target()?.canonical_json(),
+        plain.target()?.canonical_json()
+    );
+
+    for rejected in case["rejected"].as_array().unwrap() {
+        let mut invalid = case["record"].clone();
+        invalid
+            .as_object_mut()
+            .unwrap()
+            .extend(rejected.as_object().unwrap().clone());
+        assert!(ReadoutLine::from_dict(&invalid).is_err(), "{rejected}");
+        source["control_system"] = control(&invalid);
+        assert!(QuantumSystem::from_dict(&source).is_err(), "{rejected}");
+    }
+    Ok(())
 }
 
 #[test]

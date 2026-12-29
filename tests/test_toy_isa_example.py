@@ -102,11 +102,11 @@ _GOLDEN = """\
 .wave w0 40
 .wave w1 200
 set_freq ch0 5000000000
-play ch0 w0 0.25
+drive ch0 w0 0.25
 wait 35
 set_freq ch0 5002000000
 shift_phase ch0 2.827433
-play ch0 w0 0.25
+drive ch0 w0 0.25
 wait 10
 set_freq ch1.0 5000000000
 acquire ch1.0 w1 0.05 m4
@@ -114,7 +114,7 @@ wait 70
 branch !m4 end0
 set_freq ch0 5000000000
 shift_phase ch0 0.502655
-play ch0 w0 0.5
+drive ch0 w0 0.5
 shift_phase ch0 -0.502655
 end0:"""
 
@@ -128,9 +128,9 @@ def _pulses(scheduled):
 
 
 def _run(programs, outcomes):
-    """The pulses the emulated controllers play: the plays and
+    """The pulses the emulated controllers issue: the drives and
     acquisitions among the instructions they issue."""
-    return [step for step in toy_isa.run(programs, outcomes) if step.plays()]
+    return [step for step in toy_isa.run(programs, outcomes) if step.is_drive_or_acquire()]
 
 
 def _played(programs):
@@ -195,7 +195,7 @@ def test_the_emulator_gives_back_each_instruction_it_issues(qpu):
         "controller 1 at   0: wait 80",
         "controller 1 at 320: branch !m0 end0",
         "controller 1 at 320: set_freq ch0 5600000000",
-        "controller 1 at 320: play ch0 w0 0.5",
+        "controller 1 at 320: drive ch0 w0 0.5",
     ]
     # Each step is where the listing has it; a skipped arm and labels are not issued.
     for step in flipped:
@@ -261,9 +261,9 @@ def test_a_call_with_a_deadline_is_polled_and_its_flag_tested(qpu):
     # The poll is at the deadline: 4 + 60 + 8 cycles after the request.
     assert (timed["submit"], timed["answer"]) == (280, 352)
     late = [p.instruction for p in _run([program], {})]
-    assert late[-1] == "play ch2 w1 0.5"
+    assert late[-1] == "drive ch2 w1 0.5"
     in_time = [p.instruction for p in _run([program], {"a3.ok": 1, "a3": 1})]
-    assert in_time[-1] == "play ch1 w1 0.5"
+    assert in_time[-1] == "drive ch1 w1 0.5"
 
 
 def test_the_emulator_fails_a_branch_before_its_outcome_arrives(qpu):

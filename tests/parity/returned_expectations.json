@@ -6,7 +6,6 @@
     ],
     null
   ],
-  "cutoff": "result.returned reads expectation 1",
   "errors": [
     0.0,
     [
@@ -14,6 +13,20 @@
     ],
     null
   ],
+  "expectation_cutoff": {
+    "code": null,
+    "exact_message": "result.returned reads expectation 1 of the kernel, which this simulation's window ends before; lengthen t_end, or leave it out to simulate to the end of the program",
+    "kind": "ExecutionError",
+    "location": null,
+    "problems": []
+  },
+  "measurement_cutoff": {
+    "code": null,
+    "exact_message": "result.returned reads measurement 0 of the kernel (its readouts counted from 0 in program order), which this simulation's window ends before: no shot read it; lengthen t_end, or leave it out to simulate to the end of the program",
+    "kind": "ExecutionError",
+    "location": null,
+    "problems": []
+  },
   "returned": [
     1.0,
     [

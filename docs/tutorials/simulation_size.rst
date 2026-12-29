@@ -180,7 +180,7 @@ numbers of 16 bytes.
          quarter_rate = (math.pi / 2) / quarter_ns / scale
 
 
-         def with_storage_levels(levels, buffer="modeled"):
+         def with_storage_levels(levels, buffer="modeled", dense_up_to=512):
              """cat_chain:2 with the storage C0 cut off at *levels*."""
              model = system.model
              assert isinstance(model, CatModel)
@@ -191,6 +191,7 @@ numbers of 16 bytes.
                      photons=model.photons,
                      levels={**kept, 0: levels},
                      buffer=buffer,
+                     dense_up_to=dense_up_to,
                  )
              )
 
@@ -282,12 +283,11 @@ numbers of 16 bytes.
 
       .. lang-only:: rust
 
-         In this constant resonant hold, the buffer has no pure dephasing.
-         Its elimination gives one collapse operator
-         ``2 sqrt(T1_buffer) (g2 a² + drive I)`` on the storage. Its diagonal
-         entries come from the buffer drive, and each ``a²`` entry removes
-         two photons. Evolve the storage for the hold duration with this
-         operator and the storage's Kerr and decay.
+         Pass the eliminated-buffer system in ``SimOptions::quantum_system``
+         to evolve the same scheduled hold on the reduced register. In this
+         resonant example the model applies the collapse operator
+         ``2 sqrt(T1_buffer) (g2 a² + drive I)`` alongside the storage's
+         Kerr and decay.
 
       .. code-block:: python
 
@@ -1025,6 +1025,33 @@ matrices, and trajectories for a cat-qubit register above its model's
       .. rust-output::
 
          640 bytes
+
+      Lower the dense threshold to try the trajectory solver on the same
+      storage displacement. Run 16 trajectories to the end of its drive
+      and give them a seed for replay.
+
+      .. code-block:: python
+
+         trajectory_model = with_storage_levels(20, dense_up_to=1)
+         trajectory_result = pulse.simulate(
+             displace,
+             trajectory_model.qudit("C0"),
+             t_end=40 * pulse.ns,
+             dt_ns=0.05,
+             shots_count=16,
+             seed=301,
+         )
+         records = trajectory_result.records
+         assert records is not None
+         print(f"{len(records)} trajectories, {math.prod(trajectory_result.dims)} levels")
+
+      .. rust-code:: tutorials/simulation_size.rs
+         :region: cat_trajectories
+
+      .. code-block:: text
+         :class: output
+
+         16 trajectories, 20 levels
 
    .. tab-item:: Neutral Atoms
       :sync: neutral-atoms

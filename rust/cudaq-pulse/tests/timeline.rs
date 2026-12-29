@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fs};
 
 use cudaq_pulse::{
     BuildResult, ClassicalAnswer, ClassicalArgument, ClassicalFunction, ClassicalType,
@@ -13,10 +13,13 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 struct Fixture {
     compiled: Oracle,
+    figure_size_inches: [f64; 2],
     events: Oracle,
     links: Oracle,
     linked: Oracle,
     linked_control: serde_json::Value,
+    named: Oracle,
+    named_control: serde_json::Value,
     link_events: Vec<(String, i64, i64, i64)>,
     empty: Oracle,
 }
@@ -225,6 +228,41 @@ fn compiled_and_event_only_timelines_match_python() {
 }
 
 #[test]
+fn timeline_matches_the_requested_python_figure_size() {
+    let oracle = fixture();
+    let timeline = Timeline::from_schedule(&scheduled_program(), 4).unwrap();
+    let title = &oracle.compiled.title;
+    let [width, height] = oracle.figure_size_inches;
+    let svg = timeline.to_svg_with_size(title, [width, height]).unwrap();
+    let header = svg.lines().next().unwrap();
+    assert_eq!(attr(header, "width"), format!("{width}in"));
+    assert_eq!(attr(header, "height"), format!("{height}in"));
+    assert_eq!(
+        attr(header, "viewBox"),
+        attr(timeline.to_svg(title).lines().next().unwrap(), "viewBox")
+    );
+    let path =
+        std::env::temp_dir().join(format!("cudaq-pulse-timeline-{}.svg", std::process::id()));
+    timeline
+        .save_schedule_with_size(&path, title, [width, height])
+        .unwrap();
+    let saved = fs::read_to_string(&path).unwrap();
+    fs::remove_file(&path).unwrap();
+    assert_eq!(saved, svg);
+    for size in [
+        [0.0, 1.0],
+        [1.0, -1.0],
+        [f64::NAN, 1.0],
+        [1.0, f64::INFINITY],
+    ] {
+        assert!(matches!(
+            timeline.to_svg_with_size(title, size),
+            Err(TimelineError::InvalidFigureSize)
+        ));
+    }
+}
+
+#[test]
 fn classical_marks_and_line_order_match_python() {
     let oracle = fixture();
     let events: Vec<_> = oracle
@@ -266,7 +304,6 @@ fn a_native_classical_call_matches_python_with_the_exported_link_name() {
         panic!("expected one link");
     };
     let link_id = link["id"].as_i64().unwrap();
-    let label = format!("link {}", link["name"].as_str().unwrap());
     document["control_system"] = oracle.linked_control;
 
     let target = Target::from_json(document.to_string()).unwrap();
@@ -304,10 +341,158 @@ fn a_native_classical_call_matches_python_with_the_exported_link_name() {
     )
     .unwrap();
     let scheduled = compiled.lower(&[]).unwrap();
-    let timeline = Timeline::from_schedule(&scheduled, 20)
-        .unwrap()
-        .with_labels(&BTreeMap::from([(TimelineLane::Link(link_id), label)]));
+    let timeline = Timeline::from_schedule(&scheduled, 20).unwrap();
     assert_plot(&timeline, &oracle.linked);
+}
+
+#[test]
+fn each_per_controller_link_instance_matches_its_python_timeline_row() {
+    let placement: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/controller_usage_placement.json"
+    ))
+    .unwrap();
+    let mut document = placement["target"].clone();
+    // Match the off-board decoder used by the Python timeline regression.
+    for controller in document["control_system"]["controllers"]
+        .as_array_mut()
+        .unwrap()
+    {
+        controller["limits"]
+            .as_object_mut()
+            .unwrap()
+            .remove("processors");
+    }
+
+    #[kernel]
+    fn two_rounds() -> BuildResult<()> {
+        let mut decode = ClassicalFunction::new("_decode", 200.0);
+        decode.args = vec![ClassicalType::Bits(1)];
+        decode.results = vec![ClassicalType::F64];
+        let left = qudit(0)?;
+        let right = qudit(2)?;
+        let mut left_input = readout_line(&left)?;
+        let mut left_output = drive_line(&left)?;
+        let mut right_input = readout_line(&right)?;
+        let mut right_output = drive_line(&right)?;
+        let probe = square(40, 0.1)?;
+        let left = readout(&mut left_input, probe)?;
+        let right = readout(&mut right_input, probe)?;
+
+        let mut call = submit_classical(&decode, &[ClassicalArgument::Measurements(&[left])])?;
+        let answer = wait_classical(&mut call, None)?;
+        let [ClassicalAnswer::Number(amplitude)] = answer.answers.as_slice() else {
+            unreachable!("decoder returns one amplitude");
+        };
+        drive(&mut left_output, square(8, amplitude.clone())?)?;
+
+        let mut call = submit_classical(&decode, &[ClassicalArgument::Measurements(&[right])])?;
+        let answer = wait_classical(&mut call, None)?;
+        let [ClassicalAnswer::Number(amplitude)] = answer.answers.as_slice() else {
+            unreachable!("decoder returns one amplitude");
+        };
+        drive(&mut right_output, square(8, amplitude.clone())?)
+    }
+
+    for per_controller in [false, true] {
+        let control = &mut document["control_system"];
+        control["links"][0]["per_controller"] = per_controller.into();
+        // The compiler reads the per-controller flag from the native link tuple.
+        control["native"]["links"][0][7] = per_controller.into();
+        let target = Target::from_json(document.to_string()).unwrap();
+        let scheduled = compile(
+            &two_rounds(&target).unwrap(),
+            &CompileOptions {
+                schedule: Schedule::Asap,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+
+        let timeline = Timeline::from_schedule(&scheduled, 20).unwrap();
+        let rows = |timeline: &Timeline| {
+            timeline
+                .rows()
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| matches!(row.lane, TimelineLane::Link(0)))
+                .map(|(index, row)| (index, row.label.clone()))
+                .collect::<Vec<_>>()
+        };
+        if per_controller {
+            assert_eq!(
+                rows(&timeline),
+                [
+                    (4, "link decoder@0".to_owned()),
+                    (5, "link decoder@1".to_owned()),
+                ]
+            );
+        } else {
+            assert_eq!(rows(&timeline), [(4, "link decoder".to_owned())]);
+        }
+        let marks = |kind| {
+            timeline
+                .marks()
+                .iter()
+                .filter(|mark| mark.kind == kind)
+                .map(|mark| (mark.start_cycles, mark.width_cycles, mark.row))
+                .collect::<Vec<_>>()
+        };
+        // Cycle positions measured by the upstream Python timeline regression.
+        assert_eq!(
+            marks(TimelineMarkKind::Submit),
+            [
+                (40, 20, 4),
+                if per_controller {
+                    (40, 20, 5)
+                } else {
+                    (460, 20, 4)
+                },
+            ]
+        );
+        assert_eq!(
+            marks(TimelineMarkKind::Answer),
+            [
+                (460, 0, 4),
+                if per_controller {
+                    (460, 0, 5)
+                } else {
+                    (880, 0, 4)
+                },
+            ]
+        );
+
+        let events = scheduled.events(20).unwrap();
+        let raw = Timeline::from_events(events.root_events()).unwrap();
+        assert_eq!(rows(&raw), [(4, "link 0".to_owned())]);
+    }
+}
+
+#[test]
+fn named_controller_output_matches_its_python_timeline_label() {
+    #[kernel]
+    fn named_line() -> BuildResult<()> {
+        let qudit = qudit(3)?;
+        let mut line = drive_line_named(&qudit, "auxiliary")?;
+        let pulse = square(40, 0.1)?;
+        drive(&mut line, pulse)
+    }
+
+    let oracle = fixture();
+    let mut settings: serde_json::Value = serde_json::from_str(&target().canonical_json()).unwrap();
+    settings["control_system"] = oracle.named_control;
+    let target = Target::from_json(settings.to_string()).unwrap();
+    let options = CompileOptions {
+        schedule: Schedule::Asap,
+        ..Default::default()
+    };
+    let scheduled = compile(&named_line(&target).unwrap(), &options)
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+    let timeline = Timeline::from_schedule(&scheduled, 8).unwrap();
+    assert_plot(&timeline, &oracle.named);
 }
 
 fn repeated(trips: i64) -> Scheduled {

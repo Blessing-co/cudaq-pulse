@@ -34,6 +34,7 @@ struct PackedInputs {
   std::optional<std::span<const double>> readoutFrequencies;
   std::span<const int64_t> lostLines;
   bool definitionCalls;
+  bool trackClassicalTimingOrigins = false;
 };
 
 /// A requested context upgrade. Retry the original stream in the selected

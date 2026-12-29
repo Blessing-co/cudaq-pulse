@@ -12,9 +12,33 @@ use std::{collections::HashMap, sync::OnceLock};
 use cudaq_pulse::{
     Argument, BuildError, BuildResult, CompileError, CompileOptions, EventKind, IrLevel, Param,
     Schedule, Target, compile, kernel,
-    system::{QuantumSystem, QuditHandle, Register, RegisterCompileError},
+    system::{Problem, ProblemKind, QuantumSystem, QuditHandle, Register, RegisterCompileError},
 };
-use serde_json::json;
+use serde_json::{Value, json};
+
+#[test]
+fn caller_supplied_mismatch_problems_follow_python_display() {
+    let oracle: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/fixtures/frontend_diagnostics.json"
+    ))
+    .unwrap();
+    let expected = &oracle["custom_frontend_diagnostic"];
+    let problem = Problem {
+        path: "readout.gain".into(),
+        kind: ProblemKind::Invalid,
+        message: "expected a positive gain".into(),
+        value: None,
+        fix: Some("use a gain above zero".into()),
+    };
+    for (case, problems) in [("plain", vec![]), ("with_problems", vec![problem])] {
+        let error = RegisterCompileError::MismatchDiagnostic {
+            message: "calibration could not be applied".into(),
+            problems: problems.clone(),
+        };
+        assert_eq!(error.to_string(), expected[case]);
+        assert_eq!(error.problems(), problems.as_slice());
+    }
+}
 
 #[kernel]
 fn pair(first_cycles: i64) -> BuildResult<()> {
@@ -106,6 +130,162 @@ fn captured_handles_infer_one_system_and_reject_mixed_targets()
         ))
     ));
     Ok(())
+}
+
+#[test]
+fn register_target_problem_metadata_matches_python() {
+    let oracle: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/fixtures/frontend_diagnostics.json"
+    ))
+    .unwrap();
+    let expected = &oracle["inferred_system_missing"];
+    let Err(error) = Register::from_qudits([]) else {
+        panic!("target inference needs a qudit");
+    };
+    assert!(matches!(error, RegisterCompileError::NoQudits));
+    assert_eq!(expected["kind"], "NoQuantumSystemError");
+    assert_eq!(error.location().is_none(), expected["location"].is_null());
+    assert!(error.problems().is_empty());
+    assert_eq!(expected["problems"], json!([]));
+    let python = expected["exact_message"].as_str().unwrap();
+    let rust = error.to_string();
+    for message in [python, rust.as_str()] {
+        assert!(message.contains("pass handles of a quantum system"));
+    }
+    assert!(python.contains("called without qudit handles"));
+    assert!(python.contains("compile it for one with cudaq_pulse.compile(k, quantum_system=qs)"));
+    assert_eq!(
+        rust,
+        "Register::from_qudits() needs at least one qudit handle to infer a quantum \
+         system: pass handles of a quantum system, or compile the kernel with an explicit target"
+    );
+
+    let system = QuantumSystem::from_spec("transmon_surface17").unwrap();
+    let other = QuantumSystem::from_dict(&json!({
+        "name": "transmon_surface17",
+        "layout": [2, 0, 1],
+    }))
+    .unwrap();
+    let Err(error) = Register::from_qudits([
+        system.qudit_handle(0).unwrap(),
+        other.qudit_handle(0).unwrap(),
+    ]) else {
+        panic!("a register must have one quantum system");
+    };
+    let expected = &oracle["inferred_system_mismatch"];
+    let RegisterCompileError::MixedSystems {
+        expected: first,
+        found: second,
+        expected_layout: first_layout,
+        found_layout: second_layout,
+    } = &error
+    else {
+        panic!("expected one mixed-system diagnostic");
+    };
+    assert_eq!(
+        (first.as_str(), second.as_str()),
+        (system.name(), other.name())
+    );
+    assert_eq!(first_layout, system.layout());
+    assert_eq!(second_layout, other.layout());
+    assert_eq!(expected["kind"], "QuantumSystemMismatchError");
+    assert_eq!(error.location().is_none(), expected["location"].is_null());
+    assert!(error.problems().is_empty());
+    assert_eq!(expected["problems"], json!([]));
+    let python = expected["exact_message"].as_str().unwrap();
+    let rust = error.to_string();
+    assert_eq!(
+        rust.strip_prefix("Register::from_qudits()").unwrap(),
+        python.strip_prefix("with_two_systems()").unwrap()
+    );
+
+    #[kernel]
+    fn with_foreign_handle<'host>(handle: QuditHandle<'host>) -> BuildResult<()> {
+        let qudit = bound_qudit(handle)?;
+        let mut output = drive_line(&qudit)?;
+        drive(&mut output, square(40, 0.2)?)
+    }
+
+    let expected = &oracle["bound_system_mismatch"];
+    let register = Register::from_qudits([system.qudit_handle(0).unwrap()]).unwrap();
+    let handle = other.qudit_handle(0).unwrap();
+    let error = register
+        .compile(
+            |target| with_foreign_handle(target, handle),
+            &CompileOptions::default(),
+        )
+        .unwrap_err();
+    let RegisterCompileError::Record(build) = &error else {
+        panic!("expected an incompatible qudit handle during recording");
+    };
+    let BuildError::QuantumSystemMismatch {
+        system: name,
+        carrier,
+        target_system,
+        ..
+    } = build
+    else {
+        panic!("expected a quantum system mismatch from the bound qudit");
+    };
+    assert_eq!(expected["kind"], "QuantumSystemMismatchError");
+    assert_eq!(name, handle.system().name());
+    assert_eq!(*carrier, handle.carrier());
+    assert_eq!(target_system.as_deref(), Some(system.name()));
+    let python = expected["exact_message"].as_str().unwrap();
+    assert!(python.contains(&format!("qudit {carrier} of {name}")));
+    assert!(python.contains(&format!("the kernel compiles for {}", system.name())));
+    assert!(python.contains(&format!("take the handle from {}", system.name())));
+    assert!(build.error_code().is_none());
+    assert!(expected["code"].is_null());
+    assert!(error.problems().is_empty());
+    assert_eq!(expected["problems"], json!([]));
+    assert_eq!(
+        build.to_string(),
+        format!(
+            "bound_qudit(): qudit {carrier} of {name} differs from the kernel's compile target \
+             '{}': take the handle from the quantum system the kernel was compiled for",
+            system.name()
+        )
+    );
+    let location = error.location().unwrap();
+    assert!(expected["location"].is_object());
+    assert_eq!(build.location(), Some(location));
+    assert_eq!(location.file(), file!());
+    assert_eq!(
+        include_str!("register_target_inference.rs")
+            .lines()
+            .nth(usize::try_from(location.line() - 1).unwrap())
+            .unwrap()
+            .trim(),
+        "let qudit = bound_qudit(handle)?;"
+    );
+
+    let assertion_line = line!() + 3;
+    #[kernel]
+    fn asserted(rounds: i64) {
+        assert!(rounds > 0, "need a positive round count");
+    }
+    let error = register
+        .compile(|target| asserted(target, 0), &CompileOptions::default())
+        .unwrap_err();
+    let location = error.location().unwrap();
+    assert_eq!(
+        (location.file(), location.line()),
+        (file!(), assertion_line)
+    );
+
+    let Err(error) = QuantumSystem::from_dict(&json!({
+        "name": "transmon_surface17",
+        "layout": [999],
+    })) else {
+        panic!("an out-of-range carrier must report a target problem");
+    };
+    let problems = error.problems().to_vec();
+    assert!(!problems.is_empty());
+    assert_eq!(
+        RegisterCompileError::Target(error).problems(),
+        problems.as_slice()
+    );
 }
 
 #[test]

@@ -1,5 +1,15 @@
 {
   "calibrated_drive_scale": 0.6910835013244174,
+  "constructor_sources": {
+    "controller_replacement": "oscillator.replace()",
+    "data": "data",
+    "definitions_replacement": "quantum system transmon_surface17",
+    "explicit": "lab calibration workbook",
+    "file": "file {path}",
+    "parameterized": "quantum system transmon_lattice:3",
+    "registered": "quantum system transmon_surface17",
+    "registered_data": "data"
+  },
   "forward_coupling": [
     0,
     1

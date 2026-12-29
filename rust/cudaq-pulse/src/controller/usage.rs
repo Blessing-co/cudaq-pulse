@@ -9,7 +9,7 @@ use std::{
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{FunctionCost, OpClass, OpCounts, OpCycles};
+use super::{FunctionCost, OpClass, OpCounts, OpCycles, Processor, ProcessorError};
 use crate::{
     Error, Scheduled, Target,
     classical::emulation::LinkSelector,
@@ -30,6 +30,8 @@ pub struct OperationObservations<'a> {
 }
 
 /// Scheduled classical traffic and measured paths through Rust callbacks.
+///
+/// Use [`UsageReport`] to assemble a report from existing rows and supplied diagnostics.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[doc = include_str!("../python_links/controller/ControllerUsage.md")]
 pub struct ControllerUsage {
@@ -145,6 +147,31 @@ pub struct ControllerProcessors<'a> {
     /// Processors configured on this controller, in target order.
     #[doc = include_str!("../python_links/controller/ControllerProcessors/processors.md")]
     pub processors: &'a [ProcessorUsage],
+}
+
+/// A standalone controller usage report assembled from supplied rows and diagnostics.
+///
+/// Controller rows can borrow processor records from a computed [`ControllerUsage`].
+/// The text and numeric diagnostics are retained in the order supplied.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct UsageReport<'a> {
+    /// Controller rows in report order.
+    pub controllers: Vec<ControllerProcessors<'a>>,
+    /// Names of the functions running without an assigned processor.
+    pub off_board: Vec<String>,
+    /// Text of the observed limit violations.
+    pub violations: Vec<String>,
+    /// Structured records for the numeric limits exceeded.
+    pub exceeded: Vec<LimitExceeded>,
+    /// Traffic and slot usage for the reported links.
+    pub links: Vec<LinkUsage>,
+}
+
+impl UsageReport<'_> {
+    /// Whether the report has no text violations.
+    pub fn within_limits(&self) -> bool {
+        self.violations.is_empty()
+    }
 }
 
 /// A numeric controller or link limit exceeded by a program.
@@ -425,6 +452,7 @@ pub struct ProcessorUsage {
     pub unsupported_operations: Vec<OpClass>,
     /// Require a static analysis without source feasibility violations.
     pub fixed_cost_only: bool,
+    configuration: Value,
 }
 
 impl ProcessorUsage {
@@ -473,7 +501,18 @@ impl ProcessorUsage {
                 .filter_map(|value| OpClass::from_name(value.as_str()?))
                 .collect(),
             fixed_cost_only: settings["fixed_cost_only"].as_bool().unwrap_or_default(),
+            configuration: settings.clone(),
         }
+    }
+
+    /// Read the processor configuration carried by this report.
+    ///
+    /// The configuration retains link selector types, clock overrides, operation
+    /// costs, and dispatch keys. It is validated when read so a report from a
+    /// manually supplied compile target can still describe its scheduled traffic.
+    #[doc = include_str!("../python_links/controller/ProcessorUsage/processor_configuration.md")]
+    pub fn processor_configuration(&self) -> Result<Processor, ProcessorError> {
+        Processor::from_dict(&self.configuration)
     }
 
     /// Total calls to functions assigned to this processor in one shot.

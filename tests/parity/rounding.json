@@ -1,4 +1,13 @@
 {
+  "nanoseconds": [
+    {"name": "zero", "input": 0, "ratio": ["0", "1"]},
+    {"name": "whole", "input": 1250, "ratio": ["1250", "1"]},
+    {"name": "shortest_decimal", "input": 0.1, "ratio": ["1", "10"]},
+    {"name": "negative_decimal", "input": -0.125, "ratio": ["-1", "8"]},
+    {"name": "nonterminating", "input": ["2", "6"], "ratio": ["1", "3"]},
+    {"name": "negative_denominator", "input": ["7", "-12"], "ratio": ["-7", "12"]},
+    {"name": "beyond_i64", "input": ["9223372036854775817", "1"], "ratio": ["9223372036854775817", "1"]}
+  ],
   "exact": [
     {
       "name": "zero",

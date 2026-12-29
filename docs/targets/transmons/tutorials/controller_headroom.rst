@@ -330,7 +330,7 @@ written out exceed three limits.
    100 rounds kept in a loop: 52 instructions held
    160 drives and readouts; the controller plays at most 64
    520 instructions of 400
-   5 drives play at once from cycle 32400
+   5 drives overlap from cycle 32400
 
 A kept loop leaves ``max_program_duration`` as the limit on rounds. One
 round of the loop lasts its period, so the most rounds are the longest

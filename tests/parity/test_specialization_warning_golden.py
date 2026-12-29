@@ -31,6 +31,7 @@ def fixture():
         compiled.lower(qudit, -0.375)
     (warning,) = [w for w in caught if issubclass(w.category, pulse.PulseWarning)]
     assert warning.category is _SpecializationWarning
+    assert isinstance(warning.message, pulse.PulseWarning)
     assert issubclass(warning.category, RuntimeWarning)
     assert kernel.runtime_parameters == ()
     assert f"at line {line}," in str(warning.message)

@@ -15,7 +15,7 @@ from cudaq_pulse.controller import DriveLine, ReadoutLine
 
 ROOT = Path(__file__).resolve().parents[2]
 ELECTRONICS = ROOT / "examples/neutral_atom/control_electronics.py"
-FIXTURE = ROOT / "docs/rust/targets/neutral_atom_guides.json"
+GOLDEN = ROOT / "docs/rust/targets/neutral_atom_guides.json"
 
 
 def fixture():
@@ -53,7 +53,7 @@ def fixture():
 
 
 if __name__ == "__main__":
-    FIXTURE.write_text(
+    GOLDEN.write_text(
         json.dumps(fixture(), sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n",
         encoding="utf-8",
     )

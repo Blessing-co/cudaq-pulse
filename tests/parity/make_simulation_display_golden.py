@@ -9,10 +9,23 @@ from pathlib import Path
 
 import numpy as np
 from cudaq_pulse import SimulationResult, SweepResult
-from cudaq_pulse.runtime.simulate import Branch, Measurement
+from cudaq_pulse.runtime.simulate import Branch, CallRecord, Measurement
+
+GOLDEN = Path(__file__).with_name("simulation_display.json")
 
 
-def run():
+def branch_display_cases():
+    ready = CallRecord("decode", "decode__3", -0.0, ([1], [-1.5j]), (9, [0.125]), True)
+    late = replace(ready, start_ns=4.0, answer=None, in_time=False)
+    return {
+        "branch without calls": str(Branch((0,), 1.0)),
+        "branch with calls": str(Branch((-1, 1), 0.125, (ready, late))),
+        "completed call": str(ready),
+        "late call": str(late),
+    }
+
+
+def display_fixture():
     root = Measurement(0, (), 7, 1.0, 4.0)
     repeated = Measurement(1, (2,), 7, 4.0, 5.0)
     nested = Measurement(2, (3, 4), 7, 5.0, 9.0)
@@ -50,7 +63,8 @@ def run():
         "Scalar sweep": scalar,
         "Sweep with multiple axes": grid,
     }
-    values = {
+    return {
+        "branches": branch_display_cases(),
         "display": {name: str(value) for name, value in cases.items()},
         "sweep accessors": {
             "grid": sweep_accessors(grid),
@@ -58,9 +72,6 @@ def run():
             "empty": sweep_accessors(SweepResult([], (0, 2))),
         },
     }
-    Path(__file__).with_name("simulation_display.json").write_text(
-        json.dumps(values, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
 
 
 def sweep_accessors(sweep):
@@ -87,4 +98,6 @@ def sweep_accessors(sweep):
 
 
 if __name__ == "__main__":
-    run()
+    GOLDEN.write_text(
+        json.dumps(display_fixture(), indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )

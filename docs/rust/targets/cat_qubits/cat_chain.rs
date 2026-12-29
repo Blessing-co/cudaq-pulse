@@ -1,20 +1,20 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::{f64::consts::TAU, ops::Range};
+use std::f64::consts::TAU;
 
 use cudaq_pulse::{
     Argument, BuildResult, CompileError, CompileOptions, CouplingPlacement, CouplingPump, Duration,
-    Error, Expr, NS, Param, Schedule, SiteLineRole, Target, US, compile, kernel,
+    Error, Expr, IdleReplacement, NS, Param, Schedule, SiteLineRole, Target, US, compile, kernel,
     simulation::{CpuProgramOptions, SimOptions, TwoPhotonCoupling, eliminated_cat_jump, simulate},
-    system::QuantumSystem,
+    system::{QuantumSystem, cat_chain, pump_fill},
 };
 use cudaq_pulse_examples::ExampleResult;
 use serde::Deserialize;
 
 #[path = "../../../../examples/rust/cat/stabilized_cat_simulation.rs"]
 mod stabilized_cat_simulation;
-use stabilized_cat_simulation::{evolve_storage, hold_window};
+use stabilized_cat_simulation::evolve_storage;
 
 #[derive(Deserialize)]
 struct Fixture {
@@ -336,7 +336,8 @@ fn main() -> ExampleResult {
         ))
     }
 
-    let two = Target::from_json(include_str!("../cat_chain_2.json"))?;
+    let chain_two = cat_chain(2)?;
+    let two = chain_two.target()?;
     let two_physics = physics.options(&two);
     let pairs = [[0, 1], [2, 3]];
     let frequencies = two.qudit_frequencies_hz();
@@ -366,12 +367,7 @@ fn main() -> ExampleResult {
     // [docs:pump_fill]
     docs_snippets::region("pump_fill"); // docs:hide
     #[kernel]
-    fn in_turn(
-        pump_hz: [f64; 2],
-        buffer_drive: f64,
-        first_hold: i64,
-        fill: Option<Range<i64>>,
-    ) -> BuildResult<()> {
+    fn in_turn(pump_hz: [f64; 2], buffer_drive: f64, first_hold: i64) -> BuildResult<()> {
         let mut s0 = drive_line(&qudit(0)?)?;
         let mut s1 = drive_line(&qudit(2)?)?;
         inline(hold(
@@ -387,15 +383,6 @@ fn main() -> ExampleResult {
             [1.0.into(), buffer_drive.into()],
         ))?;
         sync(&mut s0, &mut s1)?;
-        if let Some(window) = fill {
-            wait(&mut s0, window.start - first_hold)?;
-            inline(hold(
-                [0, 1],
-                pump_hz[0],
-                (window.end - window.start).into(),
-                [1.0.into(), buffer_drive.into()],
-            ))?;
-        }
         inline(hold(
             [2, 3],
             pump_hz[1],
@@ -406,22 +393,30 @@ fn main() -> ExampleResult {
     }
 
     let first_hold = US.to_cycles(two.clock_ghz())?;
-    let lower = |fill| -> ExampleResult<_> {
-        Ok(compile(
-            &in_turn(&two, pump_hz, buffer_amplitude, first_hold, fill)?,
-            &asap,
-        )?
-        .lower(&[])?)
+    let left = compile(
+        &in_turn(&two, pump_hz, buffer_amplitude, first_hold)?,
+        &asap,
+    )?
+    .lower(&[])?;
+    let fill = pump_fill(&chain_two, 1.0)?;
+    let rule = IdleReplacement {
+        threshold_cycles: NS.checked_scale(100.0)?.to_cycles(two.clock_ghz())?,
+        qudits: Some(&[0]),
+        leading: true,
+        trailing: true,
+        fill: Some(fill.as_ref()),
+        ..IdleReplacement::default()
     };
-    let left = lower(None)?;
-    let threshold = NS.checked_scale(100.0)?.to_cycles(two.clock_ghz())?;
-    let window = hold_window(&left, pairs[0], threshold)?;
-    println!(
-        "{} {} filled by explicit pump and buffer drive",
-        window.start, window.end
-    );
-    let filled = lower(Some(window))?;
-    for (name, program) in [("left alone", left), ("pump_fill", filled)] {
+    let filled = left.replace_idle(&two, &rule)?;
+    for window in &filled.windows {
+        println!(
+            "{} {} {}",
+            window.interval.start_cycles,
+            window.interval.end_cycles,
+            window.result()
+        );
+    }
+    for (name, program) in [("left alone", left), ("pump_fill", filled.schedule)] {
         let result = evolve_storage(&two, &program, two_physics, pairs[0], g2_hz)?;
         let state = result.cat_code_state(0, photons)?;
         println!(

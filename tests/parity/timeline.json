@@ -129,6 +129,10 @@
     "markers": [],
     "title": "Timing <demo> & feedback"
   },
+  "figure_size_inches": [
+    7.5,
+    3.25
+  ],
   "link_events": [
     [
       "answer",
@@ -377,5 +381,105 @@
       }
     ],
     "title": "Timing <demo> & feedback"
+  },
+  "named": {
+    "axis": [
+      -0.8,
+      42.0
+    ],
+    "axis_label": "Time (clock cycles)",
+    "bars": [
+      {
+        "alpha": 0.9,
+        "face": "#5b8c00",
+        "hatch": null,
+        "height": 0.6,
+        "row": 0,
+        "start": 0,
+        "width": 40
+      }
+    ],
+    "labels": [
+      "drive auxiliary"
+    ],
+    "legend": [
+      "Drive",
+      "Readout",
+      "Wait"
+    ],
+    "markers": [],
+    "title": "Timing <demo> & feedback"
+  },
+  "named_control": {
+    "controllers": [
+      {
+        "clock_ratio": [
+          1,
+          1
+        ],
+        "grid_cycles": 1,
+        "index": 0,
+        "limits": {
+          "alignment_tolerance_cycles": 0,
+          "clock_ghz": null,
+          "clock_skew_cycles": 0,
+          "cycles_per_timestep": 1,
+          "detector_recovery_cycles": 0,
+          "detectors": {},
+          "drive_lines": [
+            {
+              "name": "auxiliary",
+              "qudit": 3
+            }
+          ],
+          "feedback_latency_cycles": 0,
+          "instruction_cycles": 1,
+          "max_condition_readouts": null,
+          "max_fine_delay_ns": 0.0,
+          "max_frequencies_per_line": null,
+          "max_frequency_offset_hz": null,
+          "max_line_instructions": {},
+          "max_pulses": null,
+          "max_slew_per_ns": null,
+          "min_idle_cycles": 0,
+          "model": null,
+          "peer_latency_cycles": 0,
+          "readout_lines": [],
+          "sample_rate_ghz": null,
+          "supports": null,
+          "supports_timeouts": true,
+          "version": null,
+          "waveform_memory": "per_line",
+          "waveform_memory_samples": null
+        },
+        "max_program_duration_cycles": null,
+        "min_spacing_cycles": 1,
+        "name": "controllers[0]",
+        "persistent_tone_state": false,
+        "sample_rate": [
+          1,
+          1
+        ],
+        "samples_per_controller_cycle": [
+          1,
+          1
+        ]
+      }
+    ],
+    "drive_lanes": 4,
+    "line_owners": [
+      {
+        "controller": 0,
+        "qudit": 3,
+        "role": "drive"
+      }
+    ],
+    "line_switch_penalty_cycles": 0,
+    "links": [],
+    "max_concurrent_drives": null,
+    "max_concurrent_readouts": null,
+    "readout_lanes": 2,
+    "readout_latency_cycles": 0,
+    "reference_clock_ghz": null
   }
 }

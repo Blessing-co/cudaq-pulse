@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use cudaq_pulse::{
     Argument, CompileOptions, Definition, DefinitionLines, Error, EventKind, NumericType, Param,
-    Schedule, Scheduled, compile, kernel, system::QuantumSystem,
+    Schedule, Scheduled, StoredGate, compile, kernel, system::QuantumSystem,
 };
 use serde_json::json;
 
@@ -95,22 +95,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // [docs:width_call]
     docs_snippets::region("width_call"); // docs:hide
-    let x_wide = Definition {
-        name: "x_wide",
-        value_types: &[NumericType::F64, NumericType::I64],
-        ..X
-    };
+    let x_wide = wide.gate("x_wide")?;
     let wide_target = wide.target()?;
     let options = CompileOptions {
         schedule: Schedule::Asap,
         ..CompileOptions::default()
     };
     #[kernel]
-    fn width_shot(x_wide: &Definition<'_>, width: i64) {
+    fn width_shot(x_wide: &StoredGate, width: Option<i64>) {
         let qudit = qudit(0)?;
-        call(x_wide, &[qudit], &[0.2.into(), width.into()])?;
+        let mut values = vec![("amplitude", 0.2.into())];
+        if let Some(width) = width {
+            values.push(("width", width.into()));
+        }
+        call_gate(x_wide, &[qudit], &values)?;
     }
-    for width in [40_i64, 24] {
+    for width in [None, Some(24_i64)] {
         let shot = width_shot(&wide_target, &x_wide, width)?;
         let program = compile(&shot, &options)?.lower(&[])?;
         print_schedule(&program, false)?;

@@ -133,6 +133,35 @@ def test_bits_pack_lsb_first():
     assert wire.decode_request(fn, request)[2] == [case["bits"]]
 
 
+def test_wire_codecs_need_a_version_when_list_lengths_come_from_calls():
+    @pulse.classical(max_latency_ns=0)
+    def flip(bits: pulse.Bits) -> pulse.Bits:
+        return [1 - b for b in bits]
+
+    version = flip.specialize(bits=3)
+    args = [[1, 0, 1]]
+    answer = [0, 1, 0]
+    request = wire.encode_request(version, args)
+    response = wire.encode_answer(version, answer)
+    for codec, data in (
+        (wire.encode_request, args),
+        (wire.decode_request, request),
+        (wire.encode_answer, answer),
+        (wire.decode_answer, response),
+    ):
+        with pytest.raises(pulse.InvalidTypeError, match=r"flip\.specialize\(bits="):
+            codec(flip, data)
+    assert wire.decode_request(version, request)[2] == args
+    assert wire.decode_answer(version, response)[2] == answer
+
+
+@pytest.mark.parametrize("size", [2, 4, 9])
+def test_request_list_length_must_match_the_schema(size):
+    fn = _schema_function("decode", (_Integer(), _Bits(3)))
+    with pytest.raises(pulse.InvalidValueError, match=rf"argument 1.*3.*got {size}"):
+        wire.encode_request(fn, [0, [1] * size])
+
+
 def test_round_trips():
     @pulse.classical(max_latency_ns=0)
     def mixed(
@@ -175,30 +204,11 @@ def test_cudaqx_decoder_ids():
         assert classical.dispatch_key(name) == fid
 
 
-_C_HANDLER = r"""
-#include <stdint.h>
-#include <string.h>
-#include <stddef.h>
-struct header { uint32_t magic, function_id, length, request_id; uint64_t timestamp; };
-struct answer { uint32_t magic; int32_t status; uint32_t length, request_id; uint64_t timestamp; };
-/* The parity of 4 bit-packed syndrome bits, as one bit. */
-void parity(const void *request, void *out, size_t slot) {
-  const struct header *h = request;
-  const uint8_t *bits = (const uint8_t *)request + 24;
-  uint8_t p = (bits[0] ^ (bits[0] >> 1) ^ (bits[0] >> 2) ^ (bits[0] >> 3)) & 1;
-  struct answer a = {0x43555153u, 0, 1, h->request_id, h->timestamp};
-  memcpy(out, &a, sizeof a);
-  ((uint8_t *)out)[24] = p;
-}
-"""
-
-
 @pytest.fixture(scope="module")
 def handler_library(tmp_path_factory):
     compiler = c_compiler()
     directory = tmp_path_factory.mktemp("handler")
-    source = directory / "parity.c"
-    source.write_text(_C_HANDLER)
+    source = Path(__file__).with_name("fixtures") / "native_wire_handler.c"
     library = directory / "libparity.so"
     subprocess.run(
         [compiler, "-shared", "-fPIC", "-o", str(library), str(source)], env=tool_env(), check=True
@@ -215,6 +225,19 @@ def test_a_native_handler_answers_like_the_python_one(handler_library):
     native = wire.native(handler_library, "parity", parity.specialize(bits=4))
     for bits in ([0, 0, 0, 0], [1, 0, 0, 0], [1, 1, 0, 1], [1, 1, 1, 1]):
         assert native(bits) == parity(bits)
+
+
+def test_a_native_handler_correlates_results_and_reports_status(handler_library):
+    function = parity.specialize(bits=4)
+    handle = wire.native(handler_library, "wire_sequence", function, slot_bytes=25)
+    with pytest.raises(pulse.ExecutionError, match="request 0 was answered with status -3"):
+        handle([0, 0, 0, 0])
+    with pytest.raises(pulse.ExecutionError, match="answer to request 2, expected 1"):
+        handle([1, 0, 0, 0])
+    assert handle([0, 0, 1, 0]) == [1]
+    with pytest.raises(pulse.ExecutionError):
+        handle([0, 1, 0, 0])
+    assert handle([0, 0, 1, 0]) == [0]
 
 
 def test_a_native_handler_drives_a_simulation(handler_library):

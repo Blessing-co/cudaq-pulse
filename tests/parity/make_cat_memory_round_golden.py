@@ -13,6 +13,7 @@ from cudaq_pulse.ops import expectation
 from cudaq_pulse.quantum_systems import OscillatorModel
 
 MODES = (0, 2, 4, 6, 7)
+GOLDEN = Path(__file__).with_name("cat_memory_round.json")
 
 
 @pulse.kernel
@@ -47,7 +48,7 @@ def one_round(c0, c1, c2, a01, a12, left: float, right: float):
     return n
 
 
-def main():
+def fixture():
     chain = pulse.quantum_system("cat_chain:3")
     modes = {index: chain.physical_qudits[index] for index in MODES}
     system = pulse.quantum_system(
@@ -84,10 +85,8 @@ def main():
                 "reset_excitation": [result.level_populations(aux)[1] for aux in handles[-2:]],
             }
         )
-    Path(__file__).with_name("cat_memory_round.json").write_text(
-        json.dumps(cases, indent=2, allow_nan=False) + "\n", encoding="utf-8"
-    )
+    return cases
 
 
 if __name__ == "__main__":
-    main()
+    GOLDEN.write_text(json.dumps(fixture(), indent=2, allow_nan=False) + "\n", encoding="utf-8")

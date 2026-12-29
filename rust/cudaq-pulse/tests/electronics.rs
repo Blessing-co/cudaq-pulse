@@ -180,11 +180,17 @@ fn a_fractional_sample_clock_uses_whole_cycles_and_whole_samples() {
 
 #[test]
 fn analog_ports_and_digital_wire_ends_keep_their_distinct_roles() {
-    use cudaq_pulse::electronics::{Amplifier, Cable, LineEnd, PortPart, QuantumElement};
+    use cudaq_pulse::electronics::{
+        Amplifier, Attenuator, Cable, LineEnd, Port, PortPart, QuantumElement, WireSource,
+        WireTarget,
+    };
 
     let mut rack = rack();
     let element = QuantumElement::new(0).unwrap();
+    assert_eq!(element.index, 0);
+    assert!(matches!(element.drive(), Port::Drive(0)));
     let readout = element.readout();
+    assert!(matches!(readout, Port::Readout(0)));
     let probe = readout.probe().unwrap();
     assert_eq!(
         MeasurementPoint::try_from(&probe).unwrap(),
@@ -199,6 +205,7 @@ fn analog_ports_and_digital_wire_ends_keep_their_distinct_roles() {
     let read = rack.lines[2].input().unwrap().clone();
     assert!(Line::connect(element.drive(), vec![], read.clone()).is_err());
     let bank = &drive.tones;
+    assert_eq!(bank.count, 4);
     assert_eq!(bank.tone(0).unwrap(), bank.tone(0).unwrap());
     let tone = bank.tone(1).unwrap();
     assert_eq!(tone.index(), Some(1));
@@ -219,21 +226,44 @@ fn analog_ports_and_digital_wire_ends_keep_their_distinct_roles() {
         .unwrap()
     );
     assert!(bank.tone(4).is_err());
-    let stages = vec![
-        Cable {
-            delay_ns: 0.1,
-            loss_db: 3.0,
-            band_hz: Some([0.0, 10e9]),
-        }
-        .into(),
-        Stage::cable(0.2, 4.0),
-        Amplifier {
-            gain_db: 7.0,
-            delay_ns: 0.3,
-            band_hz: None,
-        }
-        .into(),
-    ];
+    let cable = Cable {
+        delay_ns: 0.1,
+        loss_db: 3.0,
+        band_hz: Some([0.0, 10e9]),
+    };
+    assert_eq!(cable.delay_ns, 0.1);
+    assert_eq!(cable.loss_db, 3.0);
+    assert_eq!(cable.band_hz, Some([0.0, 10e9]));
+    let cable_stage = Stage::from(cable);
+    assert_eq!(cable_stage.delay_ns(), 0.1);
+    assert_eq!(cable_stage.gain_db(), -3.0);
+    assert_eq!(cable_stage.band_hz(), cable.band_hz);
+
+    let attenuator = Attenuator {
+        db: 5.0,
+        band_hz: Some([1e9, 6e9]),
+    };
+    assert_eq!(attenuator.db, 5.0);
+    assert_eq!(attenuator.band_hz, Some([1e9, 6e9]));
+    let attenuation = Stage::from(attenuator);
+    assert_eq!(attenuation.delay_ns(), 0.0);
+    assert_eq!(attenuation.gain_db(), -5.0);
+    assert_eq!(attenuation.band_hz(), attenuator.band_hz);
+
+    let amplifier = Amplifier {
+        gain_db: 7.0,
+        delay_ns: 0.3,
+        band_hz: Some([2e9, 8e9]),
+    };
+    assert_eq!(amplifier.gain_db, 7.0);
+    assert_eq!(amplifier.delay_ns, 0.3);
+    assert_eq!(amplifier.band_hz, Some([2e9, 8e9]));
+    let amplification = Stage::from(amplifier);
+    assert_eq!(amplification.gain_db(), amplifier.gain_db);
+    assert_eq!(amplification.delay_ns(), amplifier.delay_ns);
+    assert_eq!(amplification.band_hz(), amplifier.band_hz);
+
+    let stages = vec![cable_stage, Stage::cable(0.2, 4.0), amplification];
     let forward = Line::connect(drive.clone(), stages.clone(), element.drive()).unwrap();
     let reverse = Line::connect(
         drive.clone(),
@@ -246,12 +276,23 @@ fn analog_ports_and_digital_wire_ends_keep_their_distinct_roles() {
     assert_eq!(forward.gain_db(), 0.0);
     assert_eq!(forward.kind(), "drive");
     assert_eq!(forward.element(), 0);
+    assert_eq!(forward.stages().len(), 3);
     assert_eq!(forward.stages()[0].band_hz(), Some([0.0, 10e9]));
     assert!(matches!(forward.source(), LineEnd::Output(found) if Rc::ptr_eq(&found, &drive)));
     assert!(matches!(forward.target(), LineEnd::Element(port) if port == element.drive()));
     assert!(matches!(forward.hardware(), LineEnd::Output(found) if Rc::ptr_eq(&found, &drive)));
-    rack.wires[0].source = read.discriminator.clone().into();
-    rack.wires[0].target = drive.into();
+    let wire = &mut rack.wires[0];
+    assert!(matches!(&wire.source, WireSource::Input(found) if Rc::ptr_eq(found, &read)));
+    assert!(
+        matches!(&wire.target, WireTarget::Sequencer(found) if Rc::ptr_eq(found, &drive.sequencer))
+    );
+    assert_eq!(wire.via.as_deref().unwrap().latency_ns, 10.0);
+    wire.source = read.discriminator.clone().into();
+    wire.target = drive.clone().into();
+    assert!(
+        matches!(&wire.source, WireSource::Discriminator(found) if Rc::ptr_eq(found, &read.discriminator))
+    );
+    assert!(matches!(&wire.target, WireTarget::Output(found) if Rc::ptr_eq(found, &drive)));
     let system = rack.derive().unwrap();
     assert!(
         system
@@ -320,13 +361,27 @@ fn named_components_derive_and_replace_shared_parts() {
     assert_eq!(probe.tones.count, 12);
     assert_eq!(model.probe.tones.count, 8);
     assert!(matches!(parts.get("probe.tones"), Some(Part::Tones(_))));
-    assert!(replace(&parts, &selected, model.probe.clone()).is_err());
 
     let mut lab = Parts::default();
+    let wrong_part = model.probe.clone();
     lab.add_component("cabinet", &Cabinet { racks: [model] });
     assert_eq!(
         lab.name_of(&selected).as_deref(),
         Some("cabinet.racks[0].probe.tones")
+    );
+    let error = replace(&lab, &selected, wrong_part.clone()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "cabinet.racks[0].probe.tones is a Tones; a swap must be one too, got an Output"
+    );
+
+    let mut root = Parts::default();
+    root.insert("", selected.clone());
+    assert_eq!(
+        replace(&root, &selected, wrong_part)
+            .unwrap_err()
+            .to_string(),
+        "Tones is a Tones; a swap must be one too, got an Output"
     );
 }
 
@@ -563,6 +618,135 @@ fn component_swaps_preserve_aliases_and_refuse_dangling_parts_like_python() {
             overlap.to_string(),
             "the selector picked first and first.fine_delay, a part inside it; replace the one, or the other inside the part given for the one"
         );
+    }
+}
+
+#[test]
+fn shared_discriminator_uses_the_slowest_connected_input_for_each_sequencer() {
+    use cudaq_pulse::electronics::Parts;
+
+    for near_first in [true, false] {
+        for near_connected in [true, false] {
+            let rack = rack();
+            let drive = rack.lines[0].output().unwrap();
+            let near_probe = Rc::new(Output {
+                fine_delay: None,
+                ..(**rack.lines[1].output().unwrap()).clone()
+            });
+            let default_input = rack.lines[2].input().unwrap();
+            let near = Rc::new(Input {
+                adc: Rc::new(Adc {
+                    pipeline_ns: if near_connected { 60.0 } else { 1_000.0 },
+                    ..(*default_input.adc).clone()
+                }),
+                ..(**default_input).clone()
+            });
+            let far_sequencer = Rc::new(Sequencer {
+                name: "far.sequencer".into(),
+                ..(*near.sequencer).clone()
+            });
+            let far_probe = Rc::new(Output {
+                name: "far.probe".into(),
+                sequencer: far_sequencer.clone(),
+                dacs: vec![Rc::new((*near_probe.dacs[0]).clone())],
+                memory: Rc::new(Memory {
+                    name: "far.memory".into(),
+                    ..(*near_probe.memory).clone()
+                }),
+                tones: Rc::new(Tones {
+                    name: "far.tones".into(),
+                    ..(*near_probe.tones).clone()
+                }),
+                ..near_probe.as_ref().clone()
+            });
+            let far = Rc::new(Input {
+                name: "far".into(),
+                sequencer: far_sequencer,
+                adc: Rc::new((*default_input.adc).clone()),
+                tones: far_probe.tones.clone(),
+                ..(*near).clone()
+            });
+            let mut parts = Parts::default();
+            parts.insert("drive", drive.clone());
+            parts.insert("near_probe", near_probe.clone());
+            parts.insert("far_probe", far_probe.clone());
+            let inputs = if near_first {
+                [("near", near.clone()), ("far", far.clone())]
+            } else {
+                [("far", far.clone()), ("near", near.clone())]
+            };
+            for (name, input) in inputs {
+                parts.insert(name, input);
+            }
+
+            let mut lines = vec![
+                rack.lines[0].clone(),
+                Line::Probe {
+                    output: far_probe,
+                    element: 1,
+                    stages: vec![],
+                },
+                Line::Return {
+                    input: far,
+                    element: 1,
+                    stages: vec![Stage::cable(200.0, 0.0)],
+                },
+            ];
+            if near_connected {
+                lines.extend([
+                    Line::Probe {
+                        output: near_probe,
+                        element: 0,
+                        stages: vec![Stage::cable(8.0, 0.0)],
+                    },
+                    Line::Return {
+                        input: near.clone(),
+                        element: 0,
+                        stages: vec![Stage::cable(16.0, 0.0)],
+                    },
+                ]);
+            }
+            let wire = Rc::new(Wire {
+                source: near.discriminator.clone().into(),
+                ..rack.wires[0].clone()
+            });
+            let system = System::from_parts(parts, lines, vec![wire]).unwrap();
+            let configuration = system.control_system().as_dict();
+            let controllers = configuration["controllers"].as_array().unwrap();
+            let has_lines =
+                |controller: &Value, role: &str| !controller[role].as_array().unwrap().is_empty();
+            let destination = controllers
+                .iter()
+                .position(|controller| has_lines(controller, "drive_lines"))
+                .unwrap()
+                .to_string();
+            let mut feedback: Vec<_> = controllers
+                .iter()
+                .filter(|controller| has_lines(controller, "readout_lines"))
+                .map(|controller| {
+                    let local = controller["feedback_latency_cycles"].as_u64().unwrap();
+                    let peer = controller["peer_latency_cycles"][destination.as_str()]
+                        .as_u64()
+                        .unwrap_or_else(|| panic!("missing peer timing on {controller}"));
+                    (local, peer)
+                })
+                .collect();
+            feedback.sort_unstable();
+            if near_connected {
+                assert_eq!(feedback, [(112, 93), (200, 5)]);
+            } else {
+                assert_eq!(feedback, [(200, 5)]);
+            }
+            let error = system
+                .with_measured([(MeasurementPoint::Wire(0), 405.0)])
+                .unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("below the 410 ns its parts take"),
+                "{error}"
+            );
+        }
     }
 }
 

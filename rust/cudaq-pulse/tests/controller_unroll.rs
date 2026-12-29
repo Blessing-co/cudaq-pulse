@@ -3,7 +3,7 @@
 
 use std::f64::consts::PI;
 
-use cudaq_pulse::export::{UnrollError, unroll};
+use cudaq_pulse::export::{ControllerProgram, UnrollError, unroll};
 use serde_json::{Value, json};
 
 fn fixture() -> Value {
@@ -23,6 +23,37 @@ fn retained_nested_loops_and_branch_references_match_python() {
         unroll(&fixture["structured"], 35),
         Err(UnrollError::EventLimit(35))
     ));
+}
+
+#[test]
+fn fractional_loop_periods_match_python_cycle_coordinates() {
+    let cases: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../tests/parity/fixtures/controller_unroll_fractional.json"
+    ))
+    .unwrap();
+    for case in cases {
+        let mut program = fixture()["structured"].clone();
+        let outer = case["outer_delta"].as_f64().unwrap();
+        let inner = case["inner_delta"].as_f64().unwrap();
+        let loop_ = &mut program["events"][0];
+        if outer != 0.0 {
+            let original = loop_["period_cycles"].as_f64().unwrap();
+            loop_["period_cycles"] = json!(original + outer);
+        }
+        if inner != 0.0 {
+            let period = &mut loop_["body"][0]["period_cycles"];
+            *period = json!(period.as_f64().unwrap() + inner);
+        }
+        let expected = case["times"].as_array().unwrap();
+        let unrolled = unroll(&program, expected.len()).unwrap();
+        let times: Vec<_> = unrolled["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|event| json!([event["start_cycles"], event["end_cycles"]]))
+            .collect();
+        assert_eq!(&times, expected, "{outer} and {inner} cycle offsets");
+    }
 }
 
 #[test]
@@ -101,6 +132,14 @@ fn whole_cycle_sample_tables_match_python() {
         Err(UnrollError::Invalid(
             "format /1 samples at a whole multiple of the program clock"
         ))
+    ));
+    structured
+        .as_object_mut()
+        .unwrap()
+        .remove("sample_rate_ghz");
+    assert!(matches!(
+        unroll(&structured, 2),
+        Err(UnrollError::Invalid("missing sample rate"))
     ));
 }
 
@@ -219,10 +258,52 @@ fn bound_symbols_and_event_provenance_match_python() {
 
     let mut duplicate = listed.clone();
     duplicate.push(listed[0].clone());
-    structured["symbols"] = Value::Array(duplicate);
+    structured["symbols"] = Value::Array(duplicate.clone());
+    assert_eq!(unroll(&structured, 4).unwrap()["symbols"], json!(duplicate));
+    assert!(ControllerProgram::from_bytes(&serde_json::to_vec(&structured).unwrap()).is_err());
+}
+
+#[test]
+fn concrete_unroll_omits_embedded_metadata_like_python() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/fixtures/controller_unroll_symbols.json"
+    ))
+    .unwrap();
+    let mut structured = fixture["structured"].clone();
+    structured["programs"] = json!({"embedded": fixture["structured"]});
+    structured["bindings"] = json!({"embedded": {"amplitude": 0.5}});
+    assert_eq!(unroll(&structured, 4).unwrap(), fixture["flat"]);
+    assert!(matches!(
+        unroll(&structured, 3),
+        Err(UnrollError::EventLimit(3))
+    ));
+
+    structured["events"][0]["body"][0]["kind"] = json!("invoke");
     assert!(matches!(
         unroll(&structured, 4),
         Err(UnrollError::Decode(_))
+    ));
+}
+
+#[test]
+fn saved_fractional_cycles_and_opaque_metadata_match_python() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../tests/parity/fixtures/controller_unroll_consumer.json"
+    ))
+    .unwrap();
+    let flat = unroll(&fixture["structured"], 4).unwrap();
+    assert_eq!(flat, fixture["flat"]);
+    assert_eq!(unroll(&flat, 0).unwrap(), flat);
+}
+
+#[test]
+fn coupling_lines_keep_the_standalone_unroll_refusal() {
+    let mut structured = fixture()["structured"].clone();
+    structured["lines"][0]["role"] = json!("coupling");
+    structured["lines"][0]["qudits"] = json!([0, 1]);
+    assert!(matches!(
+        unroll(&structured, 36),
+        Err(UnrollError::Unsupported("broadcast or coupling lines"))
     ));
 }
 

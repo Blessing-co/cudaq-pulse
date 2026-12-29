@@ -5,8 +5,12 @@ use std::fmt;
 
 use serde_json::Value;
 
-use super::{OpClass, OpCycles, ProcessorStaticLimits, ProcessorTrafficLimits, file};
-use crate::formatting::{PythonFloat, PythonString, PythonTuple, write_python_tuple};
+use super::{FunctionCost, OpClass, OpCycles, ProcessorStaticLimits, ProcessorTrafficLimits, file};
+use crate::{
+    ClassicalFunction, Error,
+    formatting::{PythonFloat, PythonString, PythonTuple, write_python_tuple},
+    wire::{HEADER_BYTES, Part, Schema},
+};
 
 /// A link assigned to a classical processor.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -44,6 +48,45 @@ impl std::error::Error for ProcessorError {}
 #[doc = include_str!("../python_links/controller/Processor.md")]
 pub struct Processor {
     record: Value,
+}
+
+/// Resources used by one classical function on a processor outside a schedule.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StandaloneFunctionUsage {
+    /// Name of the resolved function.
+    pub function: String,
+    /// Numeric link ID in the declaration.
+    pub link: u32,
+    /// Operations stored on the processor, accounting for loop support.
+    pub op_count: u64,
+    /// Whether the processor requires the function's loops to be unrolled.
+    pub unrolled: bool,
+    /// State bytes for arguments, results, and local variables.
+    pub state_bytes: u128,
+    /// Request size, including the wire header.
+    pub request_bytes: u64,
+    /// Answer size, including the wire header.
+    pub answer_bytes: u64,
+    /// Processor cycles on the longest path.
+    pub compute_cycles: u128,
+    /// Compute time in nanoseconds when the processor has a clock override.
+    pub compute_ns: Option<f64>,
+    /// Maximum service latency in nanoseconds.
+    pub max_latency_ns: f64,
+    /// Static resource summary supplied by the frontend.
+    pub cost: FunctionCost,
+}
+
+impl StandaloneFunctionUsage {
+    /// The calls per shot are unknown for an unscheduled function.
+    pub fn calls_per_shot(&self) -> Option<usize> {
+        None
+    }
+
+    /// Compute time remaining within the latency budget, when the clock is known.
+    pub fn slack_ns(&self) -> Option<f64> {
+        Some(self.max_latency_ns - self.compute_ns?)
+    }
 }
 
 impl Processor {
@@ -108,6 +151,49 @@ impl Processor {
     #[doc = include_str!("../python_links/controller/Processor/loops.md")]
     pub fn loops(&self) -> bool {
         !self.unsupported().any(|op| op == OpClass::Loop)
+    }
+
+    /// Evaluate a resolved classical declaration and its static cost on this processor.
+    ///
+    /// Supply a cost with the same name as the declaration. The declaration gives
+    /// the fixed wire signature and numeric link ID. The result uses this
+    /// processor's operation timings and loop support, with compute time available
+    /// when the processor itself defines a clock.
+    #[doc = include_str!("../python_links/controller/Processor/usage.md")]
+    pub fn usage(
+        &self,
+        function: &ClassicalFunction,
+        cost: FunctionCost,
+    ) -> Result<StandaloneFunctionUsage, Error> {
+        if cost.name != function.name {
+            return Err(Error::UnsupportedControllerReport(
+                "the static cost name must match the classical function name",
+            ));
+        }
+        let schema = Schema::for_function(function)?;
+        let payload_bytes = |part| {
+            schema
+                .fields(part)
+                .iter()
+                .map(|field| u64::from(field.size_bytes))
+                .sum::<u64>()
+        };
+        let arguments = payload_bytes(Part::Arguments);
+        let results = payload_bytes(Part::Results);
+        let metrics = cost.evaluate(&self.cycles_per_op(), self.loops(), arguments, results)?;
+        Ok(StandaloneFunctionUsage {
+            function: function.name.clone(),
+            link: function.link,
+            op_count: metrics.operations,
+            unrolled: metrics.unrolled,
+            state_bytes: metrics.state_bytes,
+            request_bytes: HEADER_BYTES as u64 + arguments,
+            answer_bytes: HEADER_BYTES as u64 + results,
+            compute_cycles: metrics.cycles,
+            compute_ns: self.clock_ghz().map(|clock| metrics.cycles as f64 / clock),
+            max_latency_ns: function.maximum_ns,
+            cost,
+        })
     }
 
     /// Whether the processor requires statically bounded functions.

@@ -4,9 +4,28 @@
 use std::{collections::BTreeMap, rc::Rc};
 
 use cudaq_pulse::electronics::{
-    Adc, Amplifier, Attenuator, Cable, Dac, DigitalLink, Discriminator, FineDelay, Input, Line,
-    Memory, Output, QuantumElement, Reference, Sequencer, Stage, Tones, Wire,
+    Adc, Amplifier, Attenuator, Cable, Component, ComponentField, Dac, DigitalLink, Discriminator,
+    FineDelay, Input, Line, Memory, Output, Parts, QuantumElement, Reference, Sequencer, Stage,
+    Tones, Wire,
 };
+
+#[derive(Component)]
+struct AwgCore {
+    tones: Rc<Tones>,
+}
+
+#[derive(Component)]
+struct RackComponent<T: ComponentField> {
+    core: T,
+}
+
+struct ManualComponent;
+
+impl Component for ManualComponent {
+    fn parts(&self) -> Parts {
+        Parts::default()
+    }
+}
 
 #[test]
 fn electronics_display_matches_python() {
@@ -121,6 +140,12 @@ fn electronics_display_matches_python() {
         Line::connect(element.readout(), vec![amplifier.into()], read.clone()).unwrap();
     let wire = Wire::new(read.clone(), sequencer.clone(), Some(link.clone()));
     let short_wire = Wire::new(discriminator.clone(), output.clone(), None);
+    let component = AwgCore {
+        tones: tones.clone(),
+    };
+    let component_text = component.display().to_string();
+    let rack = RackComponent { core: component };
+    let manual: &dyn Component = &ManualComponent;
 
     let actual = BTreeMap::from([
         ("Reference", reference.to_string()),
@@ -148,6 +173,14 @@ fn electronics_display_matches_python() {
         ("Wire with alternative endpoints", short_wire.to_string()),
         ("Cable", cable.to_string()),
         ("Attenuator", attenuator.to_string()),
+        (
+            "Attenuator with band",
+            Attenuator {
+                band_hz: Some([1e9, 6e9]),
+                ..attenuator
+            }
+            .to_string(),
+        ),
         ("Amplifier", amplifier.to_string()),
         ("Stage", stage.to_string()),
         ("Stage with band", bounded_stage.to_string()),
@@ -162,6 +195,9 @@ fn electronics_display_matches_python() {
         ("Drive line", drive_line.to_string()),
         ("Probe line", probe_line.to_string()),
         ("Return line", return_line.to_string()),
+        ("Component", component_text),
+        ("Generic component", rack.display().to_string()),
+        ("Manual component", manual.display().to_string()),
     ]);
     let expected: BTreeMap<&str, String> = serde_json::from_str(include_str!(
         "../../../tests/parity/electronics_display.json"

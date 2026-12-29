@@ -80,7 +80,7 @@ def fallback_system(control, amplitudes):
     )
 
 
-def main():
+def fixture():
     red = DriveLine(
         [0, 1],
         broadcast=True,
@@ -127,7 +127,7 @@ def main():
         control_system=pulse.ControlSystem(controllers=[shared]),
     )
     expansion_result = pulse.compile(expand_named_drives, quantum_system=system).lower()
-    reference = {
+    return {
         "whole_drive_lines": shared.as_dict()["drive_lines"],
         "whole_durations": {
             event.qudit: event.duration_cycles
@@ -140,10 +140,9 @@ def main():
         "consistent_events": drive_events(shared_result),
         "inconsistent_system": inconsistent.as_dict(),
     }
-    Path(__file__).with_name("named_broadcast_calibration.json").write_text(
-        json.dumps(reference, indent=2) + "\n", encoding="utf-8"
-    )
 
 
 if __name__ == "__main__":
-    main()
+    Path(__file__).with_name("named_broadcast_calibration.json").write_text(
+        json.dumps(fixture(), indent=2) + "\n", encoding="utf-8"
+    )
