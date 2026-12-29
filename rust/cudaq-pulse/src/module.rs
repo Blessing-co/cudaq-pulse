@@ -32,6 +32,7 @@ pub(crate) use detail::{InstructionEvent, InstructionKind, independent_timelines
 pub(crate) use limits::TargetControllerLimits;
 pub use limits::{ControllerLimitReport, ControllerLimits};
 pub(crate) use lines::AllocatedLine;
+pub(crate) use load::load_definition;
 pub use load::{LoadOptions, LoadValue, LoadedArgument, LoadedArgumentKind, ReadOptions};
 pub use readout::{ClassicalCallTiming, ClassicalIqCall, IqInputSource, ReadoutSignal};
 pub use schedule::{
@@ -486,20 +487,24 @@ fn controller_export_input(
         quantum_system: system.as_ptr(),
         schedule: schedule.as_ptr(),
         qudits: sys::cqp_span_i64 {
+            size: mem::size_of::<sys::cqp_span_i64>(),
             data: options.qudits.as_ptr(),
-            size: options.qudits.len(),
+            count: options.qudits.len(),
         },
         drive_frequencies_hz: sys::cqp_span_f64 {
+            size: mem::size_of::<sys::cqp_span_f64>(),
             data: drive.as_ptr(),
-            size: drive.len(),
+            count: drive.len(),
         },
         readout_frequencies_hz: sys::cqp_span_f64 {
+            size: mem::size_of::<sys::cqp_span_f64>(),
             data: readout.as_ptr(),
-            size: readout.len(),
+            count: readout.len(),
         },
         readout_depletion_ns: sys::cqp_span_f64 {
+            size: mem::size_of::<sys::cqp_span_f64>(),
             data: options.readout_depletion_ns.as_ptr(),
-            size: options.readout_depletion_ns.len(),
+            count: options.readout_depletion_ns.len(),
         },
         sample: u8::from(options.sample_rate_ghz.is_some()),
         sample_rate_ghz: options.sample_rate_ghz.unwrap_or_default(),
@@ -766,6 +771,7 @@ impl Module {
                     }
                 };
                 Ok(sys::cqp_export_symbol {
+                    size: mem::size_of::<sys::cqp_export_symbol>(),
                     name: name.as_ptr(),
                     parameter: parameter.as_ptr(),
                     kind,
@@ -780,8 +786,9 @@ impl Module {
             symbolic_module: role.symbolic_module.raw.as_ptr(),
             program_id: program_id.as_ptr(),
             slot_carriers: sys::cqp_span_i64 {
+                size: mem::size_of::<sys::cqp_span_i64>(),
                 data: role.slot_carriers.as_ptr(),
-                size: role.slot_carriers.len(),
+                count: role.slot_carriers.len(),
             },
             symbols: symbols.as_ptr(),
             symbol_count: symbols.len(),
@@ -853,8 +860,9 @@ impl Module {
     /// with an in-time flag of zero or one.
     pub fn bind_classical_call(&self, index: i64, values: &[f64]) -> Result<Self, Error> {
         let values = sys::cqp_span_f64 {
+            size: mem::size_of::<sys::cqp_span_f64>(),
             data: values.as_ptr(),
-            size: values.len(),
+            count: values.len(),
         };
         let mut out = ptr::null_mut();
         // SAFETY: Both the input module and values stay live, and out is
@@ -872,8 +880,9 @@ impl Module {
         late_ns: f64,
     ) -> Result<Self, Error> {
         let values = sys::cqp_span_f64 {
+            size: mem::size_of::<sys::cqp_span_f64>(),
             data: values.as_ptr(),
-            size: values.len(),
+            count: values.len(),
         };
         let mut out = ptr::null_mut();
         // SAFETY: The input module and values stay live, and out is writable.
@@ -927,8 +936,9 @@ impl Module {
     ) -> Result<Vec<sys::cqp_cpu_first_jump>, Error> {
         let values: Vec<_> = state.iter().copied().map(Into::into).collect();
         let input = sys::cqp_span_complex_f64 {
+            size: mem::size_of::<sys::cqp_span_complex_f64>(),
             data: values.as_ptr(),
-            size: values.len(),
+            count: values.len(),
         };
         let mut raw = sys::cqp_cpu_first_jumps {
             size: mem::size_of::<sys::cqp_cpu_first_jumps>(),
@@ -939,17 +949,22 @@ impl Module {
             channels: std::ptr::null(),
             count: 0,
         };
-        crate::simulation::with_program_control_options(options, false, controls, |settings| {
-            // SAFETY: The module, settings, input and output live through the call.
-            unsafe {
-                sys::cqp_module_cpu_trajectory_first_jumps(
-                    self.raw.as_ptr(),
-                    settings,
-                    input,
-                    &mut raw,
-                )
-            }
-        })?;
+        crate::simulation::with_program_control_options(
+            options,
+            false,
+            controls,
+            &mut |settings| {
+                // SAFETY: The module, settings, input and output live through the call.
+                unsafe {
+                    sys::cqp_module_cpu_trajectory_first_jumps(
+                        self.raw.as_ptr(),
+                        settings,
+                        input,
+                        &mut raw,
+                    )
+                }
+            },
+        )?;
         let storage = Buffer(raw.storage);
         // SAFETY: The checked native result contains initialized records in storage.
         let channels =

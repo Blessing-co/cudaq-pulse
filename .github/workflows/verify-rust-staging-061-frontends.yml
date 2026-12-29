@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-name: Replay staged frontend regressions with the archived ABI 0.61
+name: Replay staging Rust checks on the installed ABI 1.0 archive
 
 on:
   push:
@@ -13,51 +13,58 @@ permissions:
 jobs:
   rust:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     concurrency:
       group: rust-abi061-frontend-followups
       queue: max
     env:
-      CANDIDATE: 620b5dc0b4159f7de4fe2c854d9efbba9735d46a
-      NATIVE_COMMIT: f44d5c1ebee32df0dbcc8c2233d3f7b3cd74c8df
-      CUDAQ_PULSE_BUILD_DIR: ${{ github.workspace }}/build/dev
+      CANDIDATE: 699db88e4b3fe7fb67cb0c06190e079a9b80b86c
+      CANDIDATE_RUST_TREE: 8eb13f98ad905cce85a6f9f5f9cf8ba0b17eb8f3
+      ARCHIVE_PRODUCT: 4c4818c8c3ed80b271ee1128135f1001a8969e84
+      ARCHIVE_WORKFLOW: 9b97dda7ba041cd12d4ec8ec017d96acb5d95173
+      ARCHIVE_RUN: '52429843140'
       CARGO_BUILD_JOBS: '4'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify the candidate and ABI 0.61 archive compatibility
+      - name: Verify the exact Rust source and the ABI 1.0 archive provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           test "$(git rev-parse HEAD^2)" = "$CANDIDATE"
           test "$(git diff --name-only "$CANDIDATE" HEAD)" = .github/workflows/verify-rust-staging-061-frontends.yml
+          test "$(git rev-parse "${CANDIDATE}:rust")" = "$CANDIDATE_RUST_TREE"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARCHIVE_RUN" --jq .head_sha)" = "$ARCHIVE_WORKFLOW"
+          test "$(git rev-parse "$ARCHIVE_WORKFLOW^2")" = "$ARCHIVE_PRODUCT"
+          git diff --exit-code "$ARCHIVE_PRODUCT" "$CANDIDATE" -- \
+            core cmake CMakeLists.txt CMakePresets.json rust/cudaq-pulse-sys \
+            ':(exclude)core/frontend' ':(exclude)core/capi/include/cudaq-pulse-c/module.h' \
+            ':(exclude)core/mlir/transforms/ScheduleAlap.cpp'
           git checkout --detach "$CANDIDATE"
-          test "$(git diff --name-only "$NATIVE_COMMIT" HEAD -- core cmake CMakeLists.txt CMakePresets.json ':(exclude)core/frontend')" = core/mlir/transforms/ScheduleAlap.cpp
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: cqp-abi-061-replay
-          path: ${{ runner.temp }}/cqp-archive
-          run-id: 52400520780
+          name: abi-1-cpu-linux-x86_64-attempt-1
+          path: ${{ runner.temp }}/stable-archive
+          run-id: ${{ env.ARCHIVE_RUN }}
           github-token: ${{ github.token }}
-      - name: Restore the archived native library and SONAME
-        id: unpack
+      - name: Restore the installed ABI 1.0 library
+        id: restore
         run: |
-          test "$(cat "$RUNNER_TEMP/cqp-archive/cqp-cabi-commit")" = "$NATIVE_COMMIT"
-          tar -xf "$RUNNER_TEMP/cqp-archive/cqp-cabi-replay.tar"
-          library=build/dev/core/capi/libcudaq_pulse_c.so
-          soname=$(readelf -d "$library" | sed -n 's/.*(SONAME).*\[\([^]]*\)\].*/\1/p')
-          test "$soname" = libcudaq_pulse_c.so.0.61
-          ln -s libcudaq_pulse_c.so "$(dirname "$library")/$soname"
-      - name: Check Rust formatting
-        working-directory: rust
-        run: cargo fmt --all --check
-      - name: Check exact candidate parity inventories
-        run: |
-          python3 tools/check-rust-parity.py --require-complete
-          python3 tools/docs-rust.py --check --strict
-      - name: Run the frontend-only linked regressions
+          prefix="$(mktemp -d "$RUNNER_TEMP/cudaq-pulse-c.XXXXXXXX")"
+          tar -xzf "$RUNNER_TEMP/stable-archive/cudaq-pulse-c-1.0.0-linux-x86_64.tar.gz" -C "$prefix"
+          readelf -d "$prefix/lib/libcudaq_pulse_c.so" | grep -E '\(SONAME\).*\[libcudaq_pulse_c\.so\.1\]'
+          echo "CUDAQ_PULSE_C_DIR=$prefix" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$prefix/lib" >> "$GITHUB_ENV"
+      - name: Match strict Rust formatting and Clippy in CI
         working-directory: rust
         run: |
-          cargo test --locked -p cudaq-pulse --no-fail-fast \
-            --test kernel_signature --test backend_registry --test units --test unit_warnings \
-            --test quantum_system_display --test doctor --test system_corpus --test timeline
+          cargo fmt --all --check
+          cargo clippy --locked --all-targets -- -D warnings
+      - name: Run the linked calibration and timeline regressions
+        if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
+        working-directory: rust
+        run: |
+          cargo test --locked --no-fail-fast -p cudaq-pulse --features linked-backends \
+            --test system_corpus --test timeline

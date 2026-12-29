@@ -12,6 +12,10 @@ use super::{
 };
 use crate::{Error, Time, system::ControllerConfiguration};
 
+pub(super) fn order_drive_diagnostics(violations: &mut [(usize, String)]) {
+    violations.sort_by_key(|(line, _)| *line);
+}
+
 pub(super) fn diagnostic_line(message: &str) -> Result<usize, Error> {
     // Both ABI checks name the logical line before the drive's start.
     let line = message
@@ -176,6 +180,7 @@ impl ControllerSlew {
             .iter()
             .zip(&names)
             .map(|(line, name)| sys::cqp_drive_slew_line {
+                size: mem::size_of::<sys::cqp_drive_slew_line>(),
                 qudit: line.qudit,
                 place: line.place,
                 output: line.output,
@@ -235,6 +240,7 @@ impl ControllerFrequencyOffset {
             .iter()
             .zip(&names)
             .map(|(line, name)| sys::cqp_drive_frequency_offset_line {
+                size: mem::size_of::<sys::cqp_drive_frequency_offset_line>(),
                 qudit: line.qudit,
                 place: line.place,
                 max_frequency_offset_hz: line.maximum,
@@ -247,8 +253,9 @@ impl ControllerFrequencyOffset {
             size: mem::size_of::<sys::cqp_drive_frequency_offset_limits>(),
             max_frequency_offset_hz: self.0.maximum,
             reference_hz_by_qudit: sys::cqp_span_f64 {
+                size: mem::size_of::<sys::cqp_span_f64>(),
                 data: references_hz.as_ptr(),
-                size: references_hz.len(),
+                count: references_hz.len(),
             },
             lines: lines.as_ptr(),
             line_count: lines.len(),
@@ -292,7 +299,7 @@ impl Module {
             unresolved.extend(report.unresolved);
             needs_summary |= report.needs_summary;
         }
-        violations.sort_by_key(|(line, _)| *line);
+        order_drive_diagnostics(&mut violations);
         Ok(ControllerLimitReport {
             violation_count: violations.len() as u64,
             violations: violations.into_iter().map(|(_, message)| message).collect(),

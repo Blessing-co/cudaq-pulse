@@ -448,7 +448,7 @@ fn slots_by_handle(placed: &[Placed], count: usize, separate: bool) -> BTreeMap<
         span.2.retain(|branch, arm| p.arms.get(branch) == Some(arm));
     }
     let mut spans = spans.into_iter().collect::<Vec<_>>();
-    spans.sort_by_key(|(handle, (start, _, _))| (*start, *handle));
+    spans.sort_unstable_by_key(|(handle, (start, _, _))| (*start, *handle));
     let mut busy = Vec::<(i64, usize, Arms)>::new();
     let mut chosen = BTreeMap::new();
     for (handle, (start, end, arms)) in spans {
@@ -523,7 +523,7 @@ fn slots_by_event(
     let mut previous = BTreeMap::new();
     let mut pending = BTreeMap::<usize, Vec<usize>>::new();
     let mut events = placed.iter().collect::<Vec<_>>();
-    events.sort_by_key(|p| (p.start, p.order));
+    events.sort_unstable_by_key(|p| (p.start, p.order));
     for event in events {
         if let Some(&slot) = given.get(&event.order) {
             previous.insert(event.handle, slot);

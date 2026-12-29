@@ -101,6 +101,17 @@ struct TimedLinePeriod {
 }
 
 impl TimedRepeat {
+    /// Collect nonempty ranges in event order, with outer ranges first.
+    /// Equal ranges retain their input order.
+    pub(in crate::module) fn nonempty_in_nesting_order(repeats: &[Self]) -> Vec<&Self> {
+        let mut ordered: Vec<_> = repeats
+            .iter()
+            .filter(|repeat| !repeat.range.is_empty())
+            .collect();
+        ordered.sort_by_key(|repeat| (repeat.range.start, Reverse(repeat.range.end)));
+        ordered
+    }
+
     pub(in crate::module) fn period_on(&self, line: usize) -> i64 {
         self.period_cycles.unwrap_or_else(|| {
             self.line_periods
@@ -204,7 +215,7 @@ fn copy_timed_detail(
         (
             storage.table_strings(raw.strings, OPERATION)?,
             storage.column(raw.lines, raw.line_count, OPERATION)?,
-            storage.column(raw.integers.data, raw.integers.size, OPERATION)?,
+            storage.column(raw.integers.data, raw.integers.count, OPERATION)?,
             storage.column(raw.condition_rows, raw.condition_count, OPERATION)?,
             storage.column(raw.timed_repeats, raw.timed_repeat_count, OPERATION)?,
             storage.column(
@@ -422,11 +433,7 @@ fn copy_repeats(
 fn validate_nesting(repeats: &[TimedRepeat]) -> Result<(), Error> {
     // The walker reports rows in completion order. Check containment in
     // event order while retaining completion order in the returned records.
-    let mut ordered: Vec<_> = repeats
-        .iter()
-        .filter(|repeat| !repeat.range.is_empty())
-        .collect();
-    ordered.sort_by_key(|repeat| (repeat.range.start, Reverse(repeat.range.end)));
+    let ordered = TimedRepeat::nonempty_in_nesting_order(repeats);
     let mut ends = Vec::new();
     for repeat in ordered {
         while ends.last().is_some_and(|&end| end <= repeat.range.start) {

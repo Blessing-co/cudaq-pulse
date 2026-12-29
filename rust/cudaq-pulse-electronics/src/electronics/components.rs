@@ -78,7 +78,7 @@ parts!(
 );
 
 impl Part {
-    fn children(&self, mut visit: impl FnMut(&str, Part, bool)) {
+    fn children(&self, visit: &mut dyn FnMut(&str, Part, bool)) {
         match self {
             Self::Output(output) => {
                 visit("sequencer", output.sequencer.clone().into(), true);
@@ -123,7 +123,7 @@ impl Part {
 
     fn owned_paths(&self, path: &str, found: &mut BTreeMap<String, Part>) {
         found.insert(path.to_owned(), self.clone());
-        self.children(|name, part, owned| {
+        self.children(&mut |name, part, owned| {
             if owned {
                 part.owned_paths(&format!("{path}.{name}"), found);
             }
@@ -228,7 +228,7 @@ impl Parts {
                 return;
             }
             parts.push((path.clone(), item.clone()));
-            item.children(|name, part, owned| {
+            item.children(&mut |name, part, owned| {
                 if owned {
                     visit(format!("{path}.{name}"), &part, seen, parts);
                 }
@@ -543,7 +543,7 @@ impl CopyParts {
                 continue;
             }
             let mut dangling = None;
-            user.children(|field, item, _| {
+            user.children(&mut |field, item, _| {
                 if dangling.is_none()
                     && !self.dropped.contains_key(&address)
                     && let Some(path) = self.missing.get(&item.address())

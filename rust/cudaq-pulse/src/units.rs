@@ -5,6 +5,7 @@
 
 use std::{borrow::Cow, cmp::Ordering, f64::consts::PI, fmt, ops::Neg};
 
+pub(crate) use cudaq_pulse_electronics::timing::limit_denominator;
 use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::{FromPrimitive, Signed, ToPrimitive, Zero};
@@ -340,34 +341,6 @@ impl Neg for Time {
                 Self::from_exact(-Self(value).ratio().into_owned()).expect("negation is finite")
             }
         }
-    }
-}
-
-/// Closest rational with at most `bound` in its denominator, for positive clocks and periods.
-pub(crate) fn limit_denominator(value: BigRational, bound: u64) -> BigRational {
-    let max = BigInt::from(bound);
-    let (mut a, mut b, mut c, mut d) = (0.into(), 1.into(), 1.into(), 0.into());
-    let (mut n, mut den) = (value.numer().clone(), value.denom().clone());
-    loop {
-        let term = &n / &den;
-        let next_den = &b + &term * &d;
-        if next_den > max {
-            let k = (&max - &b) / &d;
-            let first = BigRational::new(&a + &k * &c, &b + &k * &d);
-            let second = BigRational::new(c, d);
-            break if (&second - &value).abs() <= (&first - &value).abs() {
-                second
-            } else {
-                first
-            };
-        }
-        (a, c) = (c.clone(), &a + &term * &c);
-        (b, d) = (d, next_den);
-        let remainder = n - &term * &den;
-        if remainder.is_zero() {
-            break BigRational::new(c, d);
-        }
-        (n, den) = (den, remainder);
     }
 }
 

@@ -52,7 +52,7 @@ pub use cat::pump_fill;
 pub use cat::{CatBuffer, CatModel, two_photon_exchange};
 pub use controls::{BackendReference, ControlSystem, ControllerConfiguration};
 pub use crosstalk::{ReadoutChi, ReadoutCrosstalk};
-use dressing::{BareQudit, Exchange, Spectrum};
+use dressing::{Exchange, Spectrum, bare_qudit};
 pub use dressing::{Frequency, ModelKind};
 pub use factories::{LatticeTopology, atom_array, cat_chain, transmon_lattice};
 pub use file_diagnostics::{FileDiagnostics, LocatedProblem};
@@ -84,34 +84,8 @@ const CALIBRATION_FORMAT: &str = "cudaq-pulse.system/2";
 const BACKEND_FORMAT: &str = "cudaq-pulse.system/3";
 const PROCESS_SYSTEM_ENV: &str = "CUDAQ_PULSE_QUANTUM_SYSTEM";
 
-/// The reason a quantum system entry was rejected.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ProblemKind {
-    /// The entry fails system validation.
-    Invalid,
-    /// The entry uses a feature outside the Rust reader's supported set.
-    Unsupported,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-#[doc = include_str!("python_links/system/Problem.md")]
-pub struct Problem {
-    /// Location of the entry in the system document.
-    #[doc = include_str!("python_links/system/Problem/path.md")]
-    pub path: String,
-    /// Category of the validation failure.
-    pub kind: ProblemKind,
-    /// Explanation of the problem at this path.
-    #[doc = include_str!("python_links/system/Problem/message.md")]
-    pub message: String,
-    /// The rejected JSON value, when available. An explicit JSON `null`
-    /// is distinct from a diagnostic with no value.
-    #[doc = include_str!("python_links/system/Problem/value.md")]
-    pub value: Option<Value>,
-    /// A suggested correction, when one is available.
-    #[doc = include_str!("python_links/system/Problem/fix.md")]
-    pub fix: Option<String>,
-}
+#[doc(inline)]
+pub use cudaq_pulse_codec::system::{Problem, ProblemKind};
 
 /// An error loading or validating a system or deriving its compile target.
 #[derive(Debug)]
@@ -2040,16 +2014,7 @@ fn prepare_spectrum<'a>(
 ) -> Result<Spectrum, dressing::SpectrumError> {
     let bare = qudits
         .iter()
-        .map(|(&index, qudit)| {
-            (
-                index,
-                BareQudit {
-                    frequency: qudit.frequency,
-                    anharmonicity_hz: qudit.anharmonicity_hz,
-                    levels: model.levels_of(index),
-                },
-            )
-        })
+        .map(|(&index, qudit)| (index, bare_qudit(qudit, model.levels_of(index))))
         .collect();
     let exchanges = couplings
         .into_iter()
@@ -2066,7 +2031,7 @@ fn prepare_spectrum<'a>(
         })
         .collect();
     Spectrum::new(
-        model.kind.unwrap_or(ModelKind::Generic),
+        model.kind.unwrap_or(ModelKind::Generic).spectral_ladder(),
         bare,
         exchanges,
         dress,

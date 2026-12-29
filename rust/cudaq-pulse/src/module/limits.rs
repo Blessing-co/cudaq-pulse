@@ -20,7 +20,7 @@ mod coupling;
 mod drive;
 mod shared;
 use coupling::CouplingVoltage;
-use drive::{ControllerFrequencyOffset, ControllerSlew, diagnostic_line};
+use drive::{ControllerFrequencyOffset, ControllerSlew, diagnostic_line, order_drive_diagnostics};
 use shared::SharedOutputs;
 
 /// Limits of a controller, in program cycles unless otherwise specified.
@@ -408,6 +408,7 @@ impl TargetControllerLimits {
                 .iter()
                 .filter(|&(_, &owner)| !single && owner == index)
                 .map(|(&(readout, qudit), _)| sys::cqp_pulse_memory_line {
+                    size: mem::size_of::<sys::cqp_pulse_memory_line>(),
                     qudit,
                     readout: u8::from(readout),
                 })
@@ -455,7 +456,7 @@ impl TargetControllerLimits {
                 drive_violations.push((diagnostic_line(&message)?, prefix(message)));
             }
         }
-        drive_violations.sort_by_key(|(line, _)| *line);
+        order_drive_diagnostics(&mut drive_violations);
         violations.extend(drive_violations.into_iter().map(|(_, message)| message));
         if let Some(coupling) = &self.coupling_voltage {
             violations.extend(coupling.check(module)?.violations);
@@ -519,7 +520,11 @@ impl TargetControllerLimits {
 fn detector_values(entries: &[(i64, i64)]) -> Vec<sys::cqp_qudit_limit> {
     entries
         .iter()
-        .map(|&(qudit, value)| sys::cqp_qudit_limit { qudit, value })
+        .map(|&(qudit, value)| sys::cqp_qudit_limit {
+            size: mem::size_of::<sys::cqp_qudit_limit>(),
+            qudit,
+            value,
+        })
         .collect()
 }
 

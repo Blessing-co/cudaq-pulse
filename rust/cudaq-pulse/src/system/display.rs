@@ -7,8 +7,8 @@ use serde_json::Value;
 
 use super::{
     Amplifier, Calibration, Coupling, DispersiveReadout, Drive, Frequency, MeasurementCalibration,
-    ModelKind, PhysicalQudit, Problem, QuantumSystem, QuditHandle, ReadoutChi, ReadoutCrosstalk,
-    Register, ResidualZZ, SystemModel,
+    ModelKind, PhysicalQudit, QuantumSystem, QuditHandle, ReadoutChi, ReadoutCrosstalk, Register,
+    ResidualZZ, SystemModel,
 };
 use crate::formatting::{PythonFloat, PythonOption, PythonString, PythonTuple};
 
@@ -168,19 +168,6 @@ fn write_json(f: &mut fmt::Formatter<'_>, value: &Value) -> fmt::Result {
             f.write_str("]")
         }
         Value::Object(entries) => write_dictionary(f, entries, false),
-    }
-}
-
-impl Display for Problem {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if !self.path.is_empty() {
-            write!(f, "{}: ", self.path)?;
-        }
-        f.write_str(&self.message)?;
-        if let Some(fix) = self.fix.as_deref().filter(|fix| !fix.is_empty()) {
-            write!(f, "; {fix}")?;
-        }
-        Ok(())
     }
 }
 

@@ -10,7 +10,7 @@ const WARNING_TOLERANCE_HZ: f64 = 1.0;
 /// Fit the frequencies of the retained register to its whole-system
 /// single-excitation spectrum, while retaining its internal exchange. An
 /// inexact fit reports the dominant modes and largest residual in hertz.
-pub(crate) fn project_layout_frequencies(
+pub fn project_layout_frequencies(
     frequencies: &mut [f64],
     dressed: &[f64],
     exchange: &[IndexedExchange],
@@ -20,7 +20,7 @@ pub(crate) fn project_layout_frequencies(
         return Ok(None);
     }
     let mut targets = dressed.to_vec();
-    targets.sort_by(f64::total_cmp);
+    targets.sort_unstable_by(f64::total_cmp);
     let mut current = single_excitation_fit(frequencies, &targets, exchange)?;
     let mut damping = 1e-9;
     for _ in 0..200 {
@@ -125,7 +125,7 @@ fn single_excitation_fit(
 
 /// Adjust the retained anharmonicities to keep the marked whole-system
 /// second-level energies, with the already fitted single-excitation frames.
-pub(crate) fn project_layout_anharmonicities(
+pub fn project_layout_anharmonicities(
     frequencies: &[f64],
     anharmonicities: &mut [f64],
     levels: &[usize],
@@ -187,7 +187,7 @@ pub(crate) fn project_layout_anharmonicities(
     Ok(())
 }
 
-pub(crate) fn dressed_second_level(
+pub fn dressed_second_level(
     mode: usize,
     frequencies: &[f64],
     anharmonicities: &[f64],

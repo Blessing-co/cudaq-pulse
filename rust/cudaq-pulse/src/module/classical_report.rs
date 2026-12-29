@@ -30,8 +30,9 @@ impl Module {
         let mut raw: sys::cqp_classical_report = unsafe { mem::zeroed() };
         raw.size = mem::size_of::<sys::cqp_classical_report>();
         let depletion = sys::cqp_span_f64 {
+            size: mem::size_of::<sys::cqp_span_f64>(),
             data: depletion.as_ptr(),
-            size: depletion.len(),
+            count: depletion.len(),
         };
         // SAFETY: The module and depletion slice are live, and raw is writable.
         let status =
@@ -43,7 +44,7 @@ impl Module {
             (
                 storage.table_strings(raw.strings, REPORT)?,
                 storage.column(raw.calls, raw.count, REPORT)?,
-                storage.column(raw.iterations.data, raw.iterations.size, REPORT)?,
+                storage.column(raw.iterations.data, raw.iterations.count, REPORT)?,
             )
         };
         calls

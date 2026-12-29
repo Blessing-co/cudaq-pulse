@@ -9,7 +9,7 @@ use std::{
 use serde_json::Number;
 
 /// An f64 printed with Python's decimal digits and exponent notation.
-pub(crate) struct PythonFloat(pub f64);
+pub struct PythonFloat(pub f64);
 
 impl fmt::Display for PythonFloat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -19,7 +19,7 @@ impl fmt::Display for PythonFloat {
     }
 }
 
-pub(crate) fn write_python_float(value: f64, out: &mut String) {
+pub fn write_python_float(value: f64, out: &mut String) {
     if value.is_nan() {
         out.push_str("nan");
         return;
@@ -77,7 +77,7 @@ pub(crate) fn write_python_float(value: f64, out: &mut String) {
 }
 
 /// A float printed with Python's `g` format, defaulting to six significant digits.
-pub(crate) struct PythonGeneral(pub f64);
+pub struct PythonGeneral(pub f64);
 
 impl fmt::Display for PythonGeneral {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -110,7 +110,7 @@ impl fmt::Display for PythonGeneral {
 }
 
 /// Sequence formatting with the Python tuple delimiters and singleton comma.
-pub(crate) struct PythonTuple<'a, T>(pub &'a [T]);
+pub struct PythonTuple<'a, T>(pub &'a [T]);
 
 impl<T: fmt::Display> fmt::Display for PythonTuple<'_, T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -118,7 +118,7 @@ impl<T: fmt::Display> fmt::Display for PythonTuple<'_, T> {
     }
 }
 
-pub(crate) fn write_python_tuple(
+pub fn write_python_tuple(
     f: &mut fmt::Formatter<'_>,
     entries: impl ExactSizeIterator<Item = impl fmt::Display>,
 ) -> fmt::Result {
@@ -138,12 +138,12 @@ pub(crate) fn write_python_tuple(
 
 /// Write keyword arguments while omitting fields at their defaults.
 #[derive(Default)]
-pub(crate) struct PythonArguments {
+pub struct PythonArguments {
     has_arguments: bool,
 }
 
 impl PythonArguments {
-    pub(crate) fn write(
+    pub fn write(
         &mut self,
         f: &mut fmt::Formatter<'_>,
         name: &str,
@@ -152,7 +152,7 @@ impl PythonArguments {
         self.write_with(f, name, |f| value.fmt(f))
     }
 
-    pub(crate) fn write_with(
+    pub fn write_with(
         &mut self,
         f: &mut fmt::Formatter<'_>,
         name: &str,
@@ -168,7 +168,7 @@ impl PythonArguments {
 }
 
 /// An optional value using Python's spelling for the missing case.
-pub(crate) struct PythonOption<T>(pub Option<T>);
+pub struct PythonOption<T>(pub Option<T>);
 
 impl<T: fmt::Display> fmt::Display for PythonOption<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -180,7 +180,7 @@ impl<T: fmt::Display> fmt::Display for PythonOption<T> {
 }
 
 /// A string written with Python repr quoting and character escapes.
-pub(crate) struct PythonString<'a>(pub &'a str);
+pub struct PythonString<'a>(pub &'a str);
 
 impl fmt::Display for PythonString<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -237,7 +237,7 @@ fn printable(character: char) -> bool {
 }
 
 /// Choose the highest-scoring spelling above Python's default cutoff.
-pub(crate) fn closest<'a>(name: &str, known: &[&'a str]) -> Option<&'a str> {
+pub fn closest<'a>(name: &str, known: &[&'a str]) -> Option<&'a str> {
     let needle: Vec<_> = name.chars().collect();
     let mut positions: HashMap<_, Vec<_>> = HashMap::new();
     for (index, &ch) in needle.iter().enumerate() {

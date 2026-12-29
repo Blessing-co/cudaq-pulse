@@ -1035,8 +1035,7 @@ fn missing_measurement_labels_are_reported_before_calibration_math() {
         for error in [
             calibration
                 .pair(pair, None)
-                .err()
-                .expect("missing calibrated pair"),
+                .expect_err("missing calibrated pair"),
             calibration.charge_coupling_hz(pair).unwrap_err(),
             calibration.exchange_hz(pair, None, None).unwrap_err(),
             calibration.idle_zz_hz(pair).unwrap_err(),
