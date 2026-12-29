@@ -1,0 +1,876 @@
+{
+  "sdk_version": "0.1.dev1",
+  "catalog": {
+    "surface17-pair": {
+      "source": "examples/transmon/transmon_surface17_evolve_gpu.py",
+      "line": 35,
+      "modality": "transmon",
+      "capture": "gpu"
+    },
+    "surface17-stabilizer": {
+      "source": "docs/tutorials/scripts/simulation_size-transmons.py",
+      "line": 33,
+      "modality": "transmon",
+      "capture": "gpu"
+    },
+    "eight-qubit-ladder": {
+      "source": "tests/runtime/test_8qubit_gpu.py",
+      "line": 74,
+      "modality": "transmon",
+      "capture": "gpu"
+    },
+    "pulse-trains-fused": {
+      "source": "tests/runtime/test_concurrent_runs_gpu.py",
+      "line": 47,
+      "modality": "transmon",
+      "capture": "gpu"
+    },
+    "pulse-trains-dense": {
+      "source": "tests/runtime/test_concurrent_runs_gpu.py",
+      "line": 47,
+      "modality": "transmon",
+      "capture": "gpu"
+    },
+    "batched-readout": {
+      "source": "tests/runtime/test_batched_branches_gpu.py",
+      "line": 45,
+      "modality": "transmon",
+      "capture": "gpu"
+    },
+    "cat-modeled-pump": {
+      "source": "examples/cat/stabilized_cat.py",
+      "line": 70,
+      "dims": [
+        16,
+        4
+      ],
+      "description": "Two-photon pump and buffer drive for 1 \u00b5s with the buffer modeled.",
+      "solver": "CPU dense, mapped coupling lines",
+      "capture": "cpu"
+    },
+    "cat-dispersive-ramsey": {
+      "source": "examples/cat/dispersive_shift.py",
+      "line": 116,
+      "dims": [
+        5,
+        12
+      ],
+      "description": "500 ns storage Ramsey with a coupled five-level transmon in its ground state.",
+      "solver": "CPU dense, exchange-coupled oscillators",
+      "capture": "cpu"
+    },
+    "neutral-blockade": {
+      "source": "examples/neutral_atom/van_der_waals_blockade.py",
+      "line": 102,
+      "dims": [
+        2,
+        2
+      ],
+      "description": "Collective \u03c0 pulse on two Rydberg atoms 5 \u00b5m apart under a global laser.",
+      "solver": "CPU dense, neutral-atom van der Waals interaction",
+      "capture": "cpu"
+    },
+    "transmon-flux-cz": {
+      "source": "examples/transmon/transmon_surface17_flux_cz.py",
+      "line": 239,
+      "dims": [
+        3,
+        3
+      ],
+      "description": "Surface-17 X2\u2013D4 net-zero flux CZ from the |++\u27e9 conditional-phase probe.",
+      "solver": "CPU dense, mapped coupling lines",
+      "capture": "cpu"
+    },
+    "transmon-repetition-syndrome": {
+      "source": "docs/tutorials/scripts/realtime_decoding.py",
+      "line": 182,
+      "dims": [
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "description": "Five-transmon repetition round with a middle data flip and a local lookup decoder.",
+      "solver": "CPU dense, measurement and decoder latency branches",
+      "capture": "cpu"
+    },
+    "cat-buffer-eliminated": {
+      "source": "docs/tutorials/scripts/simulation_size-cat-qubits.py",
+      "line": 89,
+      "modality": "cat",
+      "capture": "source only",
+      "description": "CPU effective buffer-loss model; uses a separate solver."
+    },
+    "cat-chain-trajectories": {
+      "source": "docs/targets/cat_qubits/cat_chain.rst",
+      "line": 240,
+      "modality": "cat",
+      "capture": "source only",
+      "description": "Modeled buffers can use CPU quantum trajectories above the dense cutoff."
+    },
+    "neutral-array": {
+      "source": "docs/tutorials/scripts/several_qubits-neutral-atoms.py",
+      "line": 193,
+      "modality": "neutral atom",
+      "capture": "source only",
+      "description": "Rydberg blockade and interaction sweeps on the neutral-atom CPU model."
+    },
+    "cpu-register-scaling": {
+      "source": "benchmarks/simulation/simulate_scaling.py",
+      "line": 4,
+      "modality": "transmon",
+      "capture": "source only",
+      "description": "CPU timing driver for register size, levels, drive rounds, and shots."
+    },
+    "cpu-sweep-batching": {
+      "source": "benchmarks/simulation/sweep_batching.py",
+      "line": 4,
+      "modality": "transmon",
+      "capture": "source only",
+      "description": "CPU timing driver for Rabi and Ramsey sweeps."
+    },
+    "surface17-full-cycle": {
+      "source": "examples/transmon/transmon_surface17_surface_code_cycle.py",
+      "line": 4,
+      "modality": "transmon",
+      "capture": "source only",
+      "description": "Compiler and scheduling workload for the full chip, with idle CZ slots."
+    },
+    "qec-scaling": {
+      "source": "benchmarks/simulation/qec_scaling.py",
+      "line": 4,
+      "modality": "transmon",
+      "capture": "source only",
+      "description": "Surface-code and gross-code compiler timing workload."
+    },
+    "gpu-decoder": {
+      "source": "examples/27_realtime_decoding.py",
+      "line": 221,
+      "modality": "transmon",
+      "capture": "source only",
+      "description": "CPU pulse simulation and a separately accelerated CUDA-Q QEC decoder."
+    }
+  },
+  "captures": {
+    "surface17-pair": [
+      {
+        "mode_extents": [
+          3,
+          3
+        ],
+        "start_ns": 0.0,
+        "end_ns": 40.02,
+        "step_count": 2001,
+        "integrator": "rk4",
+        "state": {
+          "representation": "density matrix",
+          "shape": [
+            9,
+            9
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 1,
+          "bytes": 1296,
+          "origin": "SDK initial state"
+        },
+        "hamiltonian_terms": 10,
+        "collapse_terms": 6,
+        "operator_lowering": "fused",
+        "runtime_calls": 88
+      }
+    ],
+    "surface17-stabilizer": [
+      {
+        "mode_extents": [
+          3,
+          3,
+          3,
+          3,
+          3
+        ],
+        "start_ns": 0.0,
+        "end_ns": 672.0,
+        "step_count": 33600,
+        "integrator": "rk4",
+        "state": {
+          "representation": "density matrix",
+          "shape": [
+            243,
+            243
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 1,
+          "bytes": 944784,
+          "origin": "SDK initial state"
+        },
+        "hamiltonian_terms": 33,
+        "collapse_terms": 13,
+        "operator_lowering": "fused",
+        "runtime_calls": 256
+      }
+    ],
+    "eight-qubit-ladder": [
+      {
+        "mode_extents": [
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2
+        ],
+        "start_ns": 0.0,
+        "end_ns": 20.0,
+        "step_count": 200,
+        "integrator": "rk4",
+        "state": {
+          "representation": "state vector",
+          "shape": [
+            256
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 1,
+          "bytes": 4096,
+          "origin": "SDK initial state"
+        },
+        "hamiltonian_terms": 42,
+        "collapse_terms": 0,
+        "operator_lowering": "fused",
+        "runtime_calls": 344
+      }
+    ],
+    "pulse-trains-fused": [
+      {
+        "mode_extents": [
+          3
+        ],
+        "start_ns": 0.0,
+        "end_ns": 320.0,
+        "step_count": 6400,
+        "integrator": "rk4",
+        "state": {
+          "representation": "state vector",
+          "shape": [
+            3
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 1,
+          "bytes": 48,
+          "origin": "SDK initial state"
+        },
+        "hamiltonian_terms": 321,
+        "collapse_terms": 0,
+        "operator_lowering": "fused",
+        "runtime_calls": 30
+      },
+      {
+        "mode_extents": [
+          3
+        ],
+        "start_ns": 0.0,
+        "end_ns": 320.0,
+        "step_count": 6400,
+        "integrator": "rk4",
+        "state": {
+          "representation": "state vector",
+          "shape": [
+            3
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 1,
+          "bytes": 48,
+          "origin": "SDK initial state"
+        },
+        "hamiltonian_terms": 321,
+        "collapse_terms": 0,
+        "operator_lowering": "fused",
+        "runtime_calls": 30
+      },
+      {
+        "mode_extents": [
+          3
+        ],
+        "start_ns": 0.0,
+        "end_ns": 320.0,
+        "step_count": 6400,
+        "integrator": "rk4",
+        "state": {
+          "representation": "state vector",
+          "shape": [
+            3
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 1,
+          "bytes": 48,
+          "origin": "SDK initial state"
+        },
+        "hamiltonian_terms": 321,
+        "collapse_terms": 0,
+        "operator_lowering": "fused",
+        "runtime_calls": 30
+      },
+      {
+        "mode_extents": [
+          3
+        ],
+        "start_ns": 0.0,
+        "end_ns": 320.0,
+        "step_count": 6400,
+        "integrator": "rk4",
+        "state": {
+          "representation": "state vector",
+          "shape": [
+            3
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 1,
+          "bytes": 48,
+          "origin": "SDK initial state"
+        },
+        "hamiltonian_terms": 321,
+        "collapse_terms": 0,
+        "operator_lowering": "fused",
+        "runtime_calls": 30
+      },
+      {
+        "mode_extents": [
+          3
+        ],
+        "start_ns": 0.0,
+        "end_ns": 320.0,
+        "step_count": 6400,
+        "integrator": "rk4",
+        "state": {
+          "representation": "state vector",
+          "shape": [
+            3
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 1,
+          "bytes": 48,
+          "origin": "SDK initial state"
+        },
+        "hamiltonian_terms": 321,
+        "collapse_terms": 0,
+        "operator_lowering": "fused",
+        "runtime_calls": 30
+      },
+      {
+        "mode_extents": [
+          3
+        ],
+        "start_ns": 0.0,
+        "end_ns": 320.0,
+        "step_count": 6400,
+        "integrator": "rk4",
+        "state": {
+          "representation": "state vector",
+          "shape": [
+            3
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 1,
+          "bytes": 48,
+          "origin": "SDK initial state"
+        },
+        "hamiltonian_terms": 321,
+        "collapse_terms": 0,
+        "operator_lowering": "fused",
+        "runtime_calls": 30
+      },
+      {
+        "mode_extents": [
+          3
+        ],
+        "start_ns": 0.0,
+        "end_ns": 320.0,
+        "step_count": 6400,
+        "integrator": "rk4",
+        "state": {
+          "representation": "state vector",
+          "shape": [
+            3
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 1,
+          "bytes": 48,
+          "origin": "SDK initial state"
+        },
+        "hamiltonian_terms": 321,
+        "collapse_terms": 0,
+        "operator_lowering": "fused",
+        "runtime_calls": 30
+      },
+      {
+        "mode_extents": [
+          3
+        ],
+        "start_ns": 0.0,
+        "end_ns": 320.0,
+        "step_count": 6400,
+        "integrator": "rk4",
+        "state": {
+          "representation": "state vector",
+          "shape": [
+            3
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 1,
+          "bytes": 48,
+          "origin": "SDK initial state"
+        },
+        "hamiltonian_terms": 321,
+        "collapse_terms": 0,
+        "operator_lowering": "fused",
+        "runtime_calls": 30
+      }
+    ],
+    "pulse-trains-dense": [
+      {
+        "mode_extents": [
+          3
+        ],
+        "start_ns": 0.0,
+        "end_ns": 320.0,
+        "step_count": 6400,
+        "integrator": "rk4",
+        "state": {
+          "representation": "state vector",
+          "shape": [
+            3
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 1,
+          "bytes": 48,
+          "origin": "SDK initial state"
+        },
+        "hamiltonian_terms": 321,
+        "collapse_terms": 0,
+        "operator_lowering": "dense",
+        "runtime_calls": 1938
+      },
+      {
+        "mode_extents": [
+          3
+        ],
+        "start_ns": 0.0,
+        "end_ns": 320.0,
+        "step_count": 6400,
+        "integrator": "rk4",
+        "state": {
+          "representation": "state vector",
+          "shape": [
+            3
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 1,
+          "bytes": 48,
+          "origin": "SDK initial state"
+        },
+        "hamiltonian_terms": 321,
+        "collapse_terms": 0,
+        "operator_lowering": "dense",
+        "runtime_calls": 1938
+      },
+      {
+        "mode_extents": [
+          3
+        ],
+        "start_ns": 0.0,
+        "end_ns": 320.0,
+        "step_count": 6400,
+        "integrator": "rk4",
+        "state": {
+          "representation": "state vector",
+          "shape": [
+            3
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 1,
+          "bytes": 48,
+          "origin": "SDK initial state"
+        },
+        "hamiltonian_terms": 321,
+        "collapse_terms": 0,
+        "operator_lowering": "dense",
+        "runtime_calls": 1938
+      },
+      {
+        "mode_extents": [
+          3
+        ],
+        "start_ns": 0.0,
+        "end_ns": 320.0,
+        "step_count": 6400,
+        "integrator": "rk4",
+        "state": {
+          "representation": "state vector",
+          "shape": [
+            3
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 1,
+          "bytes": 48,
+          "origin": "SDK initial state"
+        },
+        "hamiltonian_terms": 321,
+        "collapse_terms": 0,
+        "operator_lowering": "dense",
+        "runtime_calls": 1938
+      },
+      {
+        "mode_extents": [
+          3
+        ],
+        "start_ns": 0.0,
+        "end_ns": 320.0,
+        "step_count": 6400,
+        "integrator": "rk4",
+        "state": {
+          "representation": "state vector",
+          "shape": [
+            3
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 1,
+          "bytes": 48,
+          "origin": "SDK initial state"
+        },
+        "hamiltonian_terms": 321,
+        "collapse_terms": 0,
+        "operator_lowering": "dense",
+        "runtime_calls": 1938
+      },
+      {
+        "mode_extents": [
+          3
+        ],
+        "start_ns": 0.0,
+        "end_ns": 320.0,
+        "step_count": 6400,
+        "integrator": "rk4",
+        "state": {
+          "representation": "state vector",
+          "shape": [
+            3
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 1,
+          "bytes": 48,
+          "origin": "SDK initial state"
+        },
+        "hamiltonian_terms": 321,
+        "collapse_terms": 0,
+        "operator_lowering": "dense",
+        "runtime_calls": 1938
+      },
+      {
+        "mode_extents": [
+          3
+        ],
+        "start_ns": 0.0,
+        "end_ns": 320.0,
+        "step_count": 6400,
+        "integrator": "rk4",
+        "state": {
+          "representation": "state vector",
+          "shape": [
+            3
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 1,
+          "bytes": 48,
+          "origin": "SDK initial state"
+        },
+        "hamiltonian_terms": 321,
+        "collapse_terms": 0,
+        "operator_lowering": "dense",
+        "runtime_calls": 1938
+      },
+      {
+        "mode_extents": [
+          3
+        ],
+        "start_ns": 0.0,
+        "end_ns": 320.0,
+        "step_count": 6400,
+        "integrator": "rk4",
+        "state": {
+          "representation": "state vector",
+          "shape": [
+            3
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 1,
+          "bytes": 48,
+          "origin": "SDK initial state"
+        },
+        "hamiltonian_terms": 321,
+        "collapse_terms": 0,
+        "operator_lowering": "dense",
+        "runtime_calls": 1938
+      }
+    ],
+    "batched-readout": [
+      {
+        "mode_extents": [
+          3,
+          3
+        ],
+        "start_ns": 0.0,
+        "end_ns": 20.05,
+        "step_count": 401,
+        "integrator": "rk4",
+        "state": {
+          "representation": "density matrix",
+          "shape": [
+            9,
+            9
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 1,
+          "bytes": 1296,
+          "origin": "SDK initial state"
+        },
+        "hamiltonian_terms": 6,
+        "collapse_terms": 2,
+        "operator_lowering": "fused",
+        "runtime_calls": 52
+      },
+      {
+        "mode_extents": [
+          3,
+          3
+        ],
+        "start_ns": 120.0,
+        "end_ns": 140.05,
+        "step_count": 401,
+        "integrator": "rk4",
+        "state": {
+          "representation": "density matrix",
+          "shape": [
+            9,
+            9
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 3,
+          "bytes": 3888,
+          "origin": "CPU reference continuation"
+        },
+        "hamiltonian_terms": 6,
+        "collapse_terms": 2,
+        "operator_lowering": "fused",
+        "runtime_calls": 52
+      },
+      {
+        "mode_extents": [
+          3,
+          3
+        ],
+        "start_ns": 240.0,
+        "end_ns": 260.05,
+        "step_count": 401,
+        "integrator": "rk4",
+        "state": {
+          "representation": "density matrix",
+          "shape": [
+            9,
+            9
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 9,
+          "bytes": 11664,
+          "origin": "CPU reference continuation"
+        },
+        "hamiltonian_terms": 6,
+        "collapse_terms": 2,
+        "operator_lowering": "fused",
+        "runtime_calls": 52
+      },
+      {
+        "mode_extents": [
+          3,
+          3
+        ],
+        "start_ns": 360.0,
+        "end_ns": 380.0,
+        "step_count": 400,
+        "integrator": "rk4",
+        "state": {
+          "representation": "density matrix",
+          "shape": [
+            9,
+            9
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 27,
+          "bytes": 34992,
+          "origin": "CPU reference continuation"
+        },
+        "hamiltonian_terms": 4,
+        "collapse_terms": 2,
+        "operator_lowering": "fused",
+        "runtime_calls": 38
+      }
+    ],
+    "cat-modeled-pump": [
+      {
+        "mode_extents": [
+          16,
+          4
+        ],
+        "start_ns": 0.0,
+        "end_ns": 1000.0,
+        "step_count": 20000,
+        "integrator": "rk4",
+        "state": {
+          "representation": "density matrix",
+          "shape": [
+            64,
+            64
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 1,
+          "bytes": 65536,
+          "origin": "SDK initial state"
+        },
+        "hamiltonian_terms": 15,
+        "collapse_terms": 3
+      }
+    ],
+    "cat-dispersive-ramsey": [
+      {
+        "mode_extents": [
+          5,
+          12
+        ],
+        "start_ns": 0.0,
+        "end_ns": 500.0,
+        "step_count": 15000,
+        "integrator": "rk4",
+        "state": {
+          "representation": "density matrix",
+          "shape": [
+            60,
+            60
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 1,
+          "bytes": 57600,
+          "origin": "SDK initial state"
+        },
+        "hamiltonian_terms": 5,
+        "collapse_terms": 0
+      }
+    ],
+    "neutral-blockade": [
+      {
+        "mode_extents": [
+          2,
+          2
+        ],
+        "start_ns": 0.0,
+        "end_ns": 354.0,
+        "step_count": 7080,
+        "integrator": "rk4",
+        "state": {
+          "representation": "density matrix",
+          "shape": [
+            4,
+            4
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 1,
+          "bytes": 256,
+          "origin": "SDK initial state"
+        },
+        "hamiltonian_terms": 5,
+        "collapse_terms": 0
+      }
+    ],
+    "transmon-flux-cz": [
+      {
+        "mode_extents": [
+          3,
+          3
+        ],
+        "start_ns": 0.0,
+        "end_ns": 92.5,
+        "step_count": 32560,
+        "integrator": "rk4",
+        "state": {
+          "representation": "density matrix",
+          "shape": [
+            9,
+            9
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 1,
+          "bytes": 1296,
+          "origin": "SDK initial state"
+        },
+        "hamiltonian_terms": 26,
+        "collapse_terms": 6
+      }
+    ],
+    "transmon-repetition-syndrome": [
+      {
+        "mode_extents": [
+          2,
+          2,
+          2,
+          2,
+          2
+        ],
+        "start_ns": 0.0,
+        "end_ns": 820.0,
+        "step_count": 820,
+        "integrator": "rk4",
+        "state": {
+          "representation": "density matrix",
+          "shape": [
+            32,
+            32
+          ],
+          "type": "little-endian complex128",
+          "order": "column-major",
+          "batch_members": 1,
+          "bytes": 16384,
+          "origin": "SDK initial state"
+        },
+        "hamiltonian_terms": 26,
+        "collapse_terms": 10
+      }
+    ]
+  }
+}
