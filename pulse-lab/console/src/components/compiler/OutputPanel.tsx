@@ -14,6 +14,7 @@ import { describeError, type Result, type Run } from "./pulseCompiler";
 import ScheduleGantt from "./gantt/ScheduleGantt";
 import { eventSource, linkLines } from "./gantt/scheduleLinks";
 import type { LineFocus } from "./SourceEditor";
+import { hideMlirLocations } from "../../../../web/mlir-locations.js";
 
 const FILTER_KEYS: Array<{ key: keyof OutputFilters; label: string }> = [
   { key: "comments", label: "Comments" },
@@ -287,7 +288,15 @@ const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, se
     }
     return loadedText.split(/\r?\n/).map((text, index) => ({ text, number: index + 1 }));
   }, [capturedText, linkedMlir, loadedText, point, run, selected, source]);
-  const visible = useMemo(() => filteredLines(actualLines, filters, selected?.language ?? ""), [actualLines, filters, selected]);
+  const visible = useMemo(() => {
+    const language = selected?.language ?? "";
+    const rows = filteredLines(actualLines, filters, language);
+    if (language !== "mlir") return rows;
+    return rows.flatMap(row => {
+      const text = hideMlirLocations(row.text);
+      return text === null ? [] : [text === row.text ? row : { ...row, text }];
+    });
+  }, [actualLines, filters, selected]);
   const outputBySourceLine = useMemo(() => {
     const index = new Map<number, { line: number; outputLine: number; column?: number }[]>();
     if (codeLinks && currentSource) visible.forEach(({ source: location, number }, position) => {
@@ -512,7 +521,8 @@ const OutputPanel = ({ result, busy, error, source, revision, recipeRevision, se
       </div>
       {run && <div className="compiler-output-actions flex flex-wrap items-center gap-2 border-t border-[var(--border)] px-3 py-2 text-[10px] text-[var(--muted)]">
         <span className="break-all">{run.id.slice(0, 8)}{run.editor_draft ? " · Editor draft" : ""}{!currentSource ? " · Recorded source" : ""}{recipeRevision && run.recipe_revision !== recipeRevision ? " · Earlier experiment revision" : ""}</span>
-        {plain && <button type="button" className={action} onClick={() => {
+        {plain && <button type="button" className={action}
+          title={selected?.language === "mlir" ? "Copy MLIR with source locations" : undefined} onClick={() => {
           navigator.clipboard.writeText(plain).then(() => setCopyState("Copied")).catch(() => setCopyState("Copy unavailable"));
         }}>{copyState || "Copy"}</button>}
         {downloadHref && <a className={action} href={downloadHref} download={browserRuntime ? undefined : true}>Download</a>}

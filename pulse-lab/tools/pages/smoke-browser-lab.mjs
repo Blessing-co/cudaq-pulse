@@ -1831,6 +1831,16 @@ def ramsey(q: pulse.Qudit, amplitude: float = 0.125, detuning_hz: float = 0.0, p
         assert(line && captured.text.split("\n").some(row => row.includes(operation) && row.includes(`loc("${syncPath}":${line}:`)),
           `Captured arithmetic must link to the authored ${expression} on line ${line}`);
       }
+      await evaluate(`(() => {
+        const format = document.querySelector('#compiler-output select[aria-label="Compiler output"]');
+        format.value = 'captured_mlir';
+        format.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await until(() => withCodeLine(outputPane, /\barith\.addf\b/, (_editor, model) =>
+        !/\bloc\(/.test(model.getValue())), "captured MLIR displays without inline source annotations");
+      await movePointer(await codePointer(outputPane, /\barith\.addf\b/));
+      await linkedCodeLine(sourcePane, /5\.3e9 \+ detuning_hz/);
+      await leavePanes();
     } });
     assert.equal(syncCapture.recipe.parameters.phase_rad, 0.5);
     for (const [index, expected] of syncFixture.points.entries()) {

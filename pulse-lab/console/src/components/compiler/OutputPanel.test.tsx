@@ -156,3 +156,25 @@ it("hides the legacy capture banner without hiding example comments or their sou
   expect(editor).toHaveTextContent("Drive the calibrated transition.");
   expect(editor).not.toHaveTextContent(/SHA-256|Pyodide/);
 });
+
+it("hides MLIR location text while retaining source jumps and saved locations", async () => {
+  const source = "routines/authored.py";
+  const text = `#origin = loc("${source}":8:5)\npulse.drive %0 loc(#origin)`;
+  vi.mocked(rpc).mockResolvedValueOnce({ text, encoding: "utf-8", downloadUrl: "" });
+  const run: Run = {
+    id: "recorded", action: "compile", status: "succeeded", recipe_path: "experiments/drive.lab.json",
+    artifacts: { scheduled_mlir: {} },
+  };
+  const onJump = vi.fn();
+  const onSaveMlir = vi.fn();
+  render(<OutputPanel result={{ run }} busy={false} error="" source={source} sourceText="" saved
+    fontSize={12} snapshot={run.id} onJump={onJump} onMappedLines={vi.fn()}
+    onController={vi.fn()} onSaveMlir={onSaveMlir} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Source line" }));
+  expect(onJump).toHaveBeenCalledWith(source, 8, run.id, false, undefined, undefined);
+  const editor = screen.getByTestId("output-code");
+  expect(editor).toHaveTextContent("pulse.drive %0");
+  expect(editor).not.toHaveTextContent(/loc\(|#origin/);
+  fireEvent.click(screen.getByRole("button", { name: "Save MLIR source" }));
+  expect(onSaveMlir).toHaveBeenCalledWith(text, run, undefined);
+});
