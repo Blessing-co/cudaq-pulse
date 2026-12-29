@@ -3803,7 +3803,9 @@ def _toml_path_line(text: str, path: str, given: Mapping[str, Any]) -> int | Non
     items = given.get(key)
     index = rest.partition("]")[0]
     if index.isdigit() and isinstance(items, list) and all(isinstance(i, str) for i in items):
-        start = re.search(rf"^[ \t]*{re.escape(key)}[ \t]*=[ \t]*\[", text, re.MULTILINE)
+        start = re.search(
+            rf"""^[ \t]*["']?{re.escape(key)}["']?[ \t]*=[ \t]*\[""", text, re.MULTILINE
+        )
         if start is not None:
             count = int(index)
             for token in _TOML_ITEM.finditer(text, start.end()):
@@ -4956,7 +4958,7 @@ class _Reader:
         if isinstance(levels, Mapping):
             try:
                 levels = {int(q): n for q, n in levels.items()}
-            except ValueError:
+            except (TypeError, ValueError):
                 self.problem(f"{path}.levels", "keys must be qudit indices", levels)
                 return None
         return self.build(path, cls, levels=levels)
@@ -4978,7 +4980,7 @@ class _Reader:
             if isinstance(value, Mapping):
                 try:
                     given[name] = {int(k): v for k, v in value.items()}
-                except ValueError:
+                except (TypeError, ValueError):
                     self.problem(f"{path}.{name}", "is keyed by integers", value)
                     return None
         for name, cls in (("drive_lines", DriveLine), ("readout_lines", ReadoutLine)):
@@ -5084,7 +5086,7 @@ class _Reader:
         if isinstance(returns, Mapping):
             try:
                 given["return_delay_ns"] = {int(k): v for k, v in returns.items()}
-            except ValueError:
+            except (TypeError, ValueError):
                 self.problem(f"{path}.return_delay_ns", "is keyed by qudits", dict(returns))
                 return None
         if "calibrations" in given:
@@ -5121,14 +5123,29 @@ class _Reader:
         controllers = [c for c in read if c is not None]
         if len(controllers) < len(read):
             return None, read
+        links_data = system.get("links", {})
+        if not isinstance(links_data, Mapping):
+            self.problem(
+                f"{path}.links" if path else "links",
+                f"must be a mapping, got {type(links_data).__name__}",
+                links_data,
+            )
+            links_data = {}
         links: dict[str, Link] = {}
-        for name, item in dict(system.get("links", {})).items():
+        for name, item in links_data.items():
             entry = self.mapping(item, f"{path}.links.{name}", _LINK_KEYS)
             if entry is None:
                 continue
             given = dict(entry)
             reached = given.pop("controllers", None)
             if reached is not None:
+                if not isinstance(reached, Sequence) or isinstance(reached, (str, bytes)):
+                    self.problem(
+                        f"{path}.links.{name}.controllers",
+                        f"must be a list of controller indices, got {type(reached).__name__}",
+                        reached,
+                    )
+                    continue
                 picked = []
                 for i, index in enumerate(reached):
                     if isinstance(index, int) and 0 <= index < len(controllers):

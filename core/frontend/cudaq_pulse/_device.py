@@ -18,6 +18,7 @@ in them.
 from __future__ import annotations
 
 import dataclasses
+import operator
 import os
 from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
 from operator import attrgetter
@@ -1393,13 +1394,15 @@ def _layout(
     known = target.qudits if target is not None else None
     for k, entry in enumerate(layout):
         path = f"layout[{k}]"
-        index = getattr(type(entry), "__index__", None)
-        if index is None or isinstance(entry, bool):
+        try:
+            carrier = None if isinstance(entry, bool) else operator.index(entry)
+        except TypeError:
+            carrier = None
+        if carrier is None:
             problems.append(
                 Problem(f"must be a carrier index, got {entry!r}", path=path, value=entry)
             )
             continue
-        carrier: int = index(entry)
         if known is not None and carrier not in known and carrier not in rejected_qudit_indices:
             problems.append(
                 Problem(
@@ -1839,6 +1842,15 @@ def quantum_system(
                     raise InvalidTypeError(
                         f"qudits[{key!r}] must be a PhysicalQudit, got {type(qudit).__name__}"
                     )
+            for arg, value, kind in (
+                ("couplings", couplings, "couplings"),
+                ("residual_zz", residual_zz, "residual ZZ entries"),
+            ):
+                if not isinstance(value, Iterable) or isinstance(value, (str, bytes)):
+                    raise InvalidTypeError(
+                        f"pulse.quantum_system's {arg} must be an iterable of {kind}, "
+                        f"got {type(value).__name__}"
+                    )
             described: _Description = _Description(
                 name=name,
                 qudits=qudits,
@@ -2094,7 +2106,20 @@ def _from_file(path: str | os.PathLike[str]) -> QuantumSystem:
 
     file = os.fspath(path)
     with open(file, encoding="utf-8") as f:
-        text = f.read()
+        try:
+            text = f.read()
+        except UnicodeDecodeError as error:
+            prefix = error.object[: error.start].decode("utf-8")
+            prefix = prefix.replace("\r\n", "\n").replace("\r", "\n")
+            problem = Problem(
+                f"not valid UTF-8: {error.reason}",
+                file=file,
+                line=prefix.count("\n") + 1,
+                column=len(prefix) - prefix.rfind("\n"),
+            )
+            raise QuantumSystemDefinitionError(
+                f"1 problem in quantum system file {file}", problems=[problem]
+            ) from error
     try:
         data = json.loads(text)
     except json.JSONDecodeError as error:
