@@ -1041,10 +1041,9 @@ matrices, and trajectories for a cat-qubit register above its model's
              shots_count=16,
              seed=301,
          )
-         print(
-             f"{len(trajectory_result.records)} trajectories, "
-             f"{math.prod(trajectory_result.dims)} levels"
-         )
+         records = trajectory_result.records
+         assert records is not None
+         print(f"{len(records)} trajectories, {math.prod(trajectory_result.dims)} levels")
 
       .. rust-code:: tutorials/simulation_size.rs
          :region: cat_trajectories

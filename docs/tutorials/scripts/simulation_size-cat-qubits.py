@@ -186,10 +186,9 @@ trajectory_result = pulse.simulate(
     shots_count=16,
     seed=301,
 )
-print(
-    f"{len(trajectory_result.records)} trajectories, "
-    f"{math.prod(trajectory_result.dims)} levels"
-)
+records = trajectory_result.records
+assert records is not None
+print(f"{len(records)} trajectories, {math.prod(trajectory_result.dims)} levels")
 
 # Prints:
 #   16 trajectories, 20 levels
