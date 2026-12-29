@@ -13,13 +13,17 @@ export async function smokePhoneLayout({ url, openWorkspace, evaluate, until, pa
   await page("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
 
   async function tap(target, label, xFraction = 0.5, yFraction = 0.5) {
-    const point = await until(() => evaluate(`(() => {
+    const point = await until(() => evaluate(`(async () => {
       const element = ${target};
       if (!element?.getClientRects().length || element.matches(":disabled")) return false;
-      element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
-      const rect = element.getBoundingClientRect();
-      const x = rect.left + rect.width * ${xFraction}, y = rect.top + rect.height * ${yFraction};
-      return element.contains(document.elementFromPoint(x, y)) && { x, y };
+      const hit = () => {
+        const rect = element.getBoundingClientRect();
+        const x = rect.left + rect.width * ${xFraction}, y = rect.top + rect.height * ${yFraction};
+        return element.contains(document.elementFromPoint(x, y)) && { x, y };
+      };
+      if (!hit()) element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return hit();
     })()`), label);
     await page("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
     await page("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });

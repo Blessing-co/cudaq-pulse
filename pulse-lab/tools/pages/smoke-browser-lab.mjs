@@ -13,6 +13,7 @@ import { extname, join, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { smokeBrowserWorkspaceEntry, smokeCompilerLayout, smokeSourceInputs } from "./smoke-browser-source-inputs.mjs";
 import { smokePhoneLayout } from "./smoke-browser-phone.mjs";
+import { smokeBrowserTour } from "./smoke-browser-tour.mjs";
 import { smokePythonScript } from "./smoke-browser-python-script.mjs";
 import { smokePythonFlux } from "./smoke-browser-python-flux.mjs";
 import { smokePythonEnvelopes } from "./smoke-browser-python-envelopes.mjs";
@@ -2129,6 +2130,7 @@ def independent_register(
   await cdp("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: profile });
   await smokeBrowserWorkspaceEntry({ url, openWorkspace, navigate, rpc, evaluate, until, clickButton, downloadDirectory: profile });
   await smokePhoneLayout({ url, openWorkspace, evaluate, until, page });
+  await smokeBrowserTour({ url, openWorkspace, evaluate, until, page });
   for (const family of ["transmons", "neutral-atoms", "cat-qubits"]) {
     assert(served.has(`${base}starter/packs/${family}.json`), `Chrome did not load the ${family} starter pack`);
   }

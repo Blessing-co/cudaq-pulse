@@ -62,6 +62,7 @@ export type PythonCompiler = {
   automatic: boolean;
   runningScript: boolean;
   capture: (text: string, signal: AbortSignal) => Promise<PythonCapture>;
+  prepare?: (signal: AbortSignal) => void;
 };
 export type PythonCapture = {
   payload: string;
@@ -171,7 +172,7 @@ export function usePulseCompiler(savedRevision = 0) {
     Promise.all([
       rpc<Workspace>("workspace"),
       rpc<RecipeItem[]>("list_recipes"),
-      rpc<Array<{ path: string }>>("list_files"),
+      rpc<Array<{ path: string }>>("list_files", browserRuntime ? { paths_only: true } : undefined),
     ]).then(([workspace, recipes, files]) => {
       if (!use) return;
       const registered = new Set(recipes.flatMap((item) => item.source ? [item.source] : []));

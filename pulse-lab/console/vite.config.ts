@@ -15,6 +15,30 @@ export default defineConfig({
       );
       return code === source ? null : { code, map: null };
     },
+  }, {
+    name: "browser-compiler-preload",
+    apply: "build",
+    transformIndexHtml: {
+      order: "post",
+      handler(_html, { bundle }) {
+        if (process.env.VITE_PULSE_RUNTIME !== "browser" || !bundle) return;
+        const monaco = Object.values(bundle).find(chunk => chunk.type === "chunk" && chunk.name === "vendor-monaco");
+        if (!monaco) return;
+        // Start fetching the editor while the default workspace is opening. This hint
+        // is limited to the browser artifact so local Lab keeps its strict script policy.
+        return [{ tag: "script", injectTo: "head-prepend", children: `
+(() => {
+  const route = location.hash.slice(1).split(/[?#]/)[0];
+  if ((route && route !== "/" && route !== "/compiler") || new URLSearchParams(location.search).get("workspace") === "") return;
+  const preload = document.createElement("link");
+  preload.rel = "modulepreload";
+  preload.href = ${JSON.stringify(`./${monaco.fileName}`)};
+  preload.fetchPriority = "low";
+  document.head.append(preload);
+})();
+` }];
+      },
+    },
   }],
   base: "/console/",
   server: {

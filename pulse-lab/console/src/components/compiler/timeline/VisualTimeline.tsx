@@ -3,6 +3,7 @@
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { rpc } from "../../../pulse/rpc";
+import { browserRuntime } from "../../../pulse/runtimeMode";
 import { recordChange } from "../../../design/history";
 import { Icon } from "../../../design/icons";
 import {
@@ -56,7 +57,7 @@ function envelopePath(block: Block, width: number, amplitude: number, ampScale: 
 }
 
 async function loadGrids(): Promise<SnapGrid[]> {
-  const files = await rpc<Array<{ path: string }>>("list_files");
+  const files = await rpc<Array<{ path: string }>>("list_files", browserRuntime ? { paths_only: true } : undefined);
   const compositions = files.map(file => file.path).filter(path => path.endsWith(".electronics.json")).slice(0, 6);
   const grids: SnapGrid[] = [];
   for (const path of compositions) {

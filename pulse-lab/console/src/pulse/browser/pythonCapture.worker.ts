@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { PortableExperiment } from "./portable";
-import type { PackedMlirReply, PythonCaptureReply, PythonCaptureRequest, WorkspacePythonImports } from "./pythonCapture";
+import type { PackedMlirReply, PythonCaptureReply, PythonCaptureRequest, WarmPythonCapture, WorkspacePythonImports } from "./pythonCapture";
 import adapter from "./pythonCapture.py?raw";
 import provenance from "../../../../pulselab/python_provenance.py?raw";
 import { pythonMlirLocations, type PythonTracedOperation } from "./pythonMlirLocations";
@@ -35,6 +35,20 @@ class CaptureInputError extends Error {}
 
 let interpreter: Promise<{ python: PythonRuntime; version: string | undefined }> | undefined;
 
+function openInterpreter(base: string) {
+  interpreter ??= loadPythonSdk(base).then(python => {
+    // Only the validated kernel tracer runs here. It creates a fresh Python
+    // namespace and removes every staged calibration module after each capture.
+    python.runPython(provenance);
+    python.runPython(adapter);
+    return { python, version: python.runPython("sys.version.split()[0]") };
+  }).catch(error => {
+    interpreter = undefined;
+    throw error;
+  });
+  return interpreter;
+}
+
 function requestHost<T>(request: PythonCaptureReply) {
   return new Promise<T>(resolve => {
     self.addEventListener("message", (event: MessageEvent<T>) => resolve(event.data), { once: true });
@@ -54,14 +68,7 @@ function callPython<T>(python: PythonRuntime, functionName: "workspace_imports" 
 async function capture({
   source, path, base, device: deviceText, inventory, bindings, recipe,
 }: PythonCaptureRequest) {
-  interpreter ??= loadPythonSdk(base).then(python => {
-    // Only the validated kernel tracer runs here. It creates a fresh Python
-    // namespace and removes every staged calibration module after each capture.
-    python.runPython(provenance);
-    python.runPython(adapter);
-    return { python, version: python.runPython("sys.version.split()[0]") };
-  });
-  const { python, version } = await interpreter;
+  const { python, version } = await openInterpreter(base);
   const requested = callPython<{ modules: string[] } | { error: string }>(python, "workspace_imports", [source, path]);
   if (!requested) throw new Error("The Python frontend returned no import list.");
   if ("error" in requested) throw new CaptureInputError(requested.error);
@@ -131,7 +138,11 @@ async function capture({
   return { experiment, locations: pythonMlirLocations(experiment.source, recording.locations) };
 }
 
-self.onmessage = async ({ data }: MessageEvent<PythonCaptureRequest | WorkspacePythonImports | PackedMlirReply>) => {
+self.onmessage = async ({ data }: MessageEvent<PythonCaptureRequest | WarmPythonCapture | WorkspacePythonImports | PackedMlirReply>) => {
+  if ("warm" in data) {
+    void openInterpreter(data.base).catch(() => undefined);
+    return;
+  }
   if (!("source" in data)) return;
   let response: PythonCaptureReply;
   try {

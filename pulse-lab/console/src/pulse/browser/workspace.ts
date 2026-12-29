@@ -79,6 +79,8 @@ if (cancellations) cancellations.onmessage = ({ data }) => {
   if (typeof data === "string") active.get(data)?.abort();
 };
 const bytes = (text: string) => new TextEncoder().encode(text);
+const previousTransmonScript = "routines/browser-python-mlir.py";
+const previousTransmonRevision = "921d3bbdda5eb735d67eae358cc2e9bdc0438c00fe07062ba67044683845cdf4";
 
 interface SourceFile {
   path: string;
@@ -1457,7 +1459,7 @@ export async function browserRpc(method: string, params: Record<string, unknown>
     }
     case "visual_diff": return (await verifyGeneratedSource(params)).review;
     case "materialize_visual": return materializeVisual(params);
-    case "browser_device_profiles": return (await store.list<SourceFile>("file/"))
+    case "browser_device_profiles": return (await store.list<SourceFile>("file/", path => /\.json$/i.test(path)))
       .flatMap(saved => { const profile = deviceProfile(saved); return profile ? [profile] : []; });
     case "import_browser_device_profile": {
       const path = projectPath(params.path);
@@ -1491,15 +1493,24 @@ export async function browserRpc(method: string, params: Record<string, unknown>
       if (!response.ok) fail("The simulated transmon I/Q recording is unavailable.", "starter_unavailable");
       return importIqRecording(await response.json());
     }
-    case "list_files": return (await store.list<SourceFile>("file/")).filter(file =>
+    case "list_files": {
+      const isTransmons = starter?.starter === "transmons";
+      if (params.paths_only === true) {
+        const paths = await store.keys("file/");
+        const previous = isTransmons && paths.includes(previousTransmonScript)
+          ? await store.get<SourceFile>("file/" + previousTransmonScript) : undefined;
+        return paths.filter(path => path !== previousTransmonScript || previous?.revision !== previousTransmonRevision)
+          .map(path => ({ path }));
+      }
       // Keep prior edits visible in workspaces that had the original bundled script.
-      !(starter?.starter === "transmons" && file.path === "routines/browser-python-mlir.py" &&
-        file.revision === "921d3bbdda5eb735d67eae358cc2e9bdc0438c00fe07062ba67044683845cdf4"))
-      .map(({ path, text }) => ({ path, size: bytes(text).byteLength }));
+      return (await store.list<SourceFile>("file/")).filter(saved =>
+        !(isTransmons && saved.path === previousTransmonScript && saved.revision === previousTransmonRevision))
+        .map(({ path, text }) => ({ path, size: bytes(text).byteLength }));
+    }
     case "read_file": return read(params.path);
     case "write_file": return write(params.path, params.text, params.revision);
     case "create_file": return write(params.path, params.text, null);
-    case "list_recipes": return (await store.list<SourceFile>("file/")).filter(saved => saved.path.endsWith(".lab.json")).flatMap(saved => {
+    case "list_recipes": return (await store.list<SourceFile>("file/", path => path.endsWith(".lab.json"))).flatMap(saved => {
       try { const recipe = recipeFrom(saved); return [{ path: saved.path, name: recipe.name, backend: recipe.backend, ...recipe.routine }]; }
       catch { return []; }
     });

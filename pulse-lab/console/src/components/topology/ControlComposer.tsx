@@ -7,6 +7,7 @@ import { history, recordChange } from "../../design/history";
 import { rpc } from "../../pulse/rpc";
 import { browserRuntime } from "../../pulse/runtimeMode";
 import type { Workspace } from "../../pulse/Workspace";
+import LearnButton from "../common/LearnButton";
 import Panel from "../common/Panel";
 import { formatValue, record, requestedControllerPartition, scalar, sharedOutput } from "../controller/recordedTypes";
 import type { RecipeFile } from "../sweeps/sweepData";
@@ -524,7 +525,7 @@ export default function ControlComposer({ workspace, experiment, experimentPendi
   }
 
   const listed = [...new Set([...(files ?? []), ...(attached ? [attached] : [])])].sort();
-  return <Panel title="Control electronics">
+  return <Panel title="Control electronics" actions={<LearnButton topic="pulse_lab_control" compact />}>
     <fieldset className="min-w-0 space-y-4" disabled={Boolean(pending)}>
       {canPreload && !filesError && (starterError
         ? <p role="alert" className={controlMuted}>Could not load starter wiring. {starterError}</p>

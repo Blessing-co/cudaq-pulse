@@ -1,0 +1,61 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+.pl-learn {
+  height: 100dvh;
+  width: 31rem;
+  max-width: min(100vw, 31rem);
+}
+
+.pl-learn__body {
+  font-size: var(--pl-text-base);
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+
+.pl-learn__body h3 {
+  padding-bottom: var(--pl-space-2);
+  margin-bottom: var(--pl-space-2);
+  border-bottom: 1px solid var(--pl-line);
+  font-weight: var(--pl-weight-semibold);
+}
+
+.pl-learn__definition {
+  color: var(--pl-accent-fg);
+  font-weight: var(--pl-weight-semibold);
+}
+
+.pl-learn__copy > * + *, .pl-learn__copy li + li, .pl-learn__references li + li {
+  margin-top: var(--pl-space-2);
+}
+
+.pl-learn__copy ol, .pl-learn__copy ul {
+  padding-inline-start: 1.35em;
+}
+
+.pl-learn__copy ol { list-style: decimal; }
+.pl-learn__copy ul { list-style: disc; }
+
+.pl-learn__body a {
+  color: var(--pl-accent-fg);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.pl-learn__equations {
+  overflow-x: auto;
+  padding-inline: var(--pl-space-3);
+  border: 1px solid var(--pl-line);
+  border-radius: var(--pl-radius-md);
+  background: var(--pl-surface-0);
+}
+
+@media (pointer: coarse) {
+  .pl-learn__references a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--pl-touch-target);
+  }
+}

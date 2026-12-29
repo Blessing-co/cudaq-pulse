@@ -11,6 +11,7 @@ import PulseBuilderFrame from "../../pulse/PulseBuilderFrame";
 import VisualTimeline from "./timeline/VisualTimeline";
 import { browserRuntime } from "../../pulse/runtimeMode";
 import ToolchainReadiness, { type ToolchainAccess } from "../../pulse/ToolchainReadiness";
+import LearnButton from "../common/LearnButton";
 import SourceEditor, { GateSourceEditor, type LineFocus, type SourceJump } from "./SourceEditor";
 import OutputPanel from "./OutputPanel";
 import ProjectJsonOutput from "./ProjectJsonOutput";
@@ -240,8 +241,12 @@ const CompilerTab = ({ active = true, toolchain, savedRevision, starter }: {
   const canCompile = pythonSource ? Boolean(python && !python.runningScript && !compiler.loading && sourceText.trim()) : compiler.canCompile;
   const canAutoCompile = canCompile && (!python || python.automatic);
   const compileKey = python ? JSON.stringify([python.path, python.key, compiler.revision, sourceText]) : compiler.compileKey;
+  const preparedCapture = useRef<AbortController>();
   const compile = useCallback(() => {
-    if (canCompile) void compileSource(python, compileKey);
+    if (canCompile) {
+      preparedCapture.current = undefined;
+      void compileSource(python, compileKey);
+    }
   }, [canCompile, compileKey, compileSource, python]);
   const { explicitRecipe } = compiler;
   const experimentPath = compiler.recipe?.path ?? "";
@@ -261,9 +266,20 @@ const CompilerTab = ({ active = true, toolchain, savedRevision, starter }: {
   }, [active, compiler.loading, explicitRecipe, setWorkspaceRecipe]);
   useEffect(() => {
     if (!active || authoring || !autoCompile || !isPulse || !canAutoCompile || busy || lastAttempt.current === compileKey) return;
+    const preparation = !dirty && python?.prepare ? new AbortController() : undefined;
+    if (preparation) {
+      preparedCapture.current = preparation;
+      python?.prepare?.(preparation.signal);
+    }
     const timer = window.setTimeout(compile, 650);
-    return () => window.clearTimeout(timer);
-  }, [active, authoring, autoCompile, isPulse, canAutoCompile, busy, compileKey, compile, lastAttempt]);
+    return () => {
+      window.clearTimeout(timer);
+      if (preparation && preparedCapture.current === preparation) {
+        preparedCapture.current = undefined;
+        preparation.abort();
+      }
+    };
+  }, [active, authoring, autoCompile, isPulse, canAutoCompile, busy, compileKey, compile, dirty, lastAttempt, python]);
 
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -352,6 +368,7 @@ const CompilerTab = ({ active = true, toolchain, savedRevision, starter }: {
     )}
   </div>;
   const fileTools = active && !compiler.snapshot && <div className="space-y-2">
+    <LearnButton topic="pulse_lab_compiler" compact />
     {compiler.path && !compiler.loading && (!projectJson || hasTimeline) && <CompilerExperimentActions
       recipe={compiler.recipe?.path} recipes={compiler.recipes}
       onRecipe={compiler.selectRecipe} ready={canCompile && !dirty}

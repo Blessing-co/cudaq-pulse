@@ -52,10 +52,14 @@ export class BrowserStore {
     return Promise.all(keys.map(key => result<T | undefined>(store.get(this.prefix + key))));
   }
 
-  async list<T>(directory: string): Promise<T[]> {
+  async list<T>(directory: string, matches?: (name: string) => boolean): Promise<T[]> {
     const db = await database();
     const prefix = this.prefix + directory;
-    return result(db.transaction("documents").objectStore("documents").getAll(IDBKeyRange.bound(prefix, prefix + "\uffff")));
+    const store = db.transaction("documents").objectStore("documents");
+    const range = IDBKeyRange.bound(prefix, prefix + "\uffff");
+    if (!matches) return result(store.getAll(range));
+    const keys = await result(store.getAllKeys(range));
+    return Promise.all(keys.filter(key => matches(String(key).slice(prefix.length))).map(key => result<T>(store.get(key))));
   }
 
   async keys(directory: string) {

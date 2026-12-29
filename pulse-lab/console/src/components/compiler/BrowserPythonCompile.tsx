@@ -5,7 +5,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useState } fro
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { rpc } from "../../pulse/rpc";
-import { captureBrowserPython, MAX_BROWSER_PYTHON_CARRIERS } from "../../pulse/browser/pythonCapture";
+import { captureBrowserPython, MAX_BROWSER_PYTHON_CARRIERS, prepareBrowserPython } from "../../pulse/browser/pythonCapture";
 import { browserPythonExampleDevices, browserPythonExampleKernels } from "../../pulse/browser/pythonExamples";
 import { pythonStarters } from "../../pulse/browser/pythonStarters";
 import type { BrowserDeviceProfile } from "../../pulse/browser/workspace";
@@ -88,7 +88,7 @@ const BrowserPythonCompile = forwardRef<PythonCompiler, BrowserPythonProps>(func
   }, [bindingsText, devicePath, path, preset]);
 
   useImperativeHandle(ref, () => ({
-    path, key: JSON.stringify([devicePath, bindingsText]), automatic, runningScript, capture,
+    path, key: JSON.stringify([devicePath, bindingsText]), automatic, runningScript, capture, prepare: prepareBrowserPython,
   }), [automatic, bindingsText, capture, devicePath, path, runningScript]);
 
   if (!visible) return null;

@@ -117,6 +117,31 @@ it("isolates simultaneous captures and keeps only one idle worker", async () => 
   expect(two.terminated).toBe(false);
 });
 
+it("lets an actual capture take ownership of the prepared Python worker", async () => {
+  const { captureBrowserPython, prepareBrowserPython } = await import("./pythonCapture");
+  const preparation = new AbortController();
+  prepareBrowserPython(preparation.signal);
+  const [worker] = CaptureWorker.instances;
+  expect(worker.lastMessage).toMatchObject({ warm: true });
+  const recording = captureBrowserPython(first, new AbortController().signal);
+  preparation.abort();
+  expect(CaptureWorker.instances).toHaveLength(1);
+  expect(worker.lastMessage).toMatchObject(first);
+  expect(worker.terminated).toBe(false);
+  worker.reply(result);
+  await expect(recording).resolves.toMatchObject({ locations: [] });
+});
+
+it("disposes an unused prepared worker when automatic compilation is cancelled", async () => {
+  const { prepareBrowserPython } = await import("./pythonCapture");
+  const preparation = new AbortController();
+  prepareBrowserPython(preparation.signal);
+  preparation.abort();
+  expect(CaptureWorker.instances[0].terminated).toBe(true);
+  prepareBrowserPython(new AbortController().signal);
+  expect(CaptureWorker.instances).toHaveLength(2);
+});
+
 it("decodes the packed tape even if the speculative runtime startup fails", async () => {
   const { captureBrowserPython } = await import("./pythonCapture");
   vi.mocked(warmEngine).mockRejectedValueOnce(new Error("Temporary fetch failure"));

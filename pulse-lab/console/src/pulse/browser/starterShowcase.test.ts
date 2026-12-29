@@ -199,3 +199,18 @@ it("retries a failed starter pack when a loose asset was unavailable", async () 
     mock.stored.set(sourceKey, original);
   }
 });
+
+it("lists paths without including the retired bundled Python example or changing the size API", async () => {
+  const path = "routines/browser-python-mlir.py";
+  const key = "file/" + path;
+  const stock = { path, text: "import pulse_lab\n", revision: "921d3bbdda5eb735d67eae358cc2e9bdc0438c00fe07062ba67044683845cdf4" };
+  mock.stored.set(key, stock);
+  try {
+    expect(await browserRpc("list_files", { paths_only: true })).not.toContainEqual({ path });
+    mock.stored.set(key, { ...stock, revision: "edited", text: "# μ" });
+    expect(await browserRpc("list_files", { paths_only: true })).toContainEqual({ path });
+    expect(await browserRpc("list_files", {})).toContainEqual({ path, size: 4 });
+  } finally {
+    mock.stored.delete(key);
+  }
+});

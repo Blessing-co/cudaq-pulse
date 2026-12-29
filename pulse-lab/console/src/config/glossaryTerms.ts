@@ -3,6 +3,14 @@
 
 // Display terms for Learn buttons, generated from educationGlossary.ts so buttons do not load the full glossary.
 export const GLOSSARY_TERMS: Record<string, string> = {
+  pulse_lab_workspaces: "Pulse Lab workspaces",
+  pulse_lab_device: "Device profiles and topology",
+  pulse_lab_control: "Control composition and wiring",
+  pulse_lab_compiler: "Compiler source and artifacts",
+  pulse_lab_calibration: "Calibration database and sweeps",
+  pulse_lab_run: "Experiment runs and results",
+  pulse_lab_iq: "Recorded I/Q measurements",
+  pulse_lab_qec: "Detector and decoder checks",
   t1: "T1",
   t2: "T2",
   rabi_frequency: "Rabi Frequency",

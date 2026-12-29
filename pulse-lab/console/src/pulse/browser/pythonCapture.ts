@@ -20,6 +20,7 @@ type PythonCaptureInputs = {
   recipe?: { target: string; axes: SweepAxis[]; projection?: "transmon" | "cat" | "neutral_atom"; metricLevel: number; dt: number };
 };
 export type PythonCaptureRequest = PythonCaptureInputs & { base: string };
+export type WarmPythonCapture = { warm: true; base: string };
 export type WorkspacePythonImports = { modules: Record<string, WorkspacePythonModule> } | { error: string };
 export type PackedMlirReply = { mlir: string } | { error: string };
 export type PythonCaptureReply =
@@ -37,7 +38,7 @@ function takeWorker(): CaptureWorker {
   return { instance: new Worker(new URL("./pythonCapture.worker.ts", import.meta.url), { type: "module" }), captures: 0 };
 }
 
-function releaseWorker(worker: CaptureWorker) {
+function releaseWorker(worker: CaptureWorker, preparation?: AbortSignal) {
   const { instance } = worker;
   instance.onmessage = null;
   // Bound the lifetime of the SDK's internal bytecode caches and WASM heap.
@@ -54,12 +55,33 @@ function releaseWorker(worker: CaptureWorker) {
   function clear() {
     clearTimeout(timer);
     window.removeEventListener("pagehide", expire);
+    preparation?.removeEventListener("abort", expire);
     idle = undefined;
   }
   idle = { worker, clear };
   instance.onerror = expire;
   instance.onmessageerror = expire;
   window.addEventListener("pagehide", expire, { once: true });
+  preparation?.addEventListener("abort", expire, { once: true });
+  return expire;
+}
+
+const runtimeBase = () => new URL(import.meta.env.BASE_URL, location.href).href;
+
+export function prepareBrowserPython(signal: AbortSignal) {
+  if (idle || signal.aborted) return;
+  let worker: CaptureWorker | undefined;
+  let discard: (() => void) | undefined;
+  try {
+    worker = takeWorker();
+    discard = releaseWorker(worker, signal);
+    const request: WarmPythonCapture = { warm: true, base: runtimeBase() };
+    worker.instance.postMessage(request);
+  } catch {
+    // The actual capture can retry startup and report a persistent error.
+    if (discard) discard();
+    else worker?.instance.terminate();
+  }
 }
 
 async function readModules(names: string[], path: string) {
@@ -158,7 +180,7 @@ export function captureBrowserPython(inputs: PythonCaptureInputs, signal: AbortS
     };
     instance.onerror = event => { close(); reject(new Error(event.message || "Could not start browser Python.")); };
     instance.onmessageerror = () => { close(); reject(new Error("Browser Python returned an unreadable capture.")); };
-    const request: PythonCaptureRequest = { ...inputs, base: new URL(import.meta.env.BASE_URL, location.href).href };
+    const request: PythonCaptureRequest = { ...inputs, base: runtimeBase() };
     function send(message: PythonCaptureRequest | WorkspacePythonImports | PackedMlirReply) {
       try { instance.postMessage(message); }
       catch (error) { close(); reject(error); }

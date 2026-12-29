@@ -11,6 +11,70 @@ export interface GlossaryEntry {
 }
 
 export const GLOSSARY: Record<string, GlossaryEntry> = {
+  pulse_lab_workspaces: {
+    term: "Pulse Lab workspaces",
+    shortDefinition: "A workspace keeps your source files, device configuration, calibration records and runs together.",
+    deepDefinition: "A **Simulated** workspace opens with a device model, example programs and an experiment you can run. Its results come from the selected simulation. Workspaces connected to the local service can also use an existing project and its configured hardware adapters.",
+    labContext:
+      "1. Choose a workspace by device family. Open **Device** to see the active profile and its physical qudits.\n2. Open **Compiler** to find the starter source and its experiment, then **Run** to execute it.\n3. Use **Switch workspace** in the header to change projects. Export a browser workspace to keep a copy of its files.",
+    relatedConcepts: ["pulse_lab_device", "pulse_lab_compiler", "pulse_lab_run"],
+  },
+  pulse_lab_device: {
+    term: "Device profiles and topology",
+    shortDefinition: "The topology shows the physical qudits and couplings available to the selected experiment.",
+    deepDefinition: "The device profile supplies identifiers, supported channels and device-specific parameters to compilation and simulation. A qudit label such as **D1** identifies a carrier in the hardware model. A coupling connects carriers that can interact.",
+    labContext:
+      "1. Open **Device → Quantum** and check **Device profile**. Confirm the target belongs to the working experiment.\n2. In **Topology**, select a qudit or coupling to scope the view. Follow **Qubit calibrations** to inspect values for that selection.\n3. From a run, use **View recorded device** to see the profile captured when that run was submitted.",
+    relatedConcepts: ["pulse_lab_workspaces", "pulse_lab_control", "pulse_lab_calibration", "transmon"],
+  },
+  pulse_lab_control: {
+    term: "Control composition and wiring",
+    shortDefinition: "A composition describes how controllers, signal paths and physical qudits are connected.",
+    deepDefinition: "A drive path carries the programmed signal to a qudit. A probe and return path bring readout back through the acquisition chain. A discriminator can send a classical result to a sequencer over a feedback path. Component references attach supporting parts such as oscillators to the instrument that uses them.",
+    labContext:
+      "1. Open **Device → Control System** and load the single-qudit feedback or shared readout example.\n2. Use **Control unit constructor** to choose a part. Add it, select its card and fill in the parameters shown for that part. Connect compatible ports by selecting them in order or by dragging between them.\n3. Review the signal paths, choose **Save composition**, and use **Attach to experiment** when available. Recompile to inspect how the scheduler used the attached composition.",
+    relatedConcepts: ["pulse_lab_device", "pulse_lab_compiler", "pulse_lab_iq"],
+  },
+  pulse_lab_compiler: {
+    term: "Compiler source and artifacts",
+    shortDefinition: "Compiler Explorer pairs your source with the outputs produced for the selected experiment.",
+    deepDefinition: "The source defines the pulse operations. The experiment also supplies the target, parameter bindings and execution settings. Compiled Pulse MLIR records the lowered program, while the schedule shows when drives, delays and acquisitions are placed. The output depends on the selected experiment and sweep point.",
+    labContext:
+      "1. Open a starter source from **Files**, or create or import a source file. On a phone, use **Files**, **Editor** and **Output** to switch panes.\n2. Choose an experiment, save your changes when prompted, and select **Compile**. Available language and target options depend on the browser or local toolchain.\n3. Inspect the schedule, diagnostics and available MLIR artifacts. **Open in Run** takes the current experiment to execution.",
+    relatedConcepts: ["pulse_lab_control", "pulse_lab_calibration", "pulse_lab_run"],
+  },
+  pulse_lab_calibration: {
+    term: "Calibration database and sweeps",
+    shortDefinition: "Calibration connects a measured parameter to the qudit or coupling where it applies.",
+    deepDefinition: "The database organizes device values by physical qudit, coupling or global scope. A calibration sweep varies one or more named inputs, records responses and can fit a model to estimate a parameter. A saved calibration revision records the result and can be reviewed before it is promoted.",
+    labContext:
+      "1. In **Calibration database**, select a qudit or coupling on the graph and inspect its current values and calibration source.\n2. In **Run calibration**, verify the source experiment, the selected qudit and the axis range. Run the sweep. Select a point in **Calibration results** to inspect the response.\n3. Check the fit and its units before saving or promoting a revision. Use **Calibration history** to compare earlier runs.",
+    relatedConcepts: ["pulse_lab_device", "parameter_sweep", "rabi_oscillation", "pulse_lab_run"],
+  },
+  pulse_lab_run: {
+    term: "Experiment runs and results",
+    shortDefinition: "A run records the executed experiment, parameters, backend and artifacts.",
+    deepDefinition: "The working experiment can change after a run. A recorded run keeps the configuration used for its submitted job. A sweep also records separate parameter bindings and results for each point.",
+    labContext:
+      "1. Check the experiment and backend in **Run experiment**. Choose **Run experiment** for the simulator or **Review hardware run** when a hardware target is configured.\n2. In **Results**, choose a run and a point. Inspect its plots, recorded schedule and measurements. Availability depends on what the program acquires and what the backend records.\n3. **View recorded device** opens the run’s device snapshot. Use **Working experiment device** to return to your current settings.",
+    relatedConcepts: ["pulse_lab_compiler", "pulse_lab_calibration", "pulse_lab_iq", "pulse_lab_qec"],
+  },
+  pulse_lab_iq: {
+    term: "Recorded I/Q measurements",
+    shortDefinition: "Each plotted sample pairs the in-phase (I) and quadrature (Q) components of a recorded acquisition.",
+    deepDefinition: "Readout points often cluster by the state assigned by a discriminator. The spread and overlap of the clusters affect how reliably states can be distinguished. With several recorded acquisitions, each acquisition can have its own distribution.",
+    labContext:
+      "1. In **Run → Results**, select a point that recorded I/Q and choose the acquisition. The measurement panel counts recorded and skipped samples.\n2. Compare the location and spread of the plotted shot groups before choosing readout thresholds or calibration settings.\n3. Use **Open simulated I/Q recording** in the Transmons starter when you want an example to inspect before running a measurement.",
+    relatedConcepts: ["iq_plane", "dispersive_readout", "pulse_lab_run", "pulse_lab_control"],
+  },
+  pulse_lab_qec: {
+    term: "Detector and decoder checks",
+    shortDefinition: "A detector event marks a change in a stabilizer check between relevant measurement rounds.",
+    deepDefinition: "Decoder health depends on patterns of detector events, the configured detector model and the outcome of the decoded logical observable. A selected example can show how injected faults change readings. SDK-backed checks and recorded experiments provide separate evidence.",
+    labContext:
+      "1. Inspect the **Simulated detector examples** when the workspace provides them. Pick a check and use the round controls to compare its previous and current syndrome.\n2. Inject a fault and observe the affected detectors. Open **CUDA-Q QEC detector definitions** to inspect the modeled check supports.\n3. Compare those patterns with **Recorded detector changes** in runs that capture QEC readouts. Use the SDK check when a CUDA-Q QEC environment is configured.",
+    relatedConcepts: ["pulse_lab_device", "pulse_lab_run", "pulse_lab_iq"],
+  },
   t1: {
     term: "T1",
     shortDefinition: "Energy relaxation time",
