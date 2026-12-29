@@ -18,8 +18,8 @@ jobs:
       group: rust-abi061-frontend-followups
       queue: max
     env:
-      CANDIDATE: 699db88e4b3fe7fb67cb0c06190e079a9b80b86c
-      CANDIDATE_RUST_TREE: 8eb13f98ad905cce85a6f9f5f9cf8ba0b17eb8f3
+      CANDIDATE: 86a77838a534db7bcbd7a852cc06044854b9ca30
+      CANDIDATE_RUST_TREE: 1918c2c1ef09b972918cbe8ba7d5944743adfd86
       ARCHIVE_PRODUCT: 4c4818c8c3ed80b271ee1128135f1001a8969e84
       ARCHIVE_WORKFLOW: 9b97dda7ba041cd12d4ec8ec017d96acb5d95173
       ARCHIVE_RUN: '52429843140'
@@ -61,10 +61,10 @@ jobs:
         working-directory: rust
         run: |
           cargo fmt --all --check
-          cargo clippy --locked --all-targets -- -D warnings
-      - name: Run the linked calibration and timeline regressions
+          cargo clippy --locked --all-targets --keep-going -- -D warnings
+      - name: Run the linked kernel, calibration and timeline regressions
         if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
         working-directory: rust
         run: |
           cargo test --locked --no-fail-fast -p cudaq-pulse --features linked-backends \
-            --test system_corpus --test timeline
+            --test kernel_signature --test system_corpus --test timeline

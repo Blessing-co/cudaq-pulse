@@ -38,7 +38,8 @@ fn host_float_arithmetic_matches_python_static_specialization()
     let target = Target::from_json(include_str!(
         "../../../tests/parity/targets/transmon_surface17.json"
     ))?;
-    let operations: [(&str, fn(f64) -> f64); 6] = [
+    type Operation = (&'static str, fn(f64) -> f64);
+    let operations: [Operation; 6] = [
         ("the operator %", |theta| {
             theta.rem_euclid(std::f64::consts::TAU)
         }),
