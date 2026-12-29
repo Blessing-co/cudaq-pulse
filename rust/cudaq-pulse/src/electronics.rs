@@ -788,11 +788,18 @@ fn wire_timing<'a>(
     readouts: &Readouts<'_>,
     measured: Option<f64>,
 ) -> Result<WireTiming<'a>> {
-    let readers: Vec<_> = all_inputs.iter().filter(|input| wire.reads(input)).collect();
+    let readers: Vec<_> = all_inputs
+        .iter()
+        .filter(|input| wire.reads(input))
+        .collect();
     let active_readers: Vec<_> = readers
         .iter()
         .copied()
-        .filter(|reader| connected_inputs.iter().any(|input| Rc::ptr_eq(reader, input)))
+        .filter(|reader| {
+            connected_inputs
+                .iter()
+                .any(|input| Rc::ptr_eq(reader, input))
+        })
         .collect();
     let timed_readers = if active_readers.is_empty() {
         &readers
@@ -1120,7 +1127,10 @@ impl Rack {
                 &mut report,
             )?);
         }
-        for timing in resolved_wires.iter().filter(|wire| wire.active_readers.is_empty()) {
+        for timing in resolved_wires
+            .iter()
+            .filter(|wire| wire.active_readers.is_empty())
+        {
             report.push(format!(
                 "wire {}: {}; its source reads no line, not lowered",
                 timing.wire.description(),

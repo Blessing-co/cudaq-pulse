@@ -722,7 +722,9 @@ fn shared_discriminator_uses_the_slowest_connected_input_for_each_sequencer() {
                 .with_measured([(MeasurementPoint::Wire(0), 405.0)])
                 .unwrap_err();
             assert!(
-                error.to_string().contains("below the 410 ns its parts take"),
+                error
+                    .to_string()
+                    .contains("below the 410 ns its parts take"),
                 "{error}"
             );
         }

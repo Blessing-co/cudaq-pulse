@@ -556,7 +556,10 @@ fn summarize_detectors(
         {
             if let Some(&detector) = assignments.get(&line.qudit) {
                 let usage = totals.get(&line.line).copied().unwrap_or_default();
-                detectors.entry(detector).or_default().add(usage.readouts, 1)?;
+                detectors
+                    .entry(detector)
+                    .or_default()
+                    .add(usage.readouts, 1)?;
             }
         }
         for (detector, usage) in detectors {
