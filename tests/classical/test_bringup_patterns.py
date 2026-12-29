@@ -143,6 +143,22 @@ def test_a_random_source_is_marked_in_the_manifest_and_emulated_locally():
         random_index(1)
 
 
+def test_a_timed_random_source_binds_its_ready_flag_and_index():
+    @pulse.kernel
+    def timed_rotation(q):
+        ready, index = gate.submit().result(timeout=80 * pulse.ns)
+        if ready:
+            if index == 1:
+                drive(get_drive_line(q), square(40, PI_AMP))
+
+    dev = _device()
+    lowered = pulse.compile(timed_rotation, quantum_system=dev).lower(dev.qudits[0])
+    run = emulation.emulate(lowered, shots_count=64, seed=29)
+    calls = [shot[0] for shot in run.calls]
+    assert {call.answer for call in calls} == {0, 1, 2, 3}
+    assert all(call.in_time and call.latency_ns == 20.0 for call in calls)
+
+
 def test_random_index_options_match_the_shared_manifest():
     reference = Path(__file__).parents[1] / "parity" / "classical_declaration_options.json"
     fixture = json.loads(reference.read_bytes())
