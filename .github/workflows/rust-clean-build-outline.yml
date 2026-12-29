@@ -85,7 +85,6 @@ jobs:
           cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
           version=$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' rust-toolchain.toml)
           "$cargo_bin/rustup" toolchain install "$version" --profile minimal --no-self-update
-          "$cargo_bin/cargo" +"$version" install iai-callgrind-runner --version 0.16.2 --locked
           echo "$cargo_bin" >> "$GITHUB_PATH"
       - name: Capture repeated cached bindings and compiled code
         run: |
@@ -100,15 +99,30 @@ jobs:
             mkdir "$fixture"
             (
               cd rust
-              CARGO_TARGET_DIR="$RUNNER_TEMP/$variant-target" IAI_CALLGRIND_HOME="$fixture" \
-                setarch "$(uname -m)" -R cargo bench --locked -p cudaq-pulse-bench \
-                  --bench instructions -- bind_cached --save-summary=json
-            ) 2>&1 | tee "$fixture/measurement.log"
-            mapfile -t captures < <(find "$fixture" -name callgrind.lower.bind_cached.out -type f)
-            test "${#captures[@]}" = 1
+              CARGO_TARGET_DIR="$RUNNER_TEMP/$variant-target" cargo bench --locked \
+                -p cudaq-pulse-bench --bench instructions --no-run --message-format=json
+            ) > "$fixture/benchmark-build.jsonl"
+            binary=$(python3 - "$fixture/benchmark-build.jsonl" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          (executable,) = [
+              record['executable']
+              for line in Path(sys.argv[1]).read_text().splitlines()
+              if (record := json.loads(line)).get('executable')
+              and record['target']['kind'] == ['bench']
+              and record['target']['name'] == 'instructions'
+          ]
+          print(executable)
+          PY
+            )
+            test -x "$binary"
+            setarch "$(uname -m)" -R valgrind --tool=callgrind --cache-sim=yes \
+              --collect-atstart=no '--toggle-collect=*::__iai_callgrind_wrapper_mod::*' \
+              --callgrind-out-file="$fixture/cached.out" --log-file="$fixture/measurement.log" \
+              --error-exitcode=99 "$binary" --iai-run lowering 0 0 instructions::lowering::lower
             if [ "$iteration" = 1 ]; then
-              binary=$(sed -n 's/^cmd:  *\([^ ]*\) .*/\1/p' "${captures[0]}")
-              test -x "$binary"
               symbol=$(nm --defined-only "$binary" | awk '$3 ~ /lower_placed_unchecked/ && !seen { print $3; seen=1 }')
               if [ -n "$symbol" ]; then
                 objdump --demangle --disassemble="$symbol" "$binary" > "$fixture/lower.asm"
@@ -129,8 +143,9 @@ jobs:
           for variant in ('qualified', 'cleanup'):
               rows = []
               for iteration in (1, 2):
-                  (profile,) = (out / f'{variant}-{iteration}').rglob('callgrind.lower.bind_cached.out')
+                  profile = out / f'{variant}-{iteration}' / 'cached.out'
                   rows.append(int(re.search(r'^summary: (\d+)', profile.read_text(), re.M)[1]))
+              assert all(50_000 < row < 100_000 for row in rows), rows
               counts[variant] = rows
               print(f'{variant}: {rows} Ir')
           delta = min(counts['cleanup']) / min(counts['qualified']) - 1
