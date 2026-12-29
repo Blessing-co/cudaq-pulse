@@ -18,7 +18,7 @@ jobs:
       group: rust-abi061-frontend-followups
       queue: max
     env:
-      CANDIDATE: 333eb78bf0aa7ac708ebc1a788bd630b7eb821a6
+      CANDIDATE: 620b5dc0b4159f7de4fe2c854d9efbba9735d46a
       NATIVE_COMMIT: f44d5c1ebee32df0dbcc8c2233d3f7b3cd74c8df
       CUDAQ_PULSE_BUILD_DIR: ${{ github.workspace }}/build/dev
       CARGO_BUILD_JOBS: '4'
