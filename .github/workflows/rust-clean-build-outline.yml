@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-name: Compare extracted Rust electronics and spectra user builds
+name: Compare combined Rust leaf crates with the staged frontend
 
 on:
   push:
@@ -26,8 +26,7 @@ jobs:
     env:
       BASE_SOURCE: f5dc0baf1fc98f8485bccac15d93b44c9d40b6c0
       COMBINED_SOURCE: 6bc6eb14e5411f288a26c7201da362a88b97a21a
-      ELECTRONICS_SOURCE: 4f71dc96dcca324dadeb817e14ab3032a9b94cf3
-      SPECTRA_SOURCE: 5b2c0d1c1aedce3fbc652aaeb659f3086a280f01
+      STACKED_SOURCE: 41e8200fbf9312b03d0fc1951b22badde38a7080
       ARCHIVE_SOURCE: f44d5c1ebee32df0dbcc8c2233d3f7b3cd74c8df
       CUDAQ_PULSE_BUILD_DIR: ${{ github.workspace }}/build/dev
       LD_LIBRARY_PATH: ${{ github.workspace }}/build/dev/core/capi
@@ -46,12 +45,10 @@ jobs:
       - name: Verify the shared linker input and frozen build workload
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^2)" = "$ELECTRONICS_SOURCE"
-          test "$(git rev-parse HEAD^3)" = "$SPECTRA_SOURCE"
+          test "$(git rev-parse HEAD^2)" = "$STACKED_SOURCE"
           test "$(git rev-parse "$COMBINED_SOURCE^")" = "$BASE_SOURCE"
-          git merge-base --is-ancestor "$COMBINED_SOURCE" "$ELECTRONICS_SOURCE"
-          git merge-base --is-ancestor "$COMBINED_SOURCE" "$SPECTRA_SOURCE"
-          for source in "$BASE_SOURCE" "$COMBINED_SOURCE" "$ELECTRONICS_SOURCE" "$SPECTRA_SOURCE"; do
+          git merge-base --is-ancestor "$COMBINED_SOURCE" "$STACKED_SOURCE"
+          for source in "$BASE_SOURCE" "$COMBINED_SOURCE" "$STACKED_SOURCE"; do
             git diff --exit-code "$ARCHIVE_SOURCE" "$source" -- \
               core/capi cmake CMakeLists.txt CMakePresets.json rust/cudaq-pulse-sys/src/bindings.rs
             git diff --exit-code "$BASE_SOURCE" "$source" -- \
@@ -79,7 +76,7 @@ jobs:
               return [row for row in tomllib.loads(lock)["package"] if "source" in row]
 
           base = registry_packages(os.environ["BASE_SOURCE"])
-          for var in ("COMBINED_SOURCE", "ELECTRONICS_SOURCE", "SPECTRA_SOURCE"):
+          for var in ("COMBINED_SOURCE", "STACKED_SOURCE"):
               if registry_packages(os.environ[var]) != base:
                   raise SystemExit(f"{var} changes registry dependencies")
           PY
@@ -128,62 +125,35 @@ jobs:
             printf '%s\n' "$status" > "$result/$label/gate.exit"
           }
           measure base-1 "$BASE_SOURCE"
-          measure combined-1 "$COMBINED_SOURCE"
-          measure electronics-1 "$ELECTRONICS_SOURCE"
-          measure spectra-1 "$SPECTRA_SOURCE"
-          measure spectra-2 "$SPECTRA_SOURCE"
-          measure electronics-2 "$ELECTRONICS_SOURCE"
-          measure combined-2 "$COMBINED_SOURCE"
+          measure stacked-1 "$STACKED_SOURCE"
+          measure stacked-2 "$STACKED_SOURCE"
           measure base-2 "$BASE_SOURCE"
-      - name: Verify the published electronics API and Rustdoc paths
-        if: ${{ !cancelled() }}
+      - name: Verify the combined public API, CPU tests, and Rustdoc
         run: |
           set -euo pipefail
-          git switch --detach "$ELECTRONICS_SOURCE"
+          git switch --detach "$STACKED_SOURCE"
           (
             cd rust
             cargo fmt --all --check
-            cargo clippy --locked -p cudaq-pulse-electronics -p cudaq-pulse --all-targets -- -D warnings
-            cargo test --locked -p cudaq-pulse \
-              --test electronics --test electronics_display --test units --test parity_symbols
+            cargo clippy --locked -p cudaq-pulse-electronics -p cudaq-pulse-spectra \
+              -p cudaq-pulse --all-targets -- -D warnings
+            cargo test --locked -p cudaq-pulse --test electronics --test electronics_display \
+              --test units --test system_corpus --test idle_stagger --test parity_symbols
             cargo check --locked -p cudaq-pulse --no-default-features
             RUSTDOCFLAGS="-D warnings -D missing-docs" \
               cargo doc --locked --no-deps -p cudaq-pulse --all-features
           )
           uv run --no-project python tools/check-rust-parity.py \
             --require-complete --rustdoc-dir rust/target/doc
-      - name: Verify linked spectrum, system, and Rustdoc behavior
-        if: ${{ !cancelled() }}
-        run: |
-          set -euo pipefail
-          git switch --detach "$SPECTRA_SOURCE"
-          (
-            cd rust
-            cargo fmt --all --check
-            cargo clippy --locked -p cudaq-pulse-spectra -p cudaq-pulse --all-targets -- -D warnings
-            cargo test --locked -p cudaq-pulse \
-              --test system_corpus --test tuning_curves --test idle_stagger --test parity_symbols
-            RUSTDOCFLAGS="-D warnings -D missing-docs" \
-              cargo doc --locked --no-deps -p cudaq-pulse --all-features
-          )
-          uv run --no-project python tools/check-rust-parity.py \
-            --require-complete --rustdoc-dir rust/target/doc
-      - name: Apply the unchanged build budgets to each variant
+      - name: Apply unchanged limits to both combined samples
         if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           result="$RUNNER_TEMP/rust-build-times"
-          passing=0
-          for variant in electronics spectra; do
-            if [[ $(cat "$result/$variant-1/gate.exit" "$result/$variant-2/gate.exit") == $'0\n0' ]]; then
-              echo "$variant passed both samples" | tee -a "$GITHUB_STEP_SUMMARY"
-              passing=1
-            fi
-          done
-          test "$passing" = 1
+          test "$(cat "$result/stacked-1/gate.exit" "$result/stacked-2/gate.exit")" = $'0\n0'
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: matched-rust-leaf-build-times
+          name: matched-combined-rust-leaf-build-times
           path: ${{ runner.temp }}/rust-build-times
           if-no-files-found: error
