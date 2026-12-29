@@ -268,7 +268,10 @@ impl Timeline {
             && !per_controller.is_empty()
         {
             // Only the concrete report associates submits and takes with a controller.
-            for entry in schedule.classical_report().map_err(TimelineError::Schedule)? {
+            for entry in schedule
+                .classical_report()
+                .map_err(TimelineError::Schedule)?
+            {
                 let call = entry.call;
                 if !per_controller.contains(&call.link) {
                     continue;
