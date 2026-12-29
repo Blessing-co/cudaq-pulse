@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-name: Compare independent Rust leaf builds
+name: Verify the Rust measurement diagnostic
 
 on:
   push:
@@ -11,21 +11,19 @@ permissions:
   contents: read
 
 jobs:
-  compare:
+  rustdoc:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 15
     concurrency:
-      group: pulse-rust-build-times-replay
+      group: pulse-rust-staging-native-3
       queue: max
     container:
       image: ghcr.io/nvidia/cudaq-pulse/perf-gate@sha256:ced99b381105a44c1f08fc82f8e7cba598e9e484c2f2f65668328443dcd81dfa
-      options: --security-opt seccomp=unconfined
     defaults:
       run:
         shell: bash
     env:
-      CANDIDATE: b723cb82dd09b28a98083731e6651c175a9785f1
-      REFERENCE: 257ce806f2e6d7b5c9498aa87649d24c72175762
+      BASE: 257ce806f2e6d7b5c9498aa87649d24c72175762
       ARCHIVE_PRODUCT: 4c4818c8c3ed80b271ee1128135f1001a8969e84
       ARCHIVE_WORKFLOW: 9b97dda7ba041cd12d4ec8ec017d96acb5d95173
       ARCHIVE_RUN: '52429843140'
@@ -41,50 +39,29 @@ jobs:
           path: ${{ runner.temp }}/stable-archive
           run-id: ${{ env.ARCHIVE_RUN }}
           github-token: ${{ github.token }}
-      - name: Verify the installed ABI and unchanged benchmark inputs
+      - name: Verify the source and installed ABI
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^2)" = "$CANDIDATE"
-          test "$(git rev-parse HEAD^3)" = "$REFERENCE"
+          candidate=$(git rev-parse HEAD^2)
+          test "$(git rev-parse "$candidate^")" = "$BASE"
+          test "$(git diff --name-only "$BASE" "$candidate")" = rust/cudaq-pulse/src/lib.rs
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARCHIVE_RUN" --jq .head_sha)" = "$ARCHIVE_WORKFLOW"
           test "$(git rev-parse "$ARCHIVE_WORKFLOW^2")" = "$ARCHIVE_PRODUCT"
-          for source in "$REFERENCE" "$CANDIDATE"; do
-            git diff --exit-code "$ARCHIVE_PRODUCT" "$source" -- \
-              core/capi/abi cmake CMakeLists.txt CMakePresets.json rust/cudaq-pulse-sys \
-              core/capi/include ':(exclude)core/capi/include/cudaq-pulse-c/module.h'
-            git diff --exit-code "$ARCHIVE_PRODUCT" "$source" -- \
-              benchmarks/rust/build_times.py rust/rust-toolchain.toml \
-              rust/cudaq-pulse-bench/fixtures/target.json tests/parity/fixtures/load_width.mlir
-          done
-          prefix="$(mktemp -d "$RUNNER_TEMP/cudaq-pulse-c.XXXXXXXX")"
+          git diff --exit-code "$ARCHIVE_PRODUCT" "$candidate" -- \
+            core/capi/abi cmake CMakeLists.txt CMakePresets.json rust/cudaq-pulse-sys \
+            core/capi/include ':(exclude)core/capi/include/cudaq-pulse-c/module.h'
+          git switch --detach "$candidate"
+          prefix=$(mktemp -d "$RUNNER_TEMP/cudaq-pulse-c.XXXXXXXX")
           tar -xzf "$RUNNER_TEMP/stable-archive/cudaq-pulse-c-1.0.0-linux-x86_64.tar.gz" -C "$prefix"
-          readelf -d "$prefix/lib/libcudaq_pulse_c.so" | grep -E '\(SONAME\).*\[libcudaq_pulse_c\.so\.1\]'
+          readelf -d "$prefix/lib/libcudaq_pulse_c.so" | grep -F '[libcudaq_pulse_c.so.1]'
           echo "CUDAQ_PULSE_C_DIR=$prefix" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=$prefix/lib" >> "$GITHUB_ENV"
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3e951 # v10.4.2
         with:
-          version: "0.12.23"
-          python-version: "3.12.15"
-      - name: Verify registry dependencies are identical
-        run: |
-          uv run --no-project python - <<'PY'
-          import os
-          import subprocess
-          import tomllib
-
-          def registry_packages(revision):
-              lock = subprocess.check_output(
-                  ["git", "show", f"{revision}:rust/Cargo.lock"], text=True
-              )
-              return [row for row in tomllib.loads(lock)["package"] if "source" in row]
-
-          base = registry_packages(os.environ["ARCHIVE_PRODUCT"])
-          for var in ("REFERENCE", "CANDIDATE"):
-              if registry_packages(os.environ[var]) != base:
-                  raise SystemExit(f"{var} changes registry dependencies")
-          PY
+          version: '0.12.23'
+          python-version: '3.12.15'
       - name: Install the pinned Rust toolchain
         working-directory: rust
         run: |
@@ -107,68 +84,40 @@ jobs:
           chmod +x "$installer"
           "$installer" -y --default-toolchain none --no-modify-path
           cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
-          version="$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' rust-toolchain.toml)"
-          test -n "$version"
+          version=$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' rust-toolchain.toml)
           "$cargo_bin/rustup" toolchain install "$version" --profile minimal --no-self-update \
             --component rustfmt --component clippy
           echo "$cargo_bin" >> "$GITHUB_PATH"
-      - name: Typecheck the exact Rust workspace before timing
+      - name: Verify the compile-fail examples
         working-directory: rust
-        env:
-          CUDAQ_PULSE_SYS_NO_LINK: "1"
-          CARGO_TARGET_DIR: ${{ runner.temp }}/candidate-typecheck
         run: |
           set -euo pipefail
-          git switch --detach "$CANDIDATE"
-          cargo check --locked --workspace --all-targets
-      - name: Repeat all variants with the original build budgets
-        run: |
-          set -euo pipefail
-          result="$RUNNER_TEMP/rust-build-times"
-          mkdir -p "$result"
-          lscpu > "$result/cpu.txt"
-          measure() {
-            local label="$1" source="$2" status=0
-            git switch --detach "$source"
-            uv run --no-project python benchmarks/rust/build_times.py "$result/$label" --strict \
-              | tee "$result/$label.log" "$GITHUB_STEP_SUMMARY" || status=$?
-            if [[ ! -s "$result/$label/summary.json" ]]; then
-              echo "$label did not produce a build-time summary" | tee -a "$GITHUB_STEP_SUMMARY"
-              status=2
-            fi
-            printf '%s\n' "$status" > "$result/$label/gate.exit"
-          }
-          measure reference-1 "$REFERENCE"
-          measure candidate-1 "$CANDIDATE"
-          measure candidate-2 "$CANDIDATE"
-          measure reference-2 "$REFERENCE"
-      - name: Verify the combined public API, CPU tests, and Rustdoc
-        run: |
-          set -euo pipefail
-          git switch --detach "$CANDIDATE"
-          (
-            cd rust
-            cargo fmt --all --check
-            cargo clippy --locked -p cudaq-pulse-common -p cudaq-pulse-codec -p cudaq-pulse-electronics -p cudaq-pulse-spectra \
-              -p cudaq-pulse --all-targets -- -D warnings
-            cargo test --locked -p cudaq-pulse --test electronics --test electronics_display \
-              --test units --test unit_warnings --test parity_symbols --test drift \
-              --test calibration_search_constructors --test controller_scalar_settings
-            cargo check --locked -p cudaq-pulse --no-default-features
-            RUSTDOCFLAGS="-D warnings -D missing-docs" \
-              cargo doc --locked --no-deps -p cudaq-pulse --all-features
-          )
-          uv run --no-project python tools/check-rust-parity.py \
-            --require-complete --rustdoc-dir rust/target/doc
-      - name: Apply unchanged limits to both staging candidate samples
-        if: ${{ !cancelled() }}
-        run: |
-          set -euo pipefail
-          result="$RUNNER_TEMP/rust-build-times"
-          test "$(cat "$result/candidate-1/gate.exit" "$result/candidate-2/gate.exit")" = $'0\n0'
+          cargo fmt --all --check
+          cargo test --locked --doc -p cudaq-pulse 2>&1 | tee "$RUNNER_TEMP/rustdoc.log"
+          probe=cudaq-pulse/examples/p7_diagnostic_probe.rs
+          test ! -e "$probe"
+          trap 'rm -f "$probe"' EXIT
+          awk '/^\/\/\/ ```compile_fail,E0369$/ { found=1; next }
+               found && /^\/\/\/ ```$/ { exit }
+               found { sub(/^\/\/\/ ?/, ""); print }' cudaq-pulse/src/lib.rs > "$probe"
+          grep -F 'if measured == 1 {' "$probe"
+          printf '\nfn main() {}\n' >> "$probe"
+          cp "$probe" "$RUNNER_TEMP/comparison.rs"
+          sed 's/if measured == 1 {/if measured {/' "$RUNNER_TEMP/comparison.rs" > "$probe"
+          cargo check --locked -p cudaq-pulse --example p7_diagnostic_probe
+          cp "$RUNNER_TEMP/comparison.rs" "$probe"
+          if cargo check --locked -p cudaq-pulse --example p7_diagnostic_probe \
+            --message-format=json > "$RUNNER_TEMP/measurement-diagnostic.jsonl"; then
+            echo 'Comparing a measurement to an integer unexpectedly compiled'
+            exit 1
+          fi
+          jq -e -s 'any(.[]; .message.code.code? == "E0369" and
+            (.message.spans | any(.is_primary and .text[0].text == "    if measured == 1 {")))' \
+            "$RUNNER_TEMP/measurement-diagnostic.jsonl"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: matched-rust-independent-leaf-build-times
-          path: ${{ runner.temp }}/rust-build-times
-          if-no-files-found: error
+          name: rust-p7-rustdoc
+          path: |
+            ${{ runner.temp }}/rustdoc.log
+            ${{ runner.temp }}/measurement-diagnostic.jsonl

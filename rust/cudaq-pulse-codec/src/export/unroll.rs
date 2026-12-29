@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::{Condition, ControllerLine, EventKind, Tone};
 use crate::backends::{FORMAT, STRUCTURED_FORMAT};
-use cudaq_pulse_common::timing::controller_ratio;
+use cudaq_pulse_electronics::timing::controller_ratio;
 
 mod lines;
 mod waveforms;

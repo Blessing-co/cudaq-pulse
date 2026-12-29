@@ -12,7 +12,8 @@ pub mod drift;
 pub mod electronics;
 
 #[doc(hidden)]
-pub mod units;
-
+pub mod formatting;
 #[doc(hidden)]
-pub use cudaq_pulse_common::{formatting, timing};
+pub mod timing;
+#[doc(hidden)]
+pub mod units;

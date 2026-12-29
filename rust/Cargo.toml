@@ -6,7 +6,6 @@ members = [
     "cudaq-pulse-sys",
     "cudaq-pulse",
     "cudaq-pulse-codec",
-    "cudaq-pulse-common",
     "cudaq-pulse-electronics",
     "cudaq-pulse-macros",
     "cudaq-pulse-spectra",
