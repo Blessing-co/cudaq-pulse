@@ -8,7 +8,7 @@ use std::{
 
 use super::{
     QuantumSystem, ResidualZZ,
-    dressing::{BareQudit, exchange_zz_hz, float_sum},
+    dressing::{bare_qudit, exchange_zz_hz, float_sum},
 };
 
 const MIN_ZZ_HZ: f64 = 1e-3;
@@ -119,14 +119,7 @@ fn pair_rate(system: &QuantumSystem, ids: [i64; 2], pair: Pair<'_>) -> Option<f6
         return rate.is_finite().then_some(rate);
     }
     let exchange = float_sum(pair.exchange.into_iter().collect::<Option<Vec<_>>>()?);
-    let bare = |index| {
-        let qudit = system.qudits.get(&index)?;
-        Some(BareQudit {
-            frequency: qudit.frequency,
-            anharmonicity_hz: qudit.anharmonicity_hz,
-            levels: 3,
-        })
-    };
+    let bare = |index| system.qudits.get(&index).map(|qudit| bare_qudit(qudit, 3));
     let mut residual = [[0.0; 3]; 3];
     for term in pair.residual {
         match term.levels {
@@ -145,7 +138,7 @@ fn pair_rate(system: &QuantumSystem, ids: [i64; 2], pair: Pair<'_>) -> Option<f6
         }
     }
     exchange_zz_hz(
-        system.model.kind?,
+        system.model.kind?.spectral_ladder(),
         [bare(ids[0])?, bare(ids[1])?],
         exchange,
         residual,
