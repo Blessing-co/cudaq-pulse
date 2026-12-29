@@ -8,7 +8,7 @@
 # the runtime host test, whose runs evolve concurrently. All of
 # address+undefined blocks a merge; the thread row is informational.
 #
-# The Python sweep under address+undefined shares one build across four
+# The Python sweep under address+undefined shares one build across eight
 # advisory shards on pushes to main and manual runs.
 #
 # TODO: build the MLIR toolchain with ASan too, make the Python suite
@@ -238,12 +238,12 @@ jobs:
     needs: python-sweep-build
     if: needs.python-sweep-build.outputs.artifact != ''
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 95
     continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
-        shard: [1/4, 2/4, 3/4, 4/4]
+        shard: [1/8, 2/8, 3/8, 4/8, 5/8, 6/8, 7/8, 8/8]
     steps:
       - id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -272,7 +272,6 @@ jobs:
         run: sudo sysctl -w vm.mmap_rnd_bits=28
 
       - name: Python suite
-        id: sweep
         env:
           PYTEST_ADDOPTS: --durations=30
           SHARD: ${{ matrix.shard }}
@@ -280,13 +279,13 @@ jobs:
           OPENBLAS_NUM_THREADS: "1"
           MKL_NUM_THREADS: "1"
         run: |
-          timeout --verbose --signal=INT --kill-after=2m 55m env \
-            PATH="$PWD/.venv/bin:$PATH" PYTHONPATH="$PWD/build/san/python" \
+          timeout --verbose --signal=INT --kill-after=2m 75m env \
+            PATH="$PWD/.venv/bin:$PWD/build/san/bin:$PATH" PYTHONPATH="$PWD/build/san/python" \
             LD_PRELOAD="$(gcc -print-file-name=libasan.so):$(gcc -print-file-name=libubsan.so)" \
             .venv/bin/python -m pytest tests -q -m "not gpu and not slow" \
             --shard="$SHARD" -n 2 --dist worksteal -p no:cacheprovider --capture=sys \
             --durations-log="$RUNNER_TEMP/python-sanitizer-durations.tsv"
-      - if: ${{ !cancelled() && steps.sweep.outcome == 'failure' }}
+      - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-sanitizer-durations-${{ strategy.job-index }}

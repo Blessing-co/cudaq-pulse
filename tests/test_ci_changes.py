@@ -1076,10 +1076,10 @@ def test_the_python_sweep_under_the_sanitizers_is_advisory():
     sweep = _job_text("sanitizers.yml", "python-sweep")
     assert "    name: sanitizers (python sweep ${{ matrix.shard }}, advisory)\n" in sweep
     assert "\n    continue-on-error: true\n" in sweep
-    assert "shard: [1/4, 2/4, 3/4, 4/4]" in sweep
+    assert "shard: [1/8, 2/8, 3/8, 4/8, 5/8, 6/8, 7/8, 8/8]" in sweep
     assert '--shard="$SHARD"' in sweep
     assert '-m "not gpu and not slow"' in sweep
-    assert 'PATH="$PWD/.venv/bin:$PATH"' in sweep
+    assert 'PATH="$PWD/.venv/bin:$PWD/build/san/bin:$PATH"' in sweep
 
 
 def test_the_nightly_hash_seeds_are_drawn_each_run_logged_and_counted():
