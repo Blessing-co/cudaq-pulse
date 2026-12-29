@@ -210,7 +210,8 @@ impl fmt::Display for SystemError {
                 let candidates: Vec<_> = names.iter().map(String::as_str).collect();
                 let name = spec.split_once(':').map_or(spec.as_str(), |(name, _)| name);
                 let hint = closest(name, &candidates).map_or(String::new(), |near| {
-                    format!("did you mean {}? ", PythonString(near))
+                    let suggestion = format!("{near}{}", &spec[name.len()..]);
+                    format!("did you mean {}? ", PythonString(&suggestion))
                 });
                 write!(
                     f,

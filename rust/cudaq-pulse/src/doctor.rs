@@ -6,13 +6,18 @@
 //! Run `cudaq-pulse-doctor --help` for system, GPU, and editor checks and
 //! the option to emit JSON.
 
-use std::{env, ffi::OsString, io};
+use std::{
+    env,
+    ffi::{OsStr, OsString},
+    io,
+    path::Path,
+};
 
 use crate::{
     CompileOptions, Scheduled, abi_version, compile,
     gpu::{GpuRuntime, GpuRuntimeError},
     simulation::{CpuProgramOptions, DensityResult},
-    system::{QuantumSystem, SystemError},
+    system::{QuantumSystem, SystemError, available_quantum_systems},
 };
 use serde_json::{Value, json};
 
@@ -121,6 +126,33 @@ fn system_error(error: SystemError) -> Value {
             .collect(),
     };
     json!({"ok": false, "error": error.to_string(), "problems": problems})
+}
+
+fn system_report(spec: &OsStr) -> Value {
+    let path = Path::new(spec);
+    if path.is_dir() {
+        let names = available_quantum_systems();
+        let registered = spec.to_str().is_some_and(|spec| {
+            let name = spec.split_once(':').map_or(spec, |(name, _)| name);
+            names.iter().any(|registered| registered == name)
+        });
+        if !registered {
+            let file = path.display().to_string();
+            let example = path.join("lab.json");
+            let message = format!(
+                "{file} is a directory, not a system file; give the path of a system file, \
+                 such as {}, or a registered name: {}",
+                example.display(),
+                names.join(", ")
+            );
+            return json!({
+                "ok": false,
+                "error": message,
+                "problems": [{"path": "", "message": message, "fix": "", "file": file}],
+            });
+        }
+    }
+    QuantumSystem::from_spec(spec).map_or_else(system_error, |system| system_details(&system))
 }
 
 fn gpu_probe(mode: &Mode, program: &Scheduled, options: &CpuProgramOptions<'_>) -> Value {
@@ -274,8 +306,7 @@ pub fn run(
             return Ok(0);
         }
         Mode::System(spec) => {
-            let mut report = QuantumSystem::from_spec(&spec)
-                .map_or_else(system_error, |system| system_details(&system));
+            let mut report = system_report(&spec);
             report["exit_code"] = json!(u8::from(report["ok"] != true));
             report
         }
