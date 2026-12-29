@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::{cmp::Reverse, fmt};
+use std::fmt;
 
 use num_bigint::BigUint;
 
@@ -18,11 +18,7 @@ struct WalkCounts {
 
 fn walked_copies(repeats: &[TimedRepeat]) -> WalkCounts {
     // Python's tree omits empty repeats and sorts outer ranges first.
-    let mut ordered: Vec<_> = repeats
-        .iter()
-        .filter(|repeat| !repeat.range.is_empty())
-        .collect();
-    ordered.sort_by_key(|repeat| (repeat.range.start, Reverse(repeat.range.end)));
+    let ordered = TimedRepeat::nonempty_in_nesting_order(repeats);
 
     let mut total = WalkCounts::default();
     let mut containing = Vec::<(usize, WalkCounts)>::new();

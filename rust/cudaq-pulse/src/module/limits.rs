@@ -20,7 +20,7 @@ mod coupling;
 mod drive;
 mod shared;
 use coupling::CouplingVoltage;
-use drive::{ControllerFrequencyOffset, ControllerSlew, diagnostic_line};
+use drive::{ControllerFrequencyOffset, ControllerSlew, diagnostic_line, order_drive_diagnostics};
 use shared::SharedOutputs;
 
 /// Limits of a controller, in program cycles unless otherwise specified.
@@ -455,7 +455,7 @@ impl TargetControllerLimits {
                 drive_violations.push((diagnostic_line(&message)?, prefix(message)));
             }
         }
-        drive_violations.sort_by_key(|(line, _)| *line);
+        order_drive_diagnostics(&mut drive_violations);
         violations.extend(drive_violations.into_iter().map(|(_, message)| message));
         if let Some(coupling) = &self.coupling_voltage {
             violations.extend(coupling.check(module)?.violations);

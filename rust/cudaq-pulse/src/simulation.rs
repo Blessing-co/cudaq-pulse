@@ -314,7 +314,7 @@ pub(crate) unsafe fn evolve_cpu_trajectory(
     controls: Option<&PreparedPairControls>,
 ) -> Result<(), Error> {
     let mut input: Vec<_> = state.iter().copied().map(Into::into).collect();
-    with_program_control_options(options, false, controls, |inputs| {
+    with_program_control_options(options, false, controls, &mut |inputs| {
         // SAFETY: The caller keeps the module alive. The remaining pointers
         // borrow live, writable values through the call.
         unsafe {
@@ -386,12 +386,12 @@ pub fn simulate_cpu(simulation: &CpuSimulation<'_>) -> Result<CpuSimulationResul
     density_result(simulation.dimension, &result)
 }
 
-pub(crate) fn with_program_options<T>(
+pub(crate) fn with_program_options(
     options: &CpuProgramOptions<'_>,
     bounded_classical_window: bool,
     controls: &[sys::cqp_pair_control_callback],
-    call: impl FnOnce(&sys::cqp_cpu_program_options) -> T,
-) -> T {
+    call: &mut dyn FnMut(&sys::cqp_cpu_program_options) -> sys::cqp_status,
+) -> sys::cqp_status {
     let integers = |values: &[i64]| sys::cqp_span_i64 {
         data: values.as_ptr(),
         size: values.len(),
@@ -540,7 +540,7 @@ pub(crate) fn with_program_control_options(
     options: &CpuProgramOptions<'_>,
     bounded_classical_window: bool,
     controls: Option<&PreparedPairControls>,
-    call: impl FnOnce(&sys::cqp_cpu_program_options) -> sys::cqp_status,
+    call: &mut dyn FnMut(&sys::cqp_cpu_program_options) -> sys::cqp_status,
 ) -> Result<(), Error> {
     if let Some(controls) = controls {
         controls.with_descriptors(|descriptors| {
@@ -581,7 +581,7 @@ pub(crate) unsafe fn propagate_cpu(
     let mut small = [Complex64::default().into(); MAX_MATRIX_SIZE];
     let mut large = (capacity > small.len()).then(|| vec![Complex64::default().into(); capacity]);
     let result = large.as_deref_mut().unwrap_or(&mut small);
-    with_program_control_options(options, bounded_classical_window, controls, |inputs| {
+    with_program_control_options(options, bounded_classical_window, controls, &mut |inputs| {
         // SAFETY: The caller borrows the module, the marshaller keeps all
         // buffers live for this call, and the outputs are writable.
         unsafe {

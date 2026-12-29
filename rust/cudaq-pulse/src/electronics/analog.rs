@@ -157,7 +157,7 @@ impl From<Amplifier> for Stage {
 /// Accumulate large and small stages independently of the path's physical order.
 pub(super) fn sum_stages(values: impl Iterator<Item = f64>) -> f64 {
     let mut values: Vec<_> = values.collect();
-    values.sort_by(|a, b| a.abs().total_cmp(&b.abs()).then_with(|| a.total_cmp(b)));
+    values.sort_unstable_by(|a, b| a.abs().total_cmp(&b.abs()).then_with(|| a.total_cmp(b)));
     let (mut sum, mut correction) = (0.0_f64, 0.0);
     for value in values {
         let next = sum + value;

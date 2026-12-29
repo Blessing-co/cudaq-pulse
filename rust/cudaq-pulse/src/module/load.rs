@@ -132,7 +132,10 @@ fn load_value(name: &str, value: LoadValue<'_>) -> sys::cqp_load_value {
 }
 
 impl ReadOptions<'_> {
-    fn with_native<T>(&self, call: impl FnOnce(&sys::cqp_read_options) -> T) -> T {
+    fn with_native(
+        &self,
+        call: &mut dyn FnMut(&sys::cqp_read_options) -> sys::cqp_status,
+    ) -> sys::cqp_status {
         let definitions = self
             .definitions
             .into_iter()
@@ -167,23 +170,23 @@ impl Module {
     pub fn read(bytes: &[u8], options: &ReadOptions<'_>) -> Result<Self, Error> {
         check_abi()?;
         let mut out = ptr::null_mut();
-        options.with_native(|options| {
+        let status = options.with_native(&mut |options| {
             // SAFETY: The options and borrowed byte slice stay live throughout
             // the call. `out` is a valid handle output slot.
-            check_status(unsafe {
-                sys::cqp_module_read(bytes.as_ptr().cast(), bytes.len(), options, &mut out)
-            })
-        })?;
+            unsafe { sys::cqp_module_read(bytes.as_ptr().cast(), bytes.len(), options, &mut out) }
+        });
+        check_status(status)?;
         Self::from_raw(out, "read module")
     }
 
     /// Supply named calibration definitions for resolution during scheduling.
     pub fn resolve_definitions(&self, options: &ReadOptions<'_>) -> Result<(), Error> {
-        options.with_native(|options| {
+        let status = options.with_native(&mut |options| {
             // SAFETY: The module and options' inputs stay live. The native
             // library copies the definitions before returning.
-            check_status(unsafe { sys::cqp_module_resolve_definitions(self.raw.as_ptr(), options) })
-        })
+            unsafe { sys::cqp_module_resolve_definitions(self.raw.as_ptr(), options) }
+        });
+        check_status(status)
     }
 
     /// Select and load an entry from this module without mutating it.
@@ -193,7 +196,7 @@ impl Module {
         clock_ghz: f64,
     ) -> Result<Self, Error> {
         let mut out = ptr::null_mut();
-        let status = replacement.with_native(|raw| {
+        let status = replacement.with_native(&mut |raw| {
             // SAFETY: The input module and replacement slices are live, and
             // the output slot receives an independently owned module.
             unsafe { sys::cqp_module_swap_definitions(self.raw.as_ptr(), raw, clock_ghz, &mut out) }

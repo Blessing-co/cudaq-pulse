@@ -367,7 +367,7 @@ impl GpuRuntime {
             data: ptr::null(),
             size: 0,
         });
-        let status = with_program_options(options, false, &[], |inputs| {
+        let status = with_program_options(options, false, &[], &mut |inputs| {
             // SAFETY: The marshaller keeps nested inputs live, both handles
             // are borrowed, and the result slots are writable.
             unsafe {
