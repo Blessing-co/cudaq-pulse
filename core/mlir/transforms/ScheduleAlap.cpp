@@ -16121,10 +16121,16 @@ static void peelFront(mlir::scf::ForOp loop) {
 static mlir::scf::ForOp splitFront(mlir::scf::ForOp loop, int64_t rounds) {
   int64_t lb = *pulse::constantIndex(loop.getLowerBound());
   int64_t step = *pulse::constantIndex(loop.getStep());
+  // The split index lies between the bounds, but its distance from lb can
+  // exceed INT64_MAX. Compute it modulo 2**64 before converting back.
+  uint64_t distance =
+      static_cast<uint64_t>(rounds) * static_cast<uint64_t>(step);
+  int64_t splitIndex =
+      static_cast<int64_t>(static_cast<uint64_t>(lb) + distance);
   // Numbered before the copy, which keeps the numbers.
   auto readouts = loopReadouts(loop);
   mlir::OpBuilder builder(loop);
-  mlir::Value at = indexConstant(builder, loop.getLoc(), lb + rounds * step);
+  mlir::Value at = indexConstant(builder, loop.getLoc(), splitIndex);
   auto front = mlir::cast<mlir::scf::ForOp>(builder.clone(*loop));
   front.setUpperBound(at);
   loop.getInitArgsMutable().assign(front.getResults());

@@ -12,6 +12,21 @@
 
 // CHECK: func.func @main(){{.*}}pulse.test_jump_checks = array<i64: [[N:[1-9][0-9]*]], [[N]]>
 
+// The same five rounds with induction indices far enough apart that the
+// offset of the split from the lower bound exceeds INT64_MAX.
+// RUN: sed -e 's/%c0 = arith.constant 0 : index/%c0 = arith.constant -9000000000000000000 : index/' \
+// RUN:     -e 's/%c1 = arith.constant 1 : index/%c1 = arith.constant 3500000000000000000 : index/' \
+// RUN:     -e 's/%c5 = arith.constant 5 : index/%c5 = arith.constant 8500000000000000000 : index/' %s \
+// RUN:   | env CUDAQ_PULSE_TEST_JUMP_CHECKS=1 cudaq-pulse-opt --pulse-schedule-asap --pulse-verify - \
+// RUN:   | FileCheck %s --check-prefix=WIDE
+// WIDE: func.func @main(){{.*}}pulse.test_jump_checks = array<i64: 1, 1>
+// WIDE: [[LOW:%[^ ]+]] = arith.constant -9000000000000000000 : index
+// WIDE: [[STEP:%[^ ]+]] = arith.constant 3500000000000000000 : index
+// WIDE: [[HIGH:%[^ ]+]] = arith.constant 8500000000000000000 : index
+// WIDE: [[SPLIT:%[^ ]+]] = arith.constant 1500000000000000000 : index
+// WIDE: scf.for {{%[^ ]+}} = [[LOW]] to [[SPLIT]] step [[STEP]]
+// WIDE: scf.for {{%[^ ]+}} = [[SPLIT]] to [[HIGH]] step [[STEP]]
+
 !d = !pulse.drive_line
 !r = !pulse.readout_line
 !t = !pulse.tone
