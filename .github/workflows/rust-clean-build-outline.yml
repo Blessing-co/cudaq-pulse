@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-name: Verify consolidated Rust cleanup
+
+name: Compare clean Rust user builds on one host
 
 on:
   push:
@@ -11,137 +12,151 @@ permissions:
   contents: read
 
 jobs:
-  rust:
+  compare-build-times:
+    name: Compare clean Rust user builds on the same host
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 20
     concurrency:
-      group: pulse-rust-staging-native-1
+      group: pulse-rust-staging-native-3
       queue: max
+    container:
+      image: ghcr.io/nvidia/cudaq-pulse/perf-gate@sha256:ced99b381105a44c1f08fc82f8e7cba598e9e484c2f2f65668328443dcd81dfa
+      options: --security-opt seccomp=unconfined
+    defaults:
+      run:
+        shell: bash
+    env:
+      QUALIFIED: 257ce806f2e6d7b5c9498aa87649d24c72175762
+      CLEANUP: b05a79455928134c6ec713a9378253aeec6affcf
+      ARCHIVE_PRODUCT: 4c4818c8c3ed80b271ee1128135f1001a8969e84
+      ARCHIVE_WORKFLOW: 9b97dda7ba041cd12d4ec8ec017d96acb5d95173
+      ARCHIVE_RUN: '52429843140'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify the cleanup and qualified base
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: abi-1-cpu-linux-x86_64-attempt-1
+          path: ${{ runner.temp }}/stable-archive
+          run-id: ${{ env.ARCHIVE_RUN }}
+          github-token: ${{ github.token }}
+      - name: Verify the exact products, build inputs and installed ABI
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          product=$(git rev-parse HEAD^2)
-          base=257ce806f2e6d7b5c9498aa87649d24c72175762
-          test "$(git merge-base "$base" "$product")" = "$base"
-          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/rust-clean-build-outline.yml
-          git diff --exit-code "$base" "$product" -- core examples benchmarks tests/parity/fixtures \
-            rust/Cargo.lock rust/PARITY.toml rust/KERNEL_LANGUAGE.toml rust/WAIVERS_APPROVED.toml \
-            rust/cudaq-pulse-sys
-          git diff --check "$base" "$product"
+          test "$(git merge-base "$QUALIFIED" "$CLEANUP")" = "$QUALIFIED"
+          test "$(git diff --name-only "$CLEANUP" HEAD)" = .github/workflows/rust-clean-build-outline.yml
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARCHIVE_RUN" --jq .head_sha)" = "$ARCHIVE_WORKFLOW"
+          test "$(git rev-parse "$ARCHIVE_WORKFLOW^2")" = "$ARCHIVE_PRODUCT"
+          git diff --exit-code "$QUALIFIED" "$CLEANUP" -- core benchmarks rust/Cargo.lock \
+            rust/rust-toolchain.toml rust/cudaq-pulse-bench rust/cudaq-pulse-sys tests/parity/fixtures/load_width.mlir
+          git diff --exit-code "$ARCHIVE_PRODUCT" "$CLEANUP" -- \
+            core/capi/abi cmake CMakeLists.txt CMakePresets.json rust/cudaq-pulse-sys \
+            core/capi/include ':(exclude)core/capi/include/cudaq-pulse-c/module.h'
+          prefix=$(mktemp -d "$RUNNER_TEMP/cudaq-pulse-c.XXXXXXXX")
+          tar -xzf "$RUNNER_TEMP/stable-archive/cudaq-pulse-c-1.0.0-linux-x86_64.tar.gz" -C "$prefix"
+          readelf -d "$prefix/lib/libcudaq_pulse_c.so" | grep -F '[libcudaq_pulse_c.so.1]'
+          echo "CUDAQ_PULSE_C_DIR=$prefix" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$prefix/lib" >> "$GITHUB_ENV"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: '3.12'
-      - run: uv sync --locked
-      - uses: ./.github/actions/mlir-toolchain
-      - uses: ./.github/actions/ccache
-        with:
-          step: setup
-          key: linux-x86_64-rust
-      - name: Build the exact C API and Python bindings
-        run: |
-          uv run --no-sync cmake --preset dev -DCUDAQ_PULSE_BUILD_CAPI=ON
-          uv run --no-sync cmake --build build/dev --target pulse --parallel 4
-      - uses: ./.github/actions/ccache
-        with:
-          step: save
-          key: linux-x86_64-rust
-      - name: Check Rust workspace configurations
+          version: "0.12.23"
+          python-version: "3.12.15"
+      - name: Install the pinned Rust toolchain
         working-directory: rust
         run: |
           set -euo pipefail
-          cargo fmt --all --check
-          cargo clippy --locked --workspace --all-targets -- -D warnings
-          cargo check --locked --workspace --all-targets --all-features
-          cargo clippy --locked -p cudaq-pulse --no-default-features -- -D warnings
-      - name: Exercise the supported Rust features and examples
-        working-directory: rust
+          installer="$RUNNER_TEMP/rustup-init"
+          python3 - "$installer" <<'PY'
+          import hashlib
+          import sys
+          from pathlib import Path
+          from urllib.request import urlopen
+
+          url = "https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init"
+          expected = "dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13"
+          with urlopen(url, timeout=60) as source:
+              installer = source.read()
+              if hashlib.sha256(installer).hexdigest() != expected:
+                  raise SystemExit("The pinned rustup installer checksum differs")
+          Path(sys.argv[1]).write_bytes(installer)
+          PY
+          chmod +x "$installer"
+          "$installer" -y --default-toolchain none --no-modify-path
+          cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+          version="$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' rust-toolchain.toml)"
+          test -n "$version"
+          "$cargo_bin/rustup" toolchain install "$version" --profile minimal --no-self-update
+          echo "$cargo_bin" >> "$GITHUB_PATH"
+      - name: Measure both sources twice with the original budgets
         run: |
           set -euo pipefail
-          cargo test --locked --workspace --tests --no-fail-fast --features cudaq-pulse/linked-backends
-          cargo test --locked --workspace --doc
-          cargo test --locked -p cudaq-pulse --no-default-features --lib
-          cargo test --locked -p cudaq-pulse-examples --examples
-          cargo test --locked -p cudaq-pulse --features linked-backends \
-            --test emulation --test export_emulation_display --test udp_timeout -- --ignored
-      - name: Verify generated docs and parity tools
-        env:
-          PYTHONPATH: build/dev/python
+          result="$RUNNER_TEMP/rust-build-times"
+          mkdir -p "$result"
+          {
+            rustc -Vv
+            cargo --version
+            uname -r
+            lscpu
+          } | tee "$result/environment.txt"
+          measure() {
+            local label="$1" source="$2" status=0
+            git switch --detach "$source"
+            test "$(git rev-parse HEAD)" = "$source"
+            uv run --no-project python benchmarks/rust/build_times.py "$result/$label" --strict \
+              | tee "$result/$label.log" "$GITHUB_STEP_SUMMARY" || status=$?
+            test "$status" -le 1
+            test -s "$result/$label/summary.json"
+            printf '%s\n' "$status" > "$result/$label/gate.exit"
+          }
+          measure baseline-1 "$QUALIFIED"
+          measure candidate-1 "$CLEANUP"
+          measure candidate-2 "$CLEANUP"
+          measure baseline-2 "$QUALIFIED"
+      - name: Apply the original build-time gates to both candidate samples
+        run: |
+          result="$RUNNER_TEMP/rust-build-times"
+          test "$(cat "$result/candidate-1/gate.exit")" = 0
+          test "$(cat "$result/candidate-2/gate.exit")" = 0
+      - name: Record Cargo package timings
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
-          uv run --no-sync python -m pytest tests/test_docs_rust.py tests/test_full_rust_parity.py -q
-          uv run --no-sync python tools/docs-rust.py --check --strict
-          uv run --no-sync python tools/check-full-parity.py --strict
-      - name: Check the Rust API reference
-        working-directory: rust
-        env:
-          CUDAQ_PULSE_SYS_NO_LINK: '1'
-          RUSTDOCFLAGS: '-D warnings -D missing-docs'
-        run: cargo doc --locked --no-deps -p cudaq-pulse --all-features
-      - name: Verify both opcode corpora and Rustdoc links
-        env:
-          CUDAQ_PULSE_REPORT_PACKED_OPCODES: '1'
-        run: |
-          set -euo pipefail
-          mkdir cleanup-evidence
-          (
-            cd rust
-            cargo test --locked -p cudaq-pulse --lib builder_corpus:: -- --nocapture
-          ) | tee cleanup-evidence/builder.log
-          (
-            cd rust
-            cargo test --locked -p cudaq-pulse --lib kernel_macro_corpus:: -- --nocapture
-          ) | tee cleanup-evidence/kernel.log
-          uv run --no-sync python tools/check-rust-parity.py --require-complete \
-            --rustdoc-dir rust/target/doc
-          uv run --no-sync python tools/check-full-parity.py --strict \
-            --builder-log cleanup-evidence/builder.log --macro-log cleanup-evidence/kernel.log
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          uv run --no-project python - "$RUNNER_TEMP/rust-build-times" <<'PY' \
+            | tee "$RUNNER_TEMP/rust-build-times/units.md" "$GITHUB_STEP_SUMMARY"
+          import json
+          import sys
+          from pathlib import Path
+
+          root = Path(sys.argv[1])
+          print("| Capture | Package | Start (s) | Duration (s) | Codegen (s) |")
+          print("| --- | --- | ---: | ---: | ---: |")
+          decoder = json.JSONDecoder()
+          packages = {"cudaq-pulse", "cudaq-pulse-macros", "cudaq-pulse-electronics", "cudaq-pulse-codec", "syn"}
+          for report in sorted(root.glob("*/*-clean.html")):
+              payload = report.read_text().split("const UNIT_DATA =", 1)[1]
+              units, _ = decoder.raw_decode(payload.lstrip())
+              for unit in units:
+                  if unit["name"] not in packages:
+                      continue
+                  codegen = sum(
+                      phase["end"] - phase["start"]
+                      for name, phase in (unit.get("sections") or []) if name == "codegen"
+                  )
+                  print(
+                      f"| {report.parent.name}/{report.stem} | {unit['name']} "
+                      f"| {unit['start']:.2f} | {unit['duration']:.2f} | {codegen:.2f} |"
+                  )
+          PY
+      - name: Upload the Cargo timing reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.1
         with:
-          name: rust-cleanup-opcode-evidence
-          path: cleanup-evidence/
+          name: rust-matched-build-times
+          path: ${{ runner.temp }}/rust-build-times
           if-no-files-found: error
-
-  performance:
-    concurrency:
-      group: pulse-rust-staging-native-3
-      queue: max
-    uses: ./.github/workflows/rust-callgrind.yml
-    with:
-      required_gate: true
-
-  compare:
-    needs: [rust, performance]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: rust-callgrind-linux-x86_64
-          path: cleanup-perf
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: rust-callgrind-linux-x86_64
-          path: qualified-perf
-          run-id: 52455354407
-          github-token: ${{ github.token }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: rust-cleanup-opcode-evidence
-          path: cleanup-opcodes
-      - name: Compare against the qualified implementation and confirm parity
-        run: |
-          set -euo pipefail
-          python3 tools/perf-gate-rust.py --compare qualified-perf cleanup-perf \
-            --base-commit 3bf4bc816b960cc283ead4335637b87f45ddae0f --head-commit "$GITHUB_SHA" \
-            --max-regression-percent 0.4 --strict | tee -a "$GITHUB_STEP_SUMMARY"
-          python3 tools/check-full-parity.py --strict --rust-perf-artifact cleanup-perf \
-            --rust-perf-commit "$GITHUB_SHA" --builder-log cleanup-opcodes/builder.log \
-            --macro-log cleanup-opcodes/kernel.log | tee -a "$GITHUB_STEP_SUMMARY"
+          retention-days: 7
