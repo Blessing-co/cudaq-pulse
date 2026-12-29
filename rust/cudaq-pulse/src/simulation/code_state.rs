@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{Complex64, SimulationResult};
+use super::{Complex64, SimulationResult, conjugate, multiply, scale as scaled};
 use crate::Error;
 
 /// The density matrix of a qubit conditioned on remaining in its code space.
@@ -110,21 +110,6 @@ pub(crate) fn coherent_code_vectors(levels: usize, photons: f64) -> [Vec<Complex
 
 fn invalid(reason: &'static str) -> Error {
     Error::InvalidSimulationInput(reason.into())
-}
-
-fn scaled(value: Complex64, factor: f64) -> Complex64 {
-    Complex64::new(value.real * factor, value.imaginary * factor)
-}
-
-fn conjugate(value: Complex64) -> Complex64 {
-    Complex64::new(value.real, -value.imaginary)
-}
-
-fn multiply(a: Complex64, b: Complex64) -> Complex64 {
-    Complex64::new(
-        a.real * b.real - a.imaginary * b.imaginary,
-        a.real * b.imaginary + a.imaginary * b.real,
-    )
 }
 
 fn accumulate(sum: &mut Complex64, value: Complex64) {

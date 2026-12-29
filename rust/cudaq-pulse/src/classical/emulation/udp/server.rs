@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{TIMING_BYTES, TIMING_TAG};
+use super::{SLOT_BYTES, TIMING_BYTES, TIMING_TAG};
 use crate::{
     Error,
     classical::{
@@ -22,7 +22,7 @@ use crate::{
         qec::wire_routing_words,
     },
     export::ManifestFunction,
-    wire::{HEADER_BYTES, Part, Request, Response, Schema, Value, request_correlation},
+    wire::{Part, Request, Response, Schema, Value, request_correlation},
 };
 
 const BAD_REQUEST: i32 = 2;
@@ -105,7 +105,7 @@ pub fn serve_udp(
     address: SocketAddr,
     slot_bytes: usize,
 ) -> Result<UdpServer, Error> {
-    if !(HEADER_BYTES..=65_536).contains(&slot_bytes) {
+    if !SLOT_BYTES.contains(&slot_bytes) {
         return Err(Error::InvalidWireInput(
             "UDP server needs a packet-sized slot",
         ));
@@ -285,7 +285,7 @@ impl Dispatch {
             Err(_) => return response(INTERNAL_ERROR, &[]).map(Some),
         };
         reply.reserve(TIMING_BYTES);
-        reply.extend_from_slice(&TIMING_TAG.to_le_bytes());
+        reply.extend_from_slice(&TIMING_TAG);
         reply.extend_from_slice(&elapsed.to_le_bytes());
         Ok(Some(reply))
     }

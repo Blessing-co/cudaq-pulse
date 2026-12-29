@@ -2,25 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{Complex64, Error, invalid};
-
-pub(super) fn conj(value: Complex64) -> Complex64 {
-    Complex64::new(value.real, -value.imaginary)
-}
-
-pub(super) fn scale(value: Complex64, factor: f64) -> Complex64 {
-    Complex64::new(value.real * factor, value.imaginary * factor)
-}
-
-pub(super) fn multiply(left: Complex64, right: Complex64) -> Complex64 {
-    Complex64::new(
-        left.real * right.real - left.imaginary * right.imaginary,
-        left.real * right.imaginary + left.imaginary * right.real,
-    )
-}
-
-pub(super) fn add(left: Complex64, right: Complex64) -> Complex64 {
-    Complex64::new(left.real + right.real, left.imaginary + right.imaginary)
-}
+use crate::simulation::{add, conjugate, multiply, scale};
 
 fn rotate(
     left: Complex64,
@@ -31,7 +13,7 @@ fn rotate(
     (
         add(
             scale(left, cosine),
-            multiply(right, scale(conj(sine), -1.0)),
+            multiply(right, scale(conjugate(sine), -1.0)),
         ),
         add(multiply(left, sine), scale(right, cosine)),
     )
@@ -64,7 +46,7 @@ pub(super) fn diagonalize(
             let entry = matrix[row * n + column];
             let entry = Complex64::new(entry.real / maximum, entry.imaginary / maximum);
             matrix[row * n + column] = entry;
-            matrix[column * n + row] = conj(entry);
+            matrix[column * n + row] = conjugate(entry);
         }
     }
     let tolerance = f64::EPSILON * n as f64;
@@ -89,8 +71,8 @@ pub(super) fn diagonalize(
                     let (left, right) = rotate(matrix[k * n + p], matrix[k * n + q], cosine, sine);
                     matrix[k * n + p] = left;
                     matrix[k * n + q] = right;
-                    matrix[p * n + k] = conj(left);
-                    matrix[q * n + k] = conj(right);
+                    matrix[p * n + k] = conjugate(left);
+                    matrix[q * n + k] = conjugate(right);
                 }
                 matrix[p * (n + 1)].real -= tangent * magnitude;
                 matrix[q * (n + 1)].real += tangent * magnitude;

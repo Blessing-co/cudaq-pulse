@@ -10,21 +10,14 @@ use std::{
 };
 
 use cudaq_pulse::{
-    Error, ErrorKind,
+    ErrorKind,
     gpu::{GpuRuntime, GpuRuntimeError, GpuRuntimeOptions},
 };
 
 #[path = "fixtures/gpu_runtime.rs"]
 mod mock;
 
-use mock::FixtureDirectory;
-
-fn diagnostic_fixture() -> serde_json::Value {
-    serde_json::from_str(include_str!(
-        "../../../tests/parity/fixtures/frontend_diagnostics.json"
-    ))
-    .unwrap()
-}
+use mock::{FixtureDirectory, assert_gpu_metadata, diagnostic_fixture};
 
 #[test]
 fn gpu_runtime_library_looks_up_only_the_runtime_scope() {
@@ -60,17 +53,6 @@ fn gpu_runtime_library_looks_up_only_the_runtime_scope() {
         library.symbol(c"").unwrap_err().kind(),
         ErrorKind::InvalidValue
     );
-}
-
-fn assert_gpu_metadata(error: &GpuRuntimeError, expected: &serde_json::Value) {
-    assert!(std::error::Error::source(error).is_some_and(|cause| cause.is::<Error>()));
-    assert!(error.error_code().is_none() && expected["code"].is_null());
-    assert!(error.location().is_none() && expected["location"].is_null());
-    let problems: Vec<_> = error
-        .problems()
-        .map(|problem| serde_json::json!({"message": problem.message, "fix": problem.fix}))
-        .collect();
-    assert_eq!(serde_json::json!(problems), expected["problems"]);
 }
 
 #[test]
@@ -201,10 +183,7 @@ fn neutral_atom_model_uses_cpu_and_refuses_gpu() {
     )
     .unwrap_err();
     assert_eq!(error, Error::CpuOnlySimulationModel("NeutralAtomModel"));
-    let oracle: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../tests/parity/fixtures/frontend_diagnostics.json"
-    ))
-    .unwrap();
+    let oracle = diagnostic_fixture();
     let diagnostic = &oracle["simulate_cpu_only_model"];
     assert_eq!(error.to_string(), diagnostic["message"].as_str().unwrap());
     assert_eq!(error.error_code(), None);
@@ -332,10 +311,7 @@ fn required_runtime_metadata_matches_python_without_cuda() {
     use cudaq_pulse::{gpu, runtime};
 
     const EXPLICIT_PATH: &str = "CUDAQ_PULSE_GPU_METADATA_TEST_EXPLICIT_PATH";
-    let oracle: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../tests/parity/fixtures/frontend_diagnostics.json"
-    ))
-    .unwrap();
+    let oracle = diagnostic_fixture();
     let reference = &oracle["gpu_runtime_metadata"];
     if let Some(explicit) = env::var_os(EXPLICIT_PATH) {
         let explicit = PathBuf::from(explicit);

@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use super::spectrum::{add, conj, diagonalize, multiply, scale};
-use super::{Complex64, Error, Operator, invalid, norm, squared};
+use super::{Complex64, Error, Operator, invalid, norm, spectrum::diagonalize, squared};
+use crate::simulation::{add, conjugate, multiply, scale};
 
 type Bounds = (f64, f64);
 
@@ -52,7 +52,7 @@ impl<'a> Observable<'a> {
                 let transposed = matrix[column * width + row];
                 let a = scale(value, 0.5);
                 let b = scale(transposed, 0.5);
-                real.push(add(a, conj(b)));
+                real.push(add(a, conjugate(b)));
                 imaginary.push(Complex64::new(a.imaginary + b.imaginary, b.real - a.real));
             }
         }
@@ -88,7 +88,7 @@ impl<'a> Observable<'a> {
                         let element = self.matrix[row * width + column];
                         applied = add(applied, multiply(element, ket[base + offset]));
                     }
-                    value = add(value, multiply(conj(amplitude), applied));
+                    value = add(value, multiply(conjugate(amplitude), applied));
                 }
             }
         }

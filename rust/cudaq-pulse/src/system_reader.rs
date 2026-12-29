@@ -87,7 +87,7 @@ const QUDIT_REQUIRED: &[(&str, &str)] = &[
         "give T2* in microseconds, 0 or more (0 is no decay)",
     ),
 ];
-const READOUT: &[&str] = &[
+pub(super) const READOUT_FIELDS: &[&str] = &[
     "kind",
     "frequency_hz",
     "dispersive_shift_hz",
@@ -798,7 +798,7 @@ impl Reader {
             self.legacy(path);
             return None;
         }
-        self.keys(fields, path, READOUT);
+        self.keys(fields, path, READOUT_FIELDS);
         let before = self.problems.len();
         if let Some(value) = fields.get("depletion_ns").filter(|v| !v.is_null())
             && !finite(value).is_some_and(|ns| ns >= 0.0)
