@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-name: Measure the controller codec split against matched Rust builds
+name: Measure the exact staging candidate with the stable ABI archive
 
 on:
   push:
@@ -24,13 +24,11 @@ jobs:
       run:
         shell: bash
     env:
-      BASE_SOURCE: f5dc0baf1fc98f8485bccac15d93b44c9d40b6c0
-      COMBINED_SOURCE: 6bc6eb14e5411f288a26c7201da362a88b97a21a
-      STACKED_SOURCE: 41e8200fbf9312b03d0fc1951b22badde38a7080
-      CODEC_SOURCE: fb2424d219b29a3180d8a3b7716328441eefa30c
-      ARCHIVE_SOURCE: f44d5c1ebee32df0dbcc8c2233d3f7b3cd74c8df
-      CUDAQ_PULSE_BUILD_DIR: ${{ github.workspace }}/build/dev
-      LD_LIBRARY_PATH: ${{ github.workspace }}/build/dev/core/capi
+      CANDIDATE: 2fa495346d4a4fc613ac9ac5ef6c4c1d63044393
+      REFERENCE: 6d9397841cca142255de2061c5bbf6cec3f46bd2
+      ARCHIVE_PRODUCT: 4c4818c8c3ed80b271ee1128135f1001a8969e84
+      ARCHIVE_WORKFLOW: 9b97dda7ba041cd12d4ec8ec017d96acb5d95173
+      ARCHIVE_RUN: '52429843140'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,27 +37,31 @@ jobs:
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: cqp-abi-061-replay
-          path: ${{ runner.temp }}/rust-build-libraries
-          run-id: 52400520780
+          name: abi-1-cpu-linux-x86_64-attempt-1
+          path: ${{ runner.temp }}/stable-archive
+          run-id: ${{ env.ARCHIVE_RUN }}
           github-token: ${{ github.token }}
-      - name: Verify the shared linker input and frozen build workload
+      - name: Verify the installed ABI and unchanged benchmark inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^2)" = "$CODEC_SOURCE"
-          test "$(git rev-parse "$CODEC_SOURCE^")" = "$STACKED_SOURCE"
-          test "$(git rev-parse "$COMBINED_SOURCE^")" = "$BASE_SOURCE"
-          git merge-base --is-ancestor "$COMBINED_SOURCE" "$STACKED_SOURCE"
-          for source in "$BASE_SOURCE" "$COMBINED_SOURCE" "$STACKED_SOURCE" "$CODEC_SOURCE"; do
-            git diff --exit-code "$ARCHIVE_SOURCE" "$source" -- \
-              core/capi cmake CMakeLists.txt CMakePresets.json rust/cudaq-pulse-sys/src/bindings.rs
-            git diff --exit-code "$BASE_SOURCE" "$source" -- \
+          test "$(git rev-parse HEAD^2)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^3)" = "$REFERENCE"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARCHIVE_RUN" --jq .head_sha)" = "$ARCHIVE_WORKFLOW"
+          test "$(git rev-parse "$ARCHIVE_WORKFLOW^2")" = "$ARCHIVE_PRODUCT"
+          for source in "$REFERENCE" "$CANDIDATE"; do
+            git diff --exit-code "$ARCHIVE_PRODUCT" "$source" -- \
+              core/capi cmake CMakeLists.txt CMakePresets.json rust/cudaq-pulse-sys
+            git diff --exit-code "$ARCHIVE_PRODUCT" "$source" -- \
               benchmarks/rust/build_times.py rust/rust-toolchain.toml \
               rust/cudaq-pulse-bench/fixtures/target.json tests/parity/fixtures/load_width.mlir
           done
-          test "$(cat "$RUNNER_TEMP/rust-build-libraries/cqp-cabi-commit")" = "$ARCHIVE_SOURCE"
-          tar -xf "$RUNNER_TEMP/rust-build-libraries/cqp-cabi-replay.tar"
-          ln -s libcudaq_pulse_c.so build/dev/core/capi/libcudaq_pulse_c.so.0.61
+          prefix="$(mktemp -d "$RUNNER_TEMP/cudaq-pulse-c.XXXXXXXX")"
+          tar -xzf "$RUNNER_TEMP/stable-archive/cudaq-pulse-c-1.0.0-linux-x86_64.tar.gz" -C "$prefix"
+          readelf -d "$prefix/lib/libcudaq_pulse_c.so" | grep -E '\(SONAME\).*\[libcudaq_pulse_c\.so\.1\]'
+          echo "CUDAQ_PULSE_C_DIR=$prefix" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$prefix/lib" >> "$GITHUB_ENV"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.23"
@@ -77,8 +79,8 @@ jobs:
               )
               return [row for row in tomllib.loads(lock)["package"] if "source" in row]
 
-          base = registry_packages(os.environ["BASE_SOURCE"])
-          for var in ("COMBINED_SOURCE", "STACKED_SOURCE", "CODEC_SOURCE"):
+          base = registry_packages(os.environ["ARCHIVE_PRODUCT"])
+          for var in ("REFERENCE", "CANDIDATE"):
               if registry_packages(os.environ[var]) != base:
                   raise SystemExit(f"{var} changes registry dependencies")
           PY
@@ -126,39 +128,36 @@ jobs:
             fi
             printf '%s\n' "$status" > "$result/$label/gate.exit"
           }
-          measure base-1 "$BASE_SOURCE"
-          measure stacked-1 "$STACKED_SOURCE"
-          measure codec-1 "$CODEC_SOURCE"
-          measure codec-2 "$CODEC_SOURCE"
-          measure stacked-2 "$STACKED_SOURCE"
-          measure base-2 "$BASE_SOURCE"
-      - if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: matched-controller-codec-rust-build-times
-          path: ${{ runner.temp }}/rust-build-times
-          if-no-files-found: error
-      - name: Verify controller bytes, public APIs, and rendered Rustdoc
+          measure reference-1 "$REFERENCE"
+          measure candidate-1 "$CANDIDATE"
+          measure candidate-2 "$CANDIDATE"
+          measure reference-2 "$REFERENCE"
+      - name: Verify the combined public API, CPU tests, and Rustdoc
         run: |
           set -euo pipefail
-          git switch --detach "$CODEC_SOURCE"
+          git switch --detach "$CANDIDATE"
           (
             cd rust
             cargo fmt --all --check
             cargo clippy --locked -p cudaq-pulse-codec -p cudaq-pulse-electronics -p cudaq-pulse-spectra \
               -p cudaq-pulse --all-targets -- -D warnings
-            cargo test --locked -p cudaq-pulse --test export --test controller_unroll \
-              --test backend_validation --test backend_registry --test electronics \
-              --test controller_description --test error_kinds --test parity_symbols
+            cargo test --locked -p cudaq-pulse --test electronics --test electronics_display \
+              --test units --test kernel_signature --test timeline --test unit_warnings --test parity_symbols
             cargo check --locked -p cudaq-pulse --no-default-features
             RUSTDOCFLAGS="-D warnings -D missing-docs" \
               cargo doc --locked --no-deps -p cudaq-pulse --all-features
           )
           uv run --no-project python tools/check-rust-parity.py \
             --require-complete --rustdoc-dir rust/target/doc
-      - name: Apply unchanged limits to both codec samples
+      - name: Apply unchanged limits to both staging candidate samples
         if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           result="$RUNNER_TEMP/rust-build-times"
-          test "$(cat "$result/codec-1/gate.exit" "$result/codec-2/gate.exit")" = $'0\n0'
+          test "$(cat "$result/candidate-1/gate.exit" "$result/candidate-2/gate.exit")" = $'0\n0'
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: matched-stable-rust-staging-build-times
+          path: ${{ runner.temp }}/rust-build-times
+          if-no-files-found: error
