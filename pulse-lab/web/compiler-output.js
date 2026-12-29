@@ -15,7 +15,6 @@ const knownArtifacts = new Map([
   ["qop", ["QOP MLIR", "ir"]],
   ["cudm", ["CuDM MLIR", "ir"]],
   ["llvm", ["LLVM IR", "ir"]],
-  ["schedule", ["Schedule JSON", "json"]],
   ["controller", ["Controller JSON", "json"]],
 ]);
 const filters = [
@@ -25,6 +24,7 @@ const filters = [
   ["labels", "Labels"],
 ];
 const traceName = "@schedule-trace";
+const legacyPythonBanner = /^(?:\/\/ (?:Python (?:source|device|import) SHA-256 [a-f0-9]{64}[^\r\n]*|Captured Python source SHA-256 [a-f0-9]{64}|CUDA-Q Pulse Python capture, CPython [^\r\n]*, packed schema [\d.]+)\r?\n)+/;
 
 function node(tag, classes, text) {
   const element = document.createElement(tag);
@@ -46,11 +46,11 @@ function artifactChoices(artifacts, schedule) {
     const name = item.name ?? item.path ?? item.id;
     if (!name || choices.has(name)) continue;
     const filename = (item.path ?? name).split("/").at(-1);
+    if (name === "schedule" || filename === "schedule.json") continue;
     const format = /\.json$/i.test(filename) ? "json" : /\.(mlir|ll|qasm|asm)$/i.test(filename) ? "ir" : "text";
     const [label, kind] = knownArtifacts.get(name) ?? [filename, format];
     choices.set(name, { name, label, kind });
   }
-  if (schedule && !choices.has("schedule")) choices.set("schedule", { name: "schedule", label: "Schedule JSON", kind: "json", local: true });
   if (schedule) choices.set(traceName, { name: traceName, label: "Schedule trace", kind: "trace", local: true });
   const rank = name => {
     if (name === traceName) return knownArtifacts.size + 1;
@@ -445,9 +445,10 @@ export function installCompilerOutput(root, { readArtifact, openSourceLine } = {
       const lines = traceLines(state.schedule, state.run);
       activeText = lines.map(line => line.text).join("\n");
       content(lines, "trace");
-    } else if (selected.local || (artifact && !["download", "base64"].includes(artifact.encoding))) {
-      const value = selected.local ? state.schedule : artifact.text ?? artifact.content ?? "";
-      activeText = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+    } else if (artifact && !["download", "base64"].includes(artifact.encoding)) {
+      const value = artifact.text ?? artifact.content ?? "";
+      const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+      activeText = selected.kind === "ir" ? text.replace(legacyPythonBanner, "") : text;
       if (selected.name === "controller") {
         let program = null;
         try { program = JSON.parse(activeText); } catch { /* Keep showing the recorded file. */ }

@@ -353,6 +353,14 @@ try {
     const { wordWrap, wordWrapColumn, wrappingIndent } = (${compilerEditor})(pane).getRawOptions();
     return [wordWrap, wordWrapColumn, wrappingIndent];
   })`), [["bounded", 81, "same"], ["bounded", 81, "same"]]);
+  assert.equal(await evaluate(`Boolean(document.querySelector('#compiler-output select option[value="schedule"]'))`), false);
+  await clickButton("Code links");
+  await movePointer(await codePointer(sourcePane, /\bpulse\.drive\b/));
+  assert.equal(await evaluate(`document.querySelector('#compiler-output button.compiler-code-links').getAttribute('aria-pressed')`), "false");
+  assert.equal(await evaluate(`Boolean(document.querySelector('.pulse-compiler :is(.pulse-code-link, .pulse-source-mapped-line)'))`), false);
+  await leavePanes();
+  await clickButton("Code links");
+  await hoverCodeLink(/\bpulse\.drive\b/, /\bpulse\.drive\b/);
   console.log("Chrome verified automatic compilation, 81-column soft wrapping, and code highlighting in both directions.");
   await evaluate(`document.querySelector(${JSON.stringify(autoCompile)}).click()`);
   const sidebarGrip = '[aria-label="Resize workspace files"]';
@@ -1594,7 +1602,7 @@ try {
       return draft;
     }
 
-    async function capturePython(draft, { viaRunTab = false } = {}) {
+    async function capturePython(draft, { viaRunTab = false, onPreview } = {}) {
       const source = await evaluate('document.querySelector(".pulse-compiler-source button[aria-pressed=true][title]")?.title');
       const savedBefore = await rpc("read_file", { path: source });
       const recipesBefore = await rpc("list_recipes");
@@ -1610,7 +1618,18 @@ try {
       assert.deepEqual(await rpc("list_recipes"), recipesBefore, "Preview compilation does not register an experiment");
       const preview = (await rpc("list_runs")).find(run => run.action === "compile" && run.files?.[source]?.revision === sha256(draft));
       assert(preview, "The compile output records the exact Python editor draft");
+      assert.equal(preview.python_capture.source_revision, sha256(draft));
+      assert.equal(preview.python_capture.cpython, "3.12.7");
+      assert.equal(preview.python_capture.pyodide, "0.27.7");
       assert((await rpc("read_artifact", { id: preview.id, name: "scheduled_mlir", index: preview.point_index })).text.includes("module"));
+      if (onPreview) {
+        await evaluate(`(() => {
+          const format = document.querySelector('#compiler-output select[aria-label="Compiler output"]');
+          format.value = 'scheduled_mlir';
+          format.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await onPreview(preview);
+      }
       if (viaRunTab) {
         await evaluate(`[...document.querySelectorAll('nav[aria-label="Main navigation"] a')]
           .find(item => item.textContent.trim() === "Run").click()`);
@@ -1620,9 +1639,19 @@ try {
       const recipe = (await rpc("read_recipe", { path })).recipe;
       assert.equal(recipe.routine.kind, "mlir");
       const mlir = (await rpc("read_file", { path: recipe.routine.source })).text;
-      assert(mlir.includes(`Python source SHA-256 ${sha256(draft)}`), "The portable MLIR records the exact Python draft");
-      assert.match(mlir, /CPython 3\.12\.7 \(Pyodide 0\.27\.7\)/);
-      return { path, recipe, mlir };
+      const portable = await rpc("export_browser_experiment", { path });
+      assert.equal(portable.source, mlir);
+      assert.deepEqual(portable.python_capture, preview.python_capture);
+      assert.doesNotMatch(mlir, /SHA-256|CUDA-Q Pulse Python capture/);
+      return { path, recipe, mlir, provenance: portable.python_capture, preview };
+    }
+
+    async function linkScheduleBar(event, source, output) {
+      const selector = `#compiler-output button[aria-label="Instruction ${event.index} ${event.operation} on ${event.channel} at ${event.start_ns} ns for ${event.duration_ns} ns"]`;
+      await clickPointer(await pointer(`document.querySelector(${JSON.stringify(selector)})`, "the exact Python scheduled instruction"));
+      await leavePanes();
+      await linkedCodeLine(outputPane, output, "pl-mlir-link");
+      await linkedCodeLine(sourcePane, source);
     }
 
     async function runPythonExperiment(path) {
@@ -1754,7 +1783,7 @@ def ramsey(q: pulse.Qudit, amplitude: float = 0.125, detuning_hz: float = 0.0, p
     const pairOptions = capturedPair.recipe.routine.options;
     const profile = (await rpc("read_file", { path: devicePath })).text;
     assert.equal((await rpc("read_file", { path: pairOptions.target_profile })).text, profile);
-    assert(capturedPair.mlir.includes(`Python device SHA-256 ${sha256(profile)}`), "The captured MLIR records the selected device revision");
+    assert.equal(capturedPair.provenance.device_revision, sha256(profile));
     assert.deepEqual(pairOptions.drive_frequencies_hz, [4.8e9, 5.3e9]);
     assert.deepEqual(pairOptions.drive_scale_rad_per_ns, [0.9, 1.35]);
     assert.deepEqual(pairOptions.modes, [0, 1]);
@@ -1789,7 +1818,11 @@ def ramsey(q: pulse.Qudit, amplitude: float = 0.125, detuning_hz: float = 0.0, p
     pythonRoute.hash = "/?" + new URLSearchParams({ source: syncPath });
     await navigate(pythonRoute.href);
     const editedSync = await editPythonValue(syncPath, /\bphase_rad\s*:\s*float\s*=\s*(?<value>0\.25)(?=\s*[,)]\s*)/, "0.5");
-    const syncCapture = await capturePython(editedSync);
+    const syncCapture = await capturePython(editedSync, { onPreview: async () => {
+      await hoverCodeLink(/\bwait\(left_port,/, /\bpulse\.wait\b/);
+      await hoverCodeLink(/\bsync\(left_port, right_port\)/, /\bpulse\.sync\b/);
+      await hoverCodeLink(/\bshift_frequency\(right_port\.tone,/, /\bpulse\.shift_frequency\b/);
+    } });
     assert.equal(syncCapture.recipe.parameters.phase_rad, 0.5);
     for (const [index, expected] of syncFixture.points.entries()) {
       const path = `experiments/browser-python-sync-${index + 1}.lab.json`;
@@ -1813,7 +1846,7 @@ def ramsey(q: pulse.Qudit, amplitude: float = 0.125, detuning_hz: float = 0.0, p
     const editedReadout = await editPythonValue(readoutPath, readoutCycles, "36");
     const readoutCapture = await capturePython(editedReadout);
     const profileText = (await rpc("read_file", { path: savedReadoutProfile })).text;
-    assert(readoutCapture.mlir.includes(`Python device SHA-256 ${sha256(profileText)}`));
+    assert.equal(readoutCapture.provenance.device_revision, sha256(profileText));
     assert.match(readoutCapture.mlir, /pulse\.readout /);
     assert.deepEqual(readoutCapture.recipe.routine.options.readout_frequencies_hz, [6.71e9]);
     assert.equal(readoutCapture.recipe.shots, 0);
@@ -1826,7 +1859,7 @@ def ramsey(q: pulse.Qudit, amplitude: float = 0.125, detuning_hz: float = 0.0, p
     await navigate(pythonRoute.href);
     const editedProbe = await editPythonValue(probePath, /\bacquire\s*\(\s*probe_pulse\s*,\s*(?<value>4)\s*,/, "6");
     const probeCapture = await capturePython(editedProbe);
-    assert(probeCapture.mlir.includes(`Python device SHA-256 ${sha256(profileText)}`));
+    assert.equal(probeCapture.provenance.device_revision, sha256(profileText));
     assert.match(probeCapture.mlir, /pulse\.probe /);
     assert.match(probeCapture.mlir, /pulse\.acquire /);
     assert.equal(probeCapture.recipe.routine.options.controller_export, false);
@@ -1868,7 +1901,13 @@ def ramsey(q: pulse.Qudit, amplitude: float = 0.125, detuning_hz: float = 0.0, p
       await until(() => evaluate(`[...document.querySelector(${JSON.stringify(select)})?.options ?? []]
         .some(option => option.value === ${JSON.stringify(savedReadoutProfile)})`), "the dispersive device profile available to Python");
       await chooseDevice(savedReadoutProfile);
-      const captured = await capturePython(resetDraft);
+      const captured = await capturePython(resetDraft, { onPreview: positive ? async preview => {
+        await hoverCodeLink(/\bif measured:/, /\bscf\.if\b/);
+        const run = await rpc("get_run", { id: preview.id });
+        const events = run.schedule.events.map((event, index) => ({ ...event, index }));
+        await linkScheduleBar(events.find(event => event.operation === "drive" && event.start_cycles > 0),
+          /\bdrive\(drive_line, square\(16, reset_amplitude\)\)/, /\bpulse\.drive\b.*start_cycles = 52 : i64/);
+      } : undefined });
       assert.match(captured.mlir, /scf\.if/);
       const path = `experiments/browser-python-reset-${positive ? "excited" : "ground"}.lab.json`;
       const point = await runSeededPythonPoint(path, name, captured.recipe, { amplitude: 0.125, reset_amplitude: 0.25 });
@@ -1927,7 +1966,15 @@ def ramsey(q: pulse.Qudit, amplitude: float = 0.125, detuning_hz: float = 0.0, p
       pythonRoute.hash = "/?" + new URLSearchParams({ source });
       await navigate(pythonRoute.href);
       const draft = await editPythonValue(source, ...edit);
-      const capture = await capturePython(draft);
+      const capture = await capturePython(draft, { onPreview: acquisition ? undefined : async preview => {
+        await hoverCodeLink(/\bfor _ in range\(/, /\bscf\.for\b/);
+        await hoverCodeLink(/\bif measured:/, /\bscf\.if\b/);
+        const run = await rpc("get_run", { id: preview.id });
+        const events = run.schedule.events.map((event, index) => ({ ...event, index }));
+        const secondRound = events.find(event => event.operation === "drive" && event.start_cycles === 112);
+        await linkScheduleBar(secondRound, /\bdrive\(drive_line, square\(16, reset_amplitude\)\)/,
+          /\bpulse\.drive\b.*start_cycles = 48 : i64/);
+      } });
       assert.equal((capture.mlir.match(/\bscf\.for\b/g) ?? []).length, 1);
       assert.equal((capture.mlir.match(/\bscf\.if\b/g) ?? []).length, 1);
       assert.deepEqual(capture.recipe.routine.options.controller, acquisition ? undefined : { version: 2 });
@@ -1961,7 +2008,7 @@ def ramsey(q: pulse.Qudit, amplitude: float = 0.125, detuning_hz: float = 0.0, p
     await smokePythonScript({ url, navigate, clickButton, evaluate, until, rpc, editPythonValue });
     await smokePythonFlux({ url, navigate, clickButton, until, rpc, editPythonValue, capturePython });
     await smokePythonEnvelopes({ url, navigate, clickButton, until, rpc, editPythonValue, capturePython });
-    await smokePythonFeedback({ url, navigate, clickButton, evaluate, until, rpc, editPythonValue, capturePython });
+    await smokePythonFeedback({ url, navigate, clickButton, evaluate, until, rpc, editPythonValue, capturePython, linkScheduleBar });
     await smokePythonJointReadout({ url, navigate, rpc, until, editPythonValue, capturePython, revision });
 
     const calibratedSource = "routines/browser-python-calibrated-ramsey.py";
@@ -2086,7 +2133,7 @@ def independent_register(
       "an actionable error for the missing saved module");
     await rpc("create_file", { path: calibrationFile, text: calibration });
     const capturedRegister = await capturePython(registerDraft);
-    assert(capturedRegister.mlir.includes(`Python import SHA-256 ${sha256(calibration)} "${calibrationFile}"`));
+    assert.deepEqual(capturedRegister.provenance.imports, [{ path: calibrationFile, revision: sha256(calibration) }]);
     assert.deepEqual(capturedRegister.recipe.parameters, { amplitude: 0.125 });
     assert.deepEqual(capturedRegister.recipe.routine.options.modes, [0, 1, 2, 3]);
     assert.equal(capturedRegister.recipe.routine.options.population_level, 15);

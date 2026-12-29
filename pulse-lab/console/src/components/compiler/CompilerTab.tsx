@@ -73,6 +73,7 @@ const CompilerTab = ({ active = true, toolchain, savedRevision, starter }: {
   const { search } = useLocation();
   const navigate = useNavigate();
   const autoCompile = useCompilerStore((state) => state.autoCompile);
+  const codeLinks = useCompilerStore((state) => state.codeLinks);
   const fontScale = useExperimentStore((state) => state.fontScale);
   const setWorkspaceRecipe = useExperimentStore(state => state.setWorkspaceRecipe);
   const setCompilerExperiment = useExperimentStore(state => state.setCompilerExperiment);
@@ -100,13 +101,15 @@ const CompilerTab = ({ active = true, toolchain, savedRevision, starter }: {
   const [mappedLines, setMappedLines] = useState<number[]>([]);
   const [codeFocus, setCodeFocus] = useState<{ hover?: CodeFocus; selected?: CodeFocus }>({});
   const focusCode = useCallback((pane: CodeFocus["pane"], focus?: LineFocus, select = focus?.follow ?? false) => {
+    if (!codeLinks) return;
     setCodeFocus(current => {
       if (select) return { selected: focus && { pane, focus } };
       if (!focus) return current.hover?.pane === pane ? { ...current, hover: undefined } : current;
-      return current.hover?.pane === pane && current.hover.focus.line === focus.line
+      return current.hover?.pane === pane && current.hover.focus.line === focus.line &&
+        current.hover.focus.column === focus.column && current.hover.focus.outputLine === focus.outputLine
         ? current : { ...current, hover: { pane, focus } };
     });
-  }, []);
+  }, [codeLinks]);
   const [localJump, setLocalJump] = useState<SourceJump>();
   const jumpCounter = useRef(0);
   const isPulse = mode === "pulse";
@@ -125,10 +128,10 @@ const CompilerTab = ({ active = true, toolchain, savedRevision, starter }: {
   const view = projectJson
     ? !hasTimeline ? "json" : selectedView?.view ?? (directJson ? "json" : "output")
     : "output";
-  const focus = codeFocus.hover ?? codeFocus.selected;
-  const sourceHighlight = focus && view === "output" ? { line: focus.focus.line, follow: focus.pane === "output" } : undefined;
-  const outputHighlight = focus && view === "output" ? { line: focus.focus.line, follow: focus.pane === "source" } : undefined;
-  useEffect(() => setCodeFocus({}), [active, paneKey, view, compiler.text]);
+  const focus = codeLinks ? codeFocus.hover ?? codeFocus.selected : undefined;
+  const sourceHighlight = focus && view === "output" ? { ...focus.focus, follow: focus.pane === "output" } : undefined;
+  const outputHighlight = focus && view === "output" ? { ...focus.focus, follow: focus.pane === "source" } : undefined;
+  useEffect(() => setCodeFocus({}), [active, paneKey, view, compiler.text, codeLinks]);
   const timelineMounted = hasTimeline && !compiler.loading && selectedView?.timelineOpened;
   const hasSourceTab = !compiler.snapshot && compiler.path && !projectJson;
   const tabs = [...new Set([...openFiles, ...(hasSourceTab ? [compiler.path] : [])])];
@@ -507,7 +510,9 @@ const CompilerTab = ({ active = true, toolchain, savedRevision, starter }: {
               path={compiler.path}
               compact={compact}
               value={sourceText} snapshot={compiler.snapshot} loading={compiler.loading} notice={compiler.notice} fontSize={editorFontSize}
-              dirty={dirty} mappedLines={mappedLines} highlight={sourceHighlight} onLineFocus={focus => focusCode("source", focus)} jump={jump} builderActive={builderActive} projectJson={projectJson}
+              dirty={dirty} mappedLines={mappedLines} highlight={sourceHighlight}
+              onLineFocus={codeLinks ? focus => focusCode("source", focus) : undefined}
+              jump={jump} builderActive={builderActive} projectJson={projectJson}
               toggleBuilder={toggleBuilder} onPath={openWorkingFile}
               onNewSource={() => setAuthoring({ type: "source" })}
               capturedInput={compiler.sourceInput}
@@ -550,9 +555,9 @@ const CompilerTab = ({ active = true, toolchain, savedRevision, starter }: {
             {isPulse ? <OutputPanel
               result={compiler.result} busy={busy} error={compiler.error} source={compiler.path} sourceText={sourceText} fontSize={editorFontSize} compact={compact}
               revision={compiler.revision} recipeRevision={compiler.recipe?.revision} selectedPoint={compiler.recipe ? compiler.point : undefined} saved={!dirty} snapshot={compiler.snapshot}
-              onJump={(path, line, run, openSnapshot, point) => {
+              onJump={(path, line, run, openSnapshot, point, sourceInput) => {
                 if (compact && !projectJson) selectCompactPane("source");
-                if (openSnapshot) { setLocalJump(undefined); compiler.showSource(path, line, run, point); }
+                if (openSnapshot) { setLocalJump(undefined); compiler.showSource(path, line, run, point, sourceInput); }
                 else {
                   setLocalJump({ line, sequence: ++jumpCounter.current });
                   if (projectJson) selectPaneView("json");

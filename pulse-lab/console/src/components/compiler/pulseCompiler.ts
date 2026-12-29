@@ -31,7 +31,13 @@ export type ScheduleEvent = {
   source_line?: number;
   location?: ScheduleEvent["source"];
 };
-export type Schedule = { events?: ScheduleEvent[]; instructions?: ScheduleEvent[]; motion_events?: unknown[]; truncated?: boolean };
+export type Schedule = {
+  events?: ScheduleEvent[];
+  instructions?: ScheduleEvent[];
+  motion_events?: unknown[];
+  layout?: "flat" | "loops" | "calls";
+  truncated?: boolean;
+};
 export type Run = {
   id: string;
   action: string;
@@ -42,7 +48,8 @@ export type Run = {
   input_revision?: string;
   recipe?: Recipe["recipe"];
   point_index?: number;
-  results?: Array<{ index: number; metrics?: Record<string, unknown> }>;
+  point?: Record<string, unknown>;
+  results?: Array<{ index: number; point?: Record<string, unknown>; metrics?: Record<string, unknown> }>;
   started_at?: string;
   finished_at?: string;
   source_revision?: string;
@@ -52,6 +59,7 @@ export type Run = {
   schedule?: Schedule;
   artifacts?: Record<string, Artifact>;
   files?: Record<string, { revision: string }>;
+  source_inputs?: Array<{ path: string; revision: string }>;
 };
 export type Result = {
   run: Run; draftText?: string; draftSource?: string; pointIndex?: number; capture?: PythonCapture; captureKey?: string;
@@ -111,6 +119,7 @@ function route(intent: Intent) {
   if (intent.recipe) params.set("recipe", intent.recipe);
   if (intent.line) params.set("line", String(intent.line));
   if (intent.point !== undefined) params.set("point", String(intent.point));
+  if (intent.sourceInput) params.set("source_input", "1");
   return { pathname: "/", search: params.size ? `?${params}` : "" };
 }
 
@@ -510,7 +519,8 @@ export function usePulseCompiler(savedRevision = 0) {
     ...selection, edit, save, selectPath, openCreatedSource, openSavedRecipe,
     selectRecipe: (recipe: string) => navigate(route({ recipe })),
     selectPoint: (value: number) => setPoint(value),
-    showSource: (source: string, line: number, run?: string, point?: number) => navigate(route({ source, line, run, point })),
+    showSource: (source: string, line: number, run?: string, point?: number, sourceInput?: boolean) =>
+      navigate(route({ source, line, run, point, sourceInput })),
     showController: (run: Run, pointIndex?: number) => navigate({
       pathname: "/run",
       search: `?run=${encodeURIComponent(run.id)}${pointIndex === undefined ? "" : `&point=${pointIndex}`}`,

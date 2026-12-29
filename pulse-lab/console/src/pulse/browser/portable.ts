@@ -3,6 +3,15 @@
 
 import type { Recipe } from "../../components/sweeps/sweepData";
 
+export interface PythonCaptureProvenance {
+  source_revision: string;
+  device_revision?: string;
+  imports?: { path: string; revision: string }[];
+  cpython?: string;
+  pyodide?: string;
+  packed_schema?: "1.1";
+}
+
 export interface PortableExperiment {
   format: "cudaq-pulse.lab.experiment/1";
   recipe: Recipe;
@@ -10,6 +19,20 @@ export interface PortableExperiment {
   target?: string;
   inventory?: string;
   electronics?: string;
+  python_capture?: PythonCaptureProvenance;
+}
+
+export function validPythonCapture(value: unknown): value is PythonCaptureProvenance {
+  const capture = value as Partial<PythonCaptureProvenance> | null;
+  const revision = (value: unknown) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+  const version = (value: unknown) => value === undefined || typeof value === "string" &&
+    value.length <= 32 && /^[\w.-]+$/.test(value);
+  return Boolean(capture && revision(capture.source_revision) &&
+    (capture.device_revision === undefined || revision(capture.device_revision)) &&
+    (capture.imports === undefined || Array.isArray(capture.imports) && capture.imports.length <= 36 &&
+      capture.imports.every(input => input && typeof input.path === "string" && input.path.length <= 512 && revision(input.revision))) &&
+    version(capture.cpython) && version(capture.pyodide) &&
+    (capture.packed_schema === undefined || capture.packed_schema === "1.1"));
 }
 
 export function portableExperiment(value: unknown): PortableExperiment {
@@ -21,6 +44,7 @@ export function portableExperiment(value: unknown): PortableExperiment {
       (document.target !== undefined && typeof document.target !== "string") ||
       (document.inventory !== undefined && typeof document.inventory !== "string") ||
       (document.electronics !== undefined && typeof document.electronics !== "string") ||
+      (document.python_capture !== undefined && !validPythonCapture(document.python_capture)) ||
       (routine.options?.control_composition !== undefined && document.electronics === undefined)) {
     throw new Error("Choose a Pulse Lab bundle containing a visual or Pulse MLIR program and its simulation recipe.");
   }

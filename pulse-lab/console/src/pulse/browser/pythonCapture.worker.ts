@@ -98,13 +98,19 @@ async function capture({
   const readout = carriers.map(carrier => carrier.readout ?? carrier.frequency);
   const axes = recipe?.axes.filter(axis => Object.prototype.hasOwnProperty.call(recording.parameters, axis.name)) ?? [];
   const parameters = Object.fromEntries(Object.entries(recording.parameters).filter(([name]) => !axes.some(axis => axis.name === name)));
-  const deviceNote = deviceText === undefined ? "" : `// Python device SHA-256 ${await digest(deviceText)}\n`;
-  const importNotes = (await Promise.all(Object.values(imports.modules).map(async ({ path, source }) =>
-    `// Python import SHA-256 ${await digest(source)} ${JSON.stringify(path)}\n`,
-  ))).join("");
+  const imported = Object.values(imports.modules);
+  const [sourceRevision, deviceRevision, importRevisions] = await Promise.all([
+    digest(source), deviceText === undefined ? undefined : digest(deviceText),
+    Promise.all(imported.map(async ({ path, source }) => ({ path, revision: await digest(source) }))),
+  ]);
   const experiment: PortableExperiment & { recipe: { version: 1 } } = {
     format: "cudaq-pulse.lab.experiment/1",
-    source: `// Python source SHA-256 ${await digest(source)}\n${deviceNote}${importNotes}// CUDA-Q Pulse Python capture, CPython ${version} (Pyodide ${python.version}), packed schema 1.1\n${mlir}`,
+    source: mlir,
+    python_capture: {
+      source_revision: sourceRevision, device_revision: deviceRevision,
+      imports: importRevisions.length ? importRevisions : undefined,
+      cpython: version, pyodide: python.version, packed_schema: "1.1",
+    },
     target: deviceText,
     inventory,
     recipe: {

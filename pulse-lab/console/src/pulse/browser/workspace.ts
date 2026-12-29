@@ -15,7 +15,7 @@ import { browserPythonExampleAssets } from "./pythonExamples";
 import { annotateCapturedPythonMlir } from "./pythonMlirLocations";
 import { starterPythonExamplePaths } from "./pythonStarters";
 import { deriveElectronics } from "./electronics";
-import { decodeShare, portableExperiment } from "./portable";
+import { decodeShare, portableExperiment, validPythonCapture, type PythonCaptureProvenance } from "./portable";
 import { compositionExtension, starterCompositionFile, starterCompositionPath } from "../../components/topology/controlComposition";
 import { parseTargetProfile, parseVisualChannels } from "../../components/topology/workspaceHardware";
 import type { WorkspaceEntry } from "../Workspace";
@@ -124,6 +124,7 @@ interface BrowserRun {
   recipe: SourceFile;
   pythonScript?: SourceFile;
   capture?: { key: string; files: RecordedSourceInput[] };
+  python_capture?: PythonCaptureProvenance;
   profile?: SourceFile;
   inventory?: SourceFile;
   composition?: SourceFile;
@@ -138,6 +139,7 @@ interface BrowserRun {
 type ArchivedIq = Omit<IqRecording, "artifact"> & { id: string; artifact_size: number; artifact_revision: string };
 
 type BrowserStatus = SweepRun & { point_index?: number; editor_draft?: boolean };
+type BrowserRecipe = Recipe & { python_capture?: PythonCaptureProvenance & { mlir_revision: string } };
 export interface BrowserDeviceProfile {
   path: string;
   name?: string;
@@ -592,8 +594,11 @@ async function prepareBundle(payload: string, capture?: SourceFile[], suffix = "
   else delete options.target_profile;
   if (portable.electronics !== undefined) options.control_composition = compositionPath;
   else delete options.control_composition;
-  const recipe = { ...portable.recipe, routine: { ...portable.recipe.routine, source: sourcePath, options } };
   const source = await file(sourcePath, portable.source);
+  const recipe: BrowserRecipe = {
+    ...portable.recipe, routine: { ...portable.recipe.routine, source: sourcePath, options },
+    python_capture: portable.python_capture && { ...portable.python_capture, mlir_revision: source.revision },
+  };
   const target = portable.target === undefined ? undefined : await file(targetPath, portable.target);
   const inventory = portable.inventory === undefined ? undefined : await file(inventoryPath, portable.inventory);
   const composition = portable.electronics === undefined ? undefined : await file(compositionPath, portable.electronics);
@@ -703,6 +708,7 @@ async function restoredHistory(records: WorkspaceRecord[]) {
       const run = value as BrowserRun | null;
       checkRunStatus(run?.status, key);
       if (!run || !digest(run.input_revision) || !object(run.engine) || typeof run.engine.source !== "string" ||
+          (run.python_capture !== undefined && !validPythonCapture(run.python_capture)) ||
           !Array.isArray(run.engine.points) || !Array.isArray(run.displayed) || !Array.isArray(run.results) ||
           run.results.some(point => !object(point) || !count(point.index) || !object(point.point) ||
             !object(point.display_point) || (point.artifacts !== undefined &&
@@ -807,9 +813,15 @@ async function exportWorkspace(id: unknown) {
   return { bundle, omitted };
 }
 
-function recipeFrom(saved: SourceFile): Recipe {
-  try { return JSON.parse(saved.text.replace(/^\uFEFF/, "")) as Recipe; }
+function recipeFrom(saved: SourceFile): BrowserRecipe {
+  try { return JSON.parse(saved.text.replace(/^\uFEFF/, "")) as BrowserRecipe; }
   catch { return fail(`${saved.path} must contain a JSON experiment.`); }
+}
+
+function pythonRevision(capture: BrowserRecipe["python_capture"], source: SourceFile) {
+  if (!capture || capture.mlir_revision !== source.revision || !validPythonCapture(capture)) return;
+  const { source_revision, device_revision, imports, cpython, pyodide, packed_schema } = capture;
+  return { source_revision, device_revision, imports, cpython, pyodide, packed_schema };
 }
 
 const scales: Record<string, number> = {
@@ -980,6 +992,7 @@ function publicRun(run: BrowserRun, summary = false) {
   if (script && !summary) inputs.unshift(sourceInput(script));
   return { ...run.status, input_revision: run.input_revision,
     source_revision: (run.graph ?? run.source).revision, files: Object.fromEntries(files),
+    ...(run.python_capture && { python_capture: run.python_capture }),
     ...(!summary && inputs.length > 0 && { source_inputs: inputs }),
     ...(run.visual && { visual_source: run.visual }),
     ...(!summary && { schedule: first?.schedule, artifacts: artifactIndex(first),
@@ -1312,10 +1325,11 @@ async function submit(params: Record<string, unknown>, draft = false, reviewed?:
   const captured = preview?.sources ?? await store.get<SourceFile[]>(key);
   if (preview?.sources.length) await store.update<SourceFile[]>(key, () => preview.sources);
   const capture = captured?.length ? { key, files: captured.map(sourceInput) } : undefined;
+  const python_capture = pythonRevision(recipe.python_capture, input);
   const capturedMlir = pythonScript && preview?.sources.some(input => input.path === pythonScript.path &&
     input.revision === pythonScript.revision) ? annotateCapturedPythonMlir(source.text, pythonScript, params.source_locations) : undefined;
   return start({
-    source, recipe: saved, pythonScript, capture, profile, inventory, composition, graph, sourceLink, visual,
+    source, recipe: saved, pythonScript, capture, python_capture, profile, inventory, composition, graph, sourceLink, visual,
     input_revision: await revision(saved.revision + source.revision + (profile?.revision ?? "") + (inventory?.revision ?? "") +
       (composition?.revision ?? "") + (graph?.revision ?? "") + (sourceLink?.revision ?? "") +
       (pythonScript?.revision ?? "") + (capture?.key ?? "") + (seed ?? "")), displayed,
@@ -1474,11 +1488,12 @@ export async function browserRpc(method: string, params: Record<string, unknown>
     case "attach_control_composition": return attachComposition(params);
     case "export_browser_experiment": {
       const saved = await read(params.path);
-      const recipe = recipeFrom(saved);
+      const { python_capture: recorded, ...recipe } = recipeFrom(saved);
       const validated = await plan(recipe);
+      const python_capture = pythonRevision(recorded, validated.source);
       return { format: "cudaq-pulse.lab.experiment/1", recipe,
         source: validated.source.text, target: validated.profile?.text, inventory: validated.inventory?.text,
-        electronics: validated.composition?.text };
+        electronics: validated.composition?.text, ...(python_capture && { python_capture }) };
     }
     case "import_browser_experiment": {
       const payload = checkedBundle(params.payload);

@@ -3,39 +3,76 @@
 
 const functionName = /^\s*func\.func(?:\s+(?:private|public|nested))?\s+@("[^"]+"|[\w.$-]+)\s*\(/;
 const operationName = /^\s*(?:(%[\w.$-]+(?::\s*\d+)?(?:\s*,\s*%[\w.$-]+(?::\s*\d+)?)*)\s*=\s*)?(?:"([\w.-]+)"|([\w-]+\.[\w.-]+))(?=\s|\(|$)/;
-type Operation = { name: string; line: number; operands: string[]; shape: string };
+type Region = { operation: Operation; arm: "body" | "else" };
+type Operation = { name: string; line: number; operands: string[]; shape: string; regions: Region[] };
 type Definition = { operation: Operation; slot: number };
-type FunctionBody = { operations: Operation[]; definitions: Map<string, Definition | null>; floatArguments: Set<string> };
+type FunctionBody = {
+  operations: Operation[];
+  definitions: Map<string, Definition[]>;
+  floatArguments: Set<string>;
+  loopArguments: Map<string, { operation: Operation; initial: string }[]>;
+};
 
 const valueName = /%[\w.$-]+(?:#\d+)?/g;
-const timing = /\s*<\{(?:\s*(?:start_cycles|duration_cycles)\s*=\s*-?\d+\s*:\s*i64\s*,?)+\}>/;
-const fileLocation = /\s+loc\("(?:[^"\\]|\\.)+":\d+:\d+\)\s*$/;
+const timing = /\s*<\{(?:\s*(?:(?:start_cycles|duration_cycles)\s*=\s*-?\d+\s*:\s*i64|period_cycles\s*=\s*array<i64(?::[\d,\s-]+)?>)\s*,?)+\}>/;
+const fileLocation = /\s+loc\((?:"(?:[^"\\]|\\.)+":\d+:\d+|#[\w.$-]+)\)\s*$/;
 
 function indexOperations(lines: string[]) {
   const functions = new Map<string, FunctionBody | null>();
   let scope: FunctionBody | null = null;
+  const regions: { region: Region; indent: number }[] = [];
   lines.forEach((text, index) => {
     const name = functionName.exec(text)?.[1];
     if (name) {
       const floatArguments = new Set(Array.from(text.matchAll(/(%[\w.$-]+)\s*:\s*f64\b/g), argument => argument[1]));
-      scope = functions.has(name) ? null : { operations: [], definitions: new Map(), floatArguments };
+      scope = functions.has(name) ? null : { operations: [], definitions: new Map(), floatArguments, loopArguments: new Map() };
       functions.set(name, scope);
+      regions.length = 0;
       return;
     }
     if (/^\s*module\b/.test(text)) scope = null;
     if (!scope) return;
+    if (!text.trim() || /^\s*\/\//.test(text)) return;
+    const indent = text.length - text.trimStart().length;
+    const region = regions[regions.length - 1];
+    if (region && region.indent === indent && /^\s*}\s*else\s*{\s*$/.test(text)) {
+      region.region = { ...region.region, arm: "else" };
+      return;
+    }
+    while (regions.length && indent <= regions[regions.length - 1].indent) regions.pop();
     const match = operationName.exec(text);
     if (!match) return;
-    const body = text.slice(match[0].length);
+    const opcode = match[2] ?? match[3];
+    const body = text.slice(match[0].length).replace(fileLocation, "");
+    const block = body.trimEnd().endsWith("{");
+    const forHeader = opcode === "scf.for" ? /^\s*%[\w.$-]+\s*=\s*(%[\w.$-]+)\s+to\s+(%[\w.$-]+)\s+step\s+(%[\w.$-]+)/.exec(body) : null;
+    const branch = opcode === "scf.if" ? /^\s*(%[\w.$-]+(?:#\d+)?)/.exec(body) : null;
+    const classical = opcode === "classical.submit" || opcode === "classical.wait";
+    const shape = body.replace(timing, "").replace(valueName, "%")
+      .replace(/\s*\{classical\.[^{}]*\}/g, match => classical ? "" : match).replace(/\s+/g, " ").trim();
     const operation = {
-      name: match[2] ?? match[3],
+      name: opcode,
       line: index + 1,
-      operands: body.split(/[{:]/, 1)[0].match(valueName) ?? [],
-      shape: body.replace(fileLocation, "").replace(timing, "").replace(valueName, "%").replace(/\s+/g, " ").trim(),
+      operands: forHeader?.slice(1) ?? branch?.slice(1) ?? body.split(/[{:]/, 1)[0].match(valueName) ?? [],
+      shape: forHeader ? "bounds" : branch ? "condition" : shape,
+      regions: regions.map(({ region }) => region),
     };
     scope.operations.push(operation);
-    const define = (value: string, slot: number) => scope?.definitions.set(value,
-      scope.definitions.has(value) ? null : { operation, slot });
+    if (block) regions.push({ region: { operation, arm: "body" }, indent });
+    if (forHeader) {
+      for (const [, argument, initial] of (body.match(/\biter_args\(([^()]*)\)/)?.[1] ?? "")
+        .matchAll(/(%[\w.$-]+)\s*=\s*(%[\w.$-]+(?:#\d+)?)/g)) {
+        const aliases = scope.loopArguments.get(argument) ?? [];
+        aliases.push({ operation, initial });
+        scope.loopArguments.set(argument, aliases);
+      }
+    }
+    const define = (value: string, slot: number) => {
+      if (!scope) return;
+      const definitions = scope.definitions.get(value) ?? [];
+      definitions.push({ operation, slot });
+      scope.definitions.set(value, definitions);
+    };
     let slot = 0;
     for (const [, name, count] of (match[1] ?? "").matchAll(/(%[\w.$-]+)(?::\s*(\d+))?/g)) {
       define(name, slot);
@@ -49,6 +86,23 @@ function indexOperations(lines: string[]) {
   return functions;
 }
 
+function resolveValue(body: FunctionBody, consumer: Operation, operand: string): { value: string; definition?: Definition } {
+  let [scope, value] = [consumer, operand];
+  // A block argument names its loop's initial value in the surrounding scope.
+  // Printed SSA names may be reused independently in the then and else regions.
+  while (scope.regions.length) {
+    const aliases = body.loopArguments.get(value) ?? [];
+    const alias = [...scope.regions].reverse().map(region => aliases.find(item => item.operation === region.operation)).find(Boolean);
+    if (!alias) break;
+    [scope, value] = [alias.operation, alias.initial];
+  }
+  const candidates = (body.definitions.get(value) ?? []).filter(({ operation }) => operation.line < scope.line &&
+    operation.regions.every((region, index) => region.operation === scope.regions[index]?.operation && region.arm === scope.regions[index]?.arm));
+  const depth = Math.max(-1, ...candidates.map(({ operation }) => operation.regions.length));
+  const nearest = candidates.filter(({ operation }) => operation.regions.length === depth);
+  return { value, definition: nearest.length === 1 ? nearest[0] : undefined };
+}
+
 function uniqueOperations(operations: Operation[], key: (operation: Operation) => string | undefined) {
   const indexed = new Map<string, Operation | null>();
   for (const operation of operations) {
@@ -59,7 +113,7 @@ function uniqueOperations(operations: Operation[], key: (operation: Operation) =
 }
 
 function operandSignature(operation: Operation, body: FunctionBody) {
-  const producers = operation.operands.map(value => body.definitions.get(value));
+  const producers = operation.operands.map(value => resolveValue(body, operation, value).definition);
   if (!producers.some(item => item?.operation.name.startsWith("pulse.")) || !producers.every(Boolean)) return;
   return JSON.stringify([operation.name, producers.map(item => [item!.operation.name, item!.slot])]);
 }
@@ -97,8 +151,8 @@ export function uniqueMlirOperationLines(source: string, output: string[], entry
     for (const [output, input] of pairs) {
       if (output.operands.length !== input.operands.length) continue;
       output.operands.forEach((value, slot) => {
-        const left = before.definitions.get(input.operands[slot]);
-        const right = after.definitions.get(value);
+        const left = resolveValue(before, input, input.operands[slot]).definition;
+        const right = resolveValue(after, output, value).definition;
         if (!left || !right || left.slot !== right.slot || left.operation.name !== right.operation.name ||
             !right.operation.name.startsWith("pulse.") || pairs.has(right.operation) || taken.has(left.operation)) return;
         const choices = candidates.get(right.operation) ?? new Set<Operation>();
@@ -117,32 +171,82 @@ export function uniqueMlirOperationLines(source: string, output: string[], entry
   return result;
 }
 
-/** Trace straightforward scheduled instructions back through their packed Python MLIR data dependencies. */
-export function uniqueScheduledPythonLines(captured: string, scheduled: string[]) {
+/** Match operations through their data dependencies and enclosing control-flow regions. */
+export function uniqueScheduledPythonLines(captured: string, scheduled: string[], entry?: string,
+  bindings: Record<string, unknown> = {}) {
   const beforeFunctions = indexOperations(captured.split(/\r?\n/));
   const afterFunctions = indexOperations(scheduled);
   const result = new Map<number, number>();
-  const supported = /^pulse\.(?:get_drive_line|get_readout_line|drive|probe|readout|acquire|(?:set|shift)_(?:phase|frequency)|square|gaussian|drag|cosine|gaussian_square|tanh_ramp)$/;
-  const retained = /^(?:scf\.|cf\.|pulse\.(?:call|if|schedule_block)\b)/;
+  const supported = /^(?:pulse\.(?:get_\w+_line|drive|probe|readout|acquire|sync(?:_move)?|wait|move|is_set|(?:set|shift)_(?:phase|frequency)|square|gaussian|drag|cosine|gaussian_square|tanh_ramp|custom_samples|derivative|scale|add|sub|mul|neg)|scf\.(?:if|for)|classical\.(?:submit|wait))$/;
+  const renamedEntry = entry && beforeFunctions.has(entry) && !afterFunctions.has(entry) &&
+    afterFunctions.size === 1 && afterFunctions.has("main") ? entry : undefined;
+  let parameterNames: string[] = [];
+  const parameters = /\bpulse\.param_names\s*=\s*(\[[^\n\]]*\])/.exec(captured)?.[1];
+  if (parameters) {
+    try { parameterNames = JSON.parse(parameters); } catch { /* A malformed header provides no binding evidence. */ }
+  }
 
   for (const [name, after] of afterFunctions) {
-    const before = beforeFunctions.get(name);
+    const before = beforeFunctions.get(renamedEntry ?? name);
     if (!before || !after || [before, after].some(body => body.operations.length > 768 ||
-        body.operations.some(op => retained.test(op.name)))) continue;
-    const { definitions: inputDefinitions, floatArguments } = before;
-    const { definitions: outputDefinitions } = after;
+        body.operations.some(op => op.name.startsWith("cf.")))) continue;
+    const { floatArguments } = before;
+    const constants = new Map<string, number | undefined>();
+    const argumentsByName = new Map(parameterNames.length === floatArguments.size
+      ? [...floatArguments].map((argument, index) => [argument, bindings[parameterNames[index]]] as const) : []);
+    const constant = (definition?: Definition | null) => {
+      if (definition?.operation.name !== "arith.constant") return;
+      const decimal = /^([+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?)\s*:\s*f64$/i.exec(definition.operation.shape)?.[1];
+      if (decimal !== undefined && Number.isFinite(Number(decimal))) return Number(decimal);
+    };
+    const scalar = (consumer: Operation, operand: string): number | undefined => {
+      const { value, definition } = resolveValue(before, consumer, operand);
+      const key = definition ? `${definition.operation.line}:${definition.slot}` : value;
+      if (constants.has(key)) return constants.get(key);
+      constants.set(key, undefined);
+      const bound = !definition && argumentsByName.get(value);
+      if (typeof bound === "number" && Number.isFinite(bound)) {
+        constants.set(key, bound);
+        return bound;
+      }
+      let computed = constant(definition);
+      if (definition && computed === undefined && /:\s*f64$/.test(definition.operation.shape)) {
+        const [a, b] = definition.operation.operands.map(operand => scalar(definition.operation, operand));
+        if (a !== undefined) {
+          switch (definition.operation.name) {
+            case "arith.negf": computed = -a; break;
+            case "arith.addf": if (b !== undefined) computed = a + b; break;
+            case "arith.subf": if (b !== undefined) computed = a - b; break;
+            case "arith.mulf": if (b !== undefined) computed = a * b; break;
+            case "arith.divf": if (b !== undefined) computed = a / b; break;
+          }
+        }
+      }
+      if (computed !== undefined && !Number.isFinite(computed)) return;
+      constants.set(key, computed);
+      return computed;
+    };
     const cache = new Map<string, boolean>();
     const matches = (input: Operation, output: Operation): boolean => {
       if (input.name !== output.name || input.shape !== output.shape || input.operands.length !== output.operands.length) return false;
+      // Canonicalization hoists identical constants out of branch and loop bodies.
+      if (input.name === "arith.constant") return true;
+      if (input.regions.length !== output.regions.length) return false;
       const key = `${input.line}:${output.line}`;
       const known = cache.get(key);
       if (known !== undefined) return known;
       cache.set(key, false);
-      const sameInputs = input.operands.every((value, index) => {
-        const left = inputDefinitions.get(value);
-        const right = outputDefinitions.get(output.operands[index]);
+      const sameInputs = input.regions.every((region, index) => {
+        const other = output.regions[index];
+        return region.arm === other.arm && /^scf\.(?:if|for)$/.test(region.operation.name) && matches(region.operation, other.operation);
+      }) && input.operands.every((operand, index) => {
+        const { value, definition: left } = resolveValue(before, input, operand);
+        const { definition: right } = resolveValue(after, output, output.operands[index]);
+        const known = scalar(input, operand);
+        const evaluated = constant(right);
+        if (known !== undefined && evaluated !== undefined) return Object.is(known, evaluated);
         if (!left && floatArguments.has(value)) {
-          return right?.operation.name === "arith.constant" && /:\s*f64$/.test(right.operation.shape);
+          return known === undefined && evaluated !== undefined;
         }
         return Boolean(left && right && left.slot === right.slot && matches(left.operation, right.operation));
       });

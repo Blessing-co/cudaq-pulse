@@ -10,7 +10,7 @@ import { browserRuntime } from "../../pulse/runtimeMode";
 import { monacoThemeFor } from "../../pulse/monacoTheme";
 
 export type SourceJump = { line: number; sequence: number };
-export type LineFocus = { line: number; follow: boolean };
+export type LineFocus = { line: number; follow: boolean; column?: number; outputLine?: number };
 
 type SourceProps = {
   path: string;
@@ -67,13 +67,13 @@ const SourceEditor = ({
     decorations.current = ed.createDecorationsCollection();
     activeDecoration.current = ed.createDecorationsCollection();
     ed.onMouseMove(({ target }) => focusListener.current?.(target.position
-      ? { line: target.position.lineNumber, follow: false } : undefined));
+      ? { line: target.position.lineNumber, column: target.position.column, follow: false } : undefined));
     ed.onMouseLeave(() => focusListener.current?.());
     ed.onMouseDown(({ target }) => {
-      if (target.position) focusListener.current?.({ line: target.position.lineNumber, follow: true });
+      if (target.position) focusListener.current?.({ line: target.position.lineNumber, column: target.position.column, follow: true });
     });
     ed.onDidChangeCursorPosition(event => {
-      if (event.source === "keyboard") focusListener.current?.({ line: event.position.lineNumber, follow: true });
+      if (event.source === "keyboard") focusListener.current?.({ line: event.position.lineNumber, column: event.position.column, follow: true });
     });
     setEditorReady(true);
   }, []);

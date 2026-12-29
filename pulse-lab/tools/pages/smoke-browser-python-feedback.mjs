@@ -3,13 +3,21 @@
 
 import assert from "node:assert/strict";
 
-export async function smokePythonFeedback({ url, navigate, until, rpc, editPythonValue, capturePython }) {
+export async function smokePythonFeedback({ url, navigate, until, rpc, editPythonValue, capturePython, linkScheduleBar }) {
   const path = "routines/browser-python-two-arm-feedback.py";
   const compiler = new URL(url);
   compiler.hash = "/?" + new URLSearchParams({ source: path });
   await navigate(compiler.href);
   const draft = await editPythonValue(path, /\bcorrection\s*:\s*float\s*=\s*(?<value>0\.25)(?=\s*[,)]\s*)/, "0.3");
-  const { recipe, mlir } = await capturePython(draft);
+  const { recipe, mlir } = await capturePython(draft, { onPreview: async preview => {
+    const run = await rpc("get_run", { id: preview.id });
+    const [thenDrive, elseDrive] = run.schedule.events.map((event, index) => ({ ...event, index }))
+      .filter(event => event.operation === "drive" && event.start_cycles === 48);
+    await linkScheduleBar(thenDrive, /\bdrive\(drive_line, square\(16, correction\)\)/,
+      /\bpulse\.drive\b.*duration_cycles = 16 : i64, start_cycles = 48/);
+    await linkScheduleBar(elseDrive, /\bdrive\(drive_line, square\(12, 0\.125\)\)/,
+      /\bpulse\.drive\b.*duration_cycles = 12 : i64, start_cycles = 48/);
+  } });
   assert.match(mlir, /scf\.if/);
   assert.match(mlir, /\} else \{/);
   assert.equal(recipe.parameters.correction, 0.3);
