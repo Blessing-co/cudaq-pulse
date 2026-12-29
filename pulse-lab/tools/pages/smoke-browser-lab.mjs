@@ -2116,6 +2116,9 @@ def independent_register(
   await smokeCompilerLayout({ url, openWorkspace, navigate, rpc, evaluate, until, clickButton, page, python });
   await cdp("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: profile });
   await smokeBrowserWorkspaceEntry({ url, openWorkspace, navigate, rpc, evaluate, until, clickButton, downloadDirectory: profile });
+  for (const family of ["transmons", "neutral-atoms", "cat-qubits"]) {
+    assert(served.has(`${base}starter/packs/${family}.json`), `Chrome did not load the ${family} starter pack`);
+  }
   assert(!requests.some(({ method, path }) => method !== "GET" || /(?:^|\/)api(?:\/|$)/.test(path)), "The static runtime attempted a host API request");
   assert.deepEqual([...exceptions.values()], []);
   console.log(`Chrome ran ${job.points} WebAssembly sweep points at ${base}, verified calibrated graph preview, device setup, checkpoints, seeded feedback, adaptive waits, compile-only transport inspection, and starter workspaces.`);

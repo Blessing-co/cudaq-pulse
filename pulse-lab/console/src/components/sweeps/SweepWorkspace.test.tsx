@@ -301,7 +301,7 @@ it("selects one-dimensional sweep points in plot order and opens the exact execu
   });
   open("/calibration", <SweepResults run={run} runs={[]} experimentMode={false} />);
 
-  const plot = screen.getByRole("group", { name: "Sweep plot" });
+  const plot = await screen.findByRole("group", { name: "Sweep plot" });
   await act(async () => { fireEvent.keyDown(plot, { key: "Home" }); });
   expect(screen.getByRole("combobox", { name: "Point" })).toHaveValue("1");
   expect(screen.getByRole("button", { name: "Previous sweep point" })).toBeDisabled();

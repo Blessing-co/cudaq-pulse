@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-interface PackedMlirInput {
+export interface PackedMlirInput {
   words: bigint[];
   clock: number;
   quditCount: number;
@@ -13,7 +13,8 @@ interface PackedMlirInput {
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
-type Cabi = {
+type PulseRuntime = {
+  ccall: (name: string, result: "number" | null, argumentTypes: string[], args: Array<string | number>) => number;
   _malloc: (size: number) => number;
   _free: (address: number) => void;
   _cqp_abi_version: () => number;
@@ -27,14 +28,22 @@ type Cabi = {
   UTF8ToString: (address: number) => string;
 };
 
-async function pulseCabi(base: string) {
+export async function openPulseRuntime(base: string) {
   const loader = new URL("engine/pulse_engine.mjs", base);
-  const response = await fetch(new URL("pulse_engine.wasm", loader));
-  if (!response.ok) throw new Error("This browser build is missing the Pulse C ABI.");
-  const compiled = await WebAssembly.compile(await response.arrayBuffer());
-  const { default: create } = await import(/* @vite-ignore */ loader.href);
+  const wasm = fetch(new URL("pulse_engine.wasm", loader)).then(async response => {
+    if (!response.ok) throw new Error("This browser build is missing the Pulse C ABI.");
+    if (typeof WebAssembly.compileStreaming === "function" && response.headers.get("content-type") === "application/wasm") {
+      return WebAssembly.compileStreaming(response);
+    }
+    return WebAssembly.compile(await response.arrayBuffer());
+  });
+  const [{ default: create }, compiled] = await Promise.all([
+    import(/* @vite-ignore */ loader.href),
+    wasm,
+  ]);
   let memory: WebAssembly.Memory | undefined;
-  const cabi: Cabi = await create({
+  const runtime: PulseRuntime = await create({
+    locateFile: (filename: string) => new URL(filename, loader).href,
     instantiateWasm(imports: WebAssembly.Imports, ready: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void) {
       const instance = new WebAssembly.Instance(compiled, imports);
       memory = Object.values(instance.exports).find(value => value instanceof WebAssembly.Memory);
@@ -42,12 +51,14 @@ async function pulseCabi(base: string) {
       return instance.exports;
     },
   });
-  const abi = cabi._cqp_abi_version();
-  if (!memory || (abi !== 57 && abi !== 58)) throw new Error("This compiler requires browser Pulse C ABI 0.57 or 0.58.");
-  return { cabi, memory };
+  return { runtime, memory };
 }
 
-function lower(cabi: Cabi, memory: WebAssembly.Memory, recording: PackedMlirInput) {
+export function buildPackedMlir(cabi: PulseRuntime, wasmMemory: WebAssembly.Memory | undefined, recording: PackedMlirInput) {
+  if (!wasmMemory) throw new Error("The browser Pulse runtime did not provide its Wasm memory.");
+  const memory = wasmMemory;
+  const abi = cabi._cqp_abi_version();
+  if (abi !== 57 && abi !== 58) throw new Error("This compiler requires browser Pulse C ABI 0.57 or 0.58.");
   const owned: number[] = [];
   const view = () => new DataView(memory.buffer);
   function allocate(size: number) {
@@ -124,9 +135,4 @@ function lower(cabi: Cabi, memory: WebAssembly.Memory, recording: PackedMlirInpu
     if (context) cabi._cqp_context_release(context);
     for (const pointer of owned.reverse()) cabi._free(pointer);
   }
-}
-
-export async function buildPackedMlir(base: string, recording: PackedMlirInput) {
-  const { cabi, memory } = await pulseCabi(base);
-  return lower(cabi, memory, recording);
 }

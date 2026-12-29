@@ -15,11 +15,19 @@ interface ExpectedFile { path: string; revision: string | null; conflict: () => 
 const mock = vi.hoisted(() => ({
   stored: new Map<string, unknown>(),
   beforeRunSave: vi.fn(),
+  batchRead: vi.fn(),
 }));
 
 vi.mock("./storage", () => ({
   BrowserStore: class {
     async get(key: string) { return mock.stored.get(key); }
+    async getMany(keys: string[]) {
+      mock.batchRead(keys);
+      return keys.map(key => mock.stored.get(key));
+    }
+    async keys(directory: string) {
+      return [...mock.stored.keys()].filter(key => key.startsWith(directory)).map(key => key.slice(directory.length));
+    }
     async list(directory: string) {
       return [...mock.stored].filter(([key]) => key.startsWith(directory)).map(([, value]) => value);
     }
@@ -39,6 +47,10 @@ vi.mock("./storage", () => ({
     async seedFiles(files: SavedFile[]) {
       files.forEach(file => mock.stored.set("file/" + file.path, file));
       return true;
+    }
+    async runSummaries() { return this.list("job-summary/1/"); }
+    async cacheRunSummaries(summaries: Array<{ id: string }>) {
+      summaries.forEach(summary => mock.stored.set("job-summary/1/" + summary.id, summary));
     }
   },
 }));
@@ -101,8 +113,9 @@ beforeEach(async () => {
   });
   vi.mocked(runEngine).mockReset().mockImplementation(async ({ points }) => points.map(() => ({})));
   mock.beforeRunSave.mockReset();
-  await browserRpc("workspace", {});
-  for (const key of mock.stored.keys()) if (key.startsWith("job/")) mock.stored.delete(key);
+  mock.batchRead.mockReset();
+  await browserRpc("list_files", {});
+  for (const key of mock.stored.keys()) if (key.startsWith("job/") || key.startsWith("job-summary/")) mock.stored.delete(key);
 });
 
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -130,6 +143,20 @@ it("does not retry a failed run automatically", async () => {
   expect(runEngine).toHaveBeenCalledTimes(1);
 });
 
+it("indexes completed run summaries without reloading their recorded results for history", async () => {
+  const { id } = await initialRun();
+  await vi.waitFor(async () => {
+    await expect(browserRpc("get_run", { id })).resolves.toMatchObject({ status: "succeeded" });
+  });
+  const history = await browserRpc("list_runs", {});
+  expect(history).toEqual([expect.objectContaining({ id, status: "succeeded" })]);
+  expect((history as Array<Record<string, unknown>>)[0]).not.toHaveProperty("results");
+  expect(mock.batchRead).toHaveBeenCalledWith(["job/" + id]);
+  expect(await browserRpc("list_runs", {})).toEqual(history);
+  expect(mock.batchRead).toHaveBeenCalledTimes(1);
+  await expect(browserRpc("get_run", { id })).resolves.toHaveProperty("results");
+});
+
 it.each([sourceKey, profileKey])("skips when %s was edited", async path => {
   const saved = mock.stored.get(path);
   try {
@@ -151,5 +178,24 @@ it("checks again when creating the run if a file changed after planning", async 
     expect(await browserRpc("list_runs", {})).toEqual([]);
   } finally {
     mock.stored.set(sourceKey, saved);
+  }
+});
+
+it("retries a failed starter pack when a loose asset was unavailable", async () => {
+  const original = mock.stored.get(sourceKey);
+  mock.stored.delete(sourceKey);
+  const packs = vi.fn()
+    .mockResolvedValueOnce({ ok: false })
+    .mockResolvedValue({ ok: true, json: async () => ({ "routines/chevron.mlir": source }) });
+  vi.stubGlobal("fetch", vi.fn((url: URL) => url.pathname.endsWith("/packs/transmons.json")
+    ? packs() : Promise.resolve({ ok: false })));
+  try {
+    await expect(browserRpc("read_file", { path: "routines/chevron.mlir" }))
+      .rejects.toMatchObject({ code: "starter_unavailable" });
+    await expect(browserRpc("read_file", { path: "routines/chevron.mlir" }))
+      .resolves.toMatchObject({ text: source });
+    expect(packs).toHaveBeenCalledTimes(2);
+  } finally {
+    mock.stored.set(sourceKey, original);
   }
 });

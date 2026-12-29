@@ -2,12 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { PortableExperiment } from "./portable";
-import type { PythonCaptureRequest, WorkspacePythonImports } from "./pythonCapture";
+import type { PackedMlirReply, PythonCaptureReply, PythonCaptureRequest, WorkspacePythonImports } from "./pythonCapture";
 import adapter from "./pythonCapture.py?raw";
 import provenance from "../../../../pulselab/python_provenance.py?raw";
-import { buildPackedMlir } from "./buildPackedMlir";
 import { pythonMlirLocations, type PythonTracedOperation } from "./pythonMlirLocations";
-import { loadPythonSdk } from "./pythonSdk";
+import { loadPythonSdk, type PythonRuntime } from "./pythonSdk";
 
 interface PythonRecording {
   name: string;
@@ -32,39 +31,57 @@ async function digest(text: string) {
   return Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
+class CaptureInputError extends Error {}
+
+let interpreter: Promise<{ python: PythonRuntime; version: string | undefined }> | undefined;
+
+function requestHost<T>(request: PythonCaptureReply) {
+  return new Promise<T>(resolve => {
+    self.addEventListener("message", (event: MessageEvent<T>) => resolve(event.data), { once: true });
+    self.postMessage(request);
+  });
+}
+
+function callPython<T>(python: PythonRuntime, functionName: "workspace_imports" | "capture", args: unknown[]) {
+  python.globals.set("_pulse_lab_capture_input", JSON.stringify(args));
+  try {
+    return JSON.parse(python.runPython(`${functionName}(*json.loads(_pulse_lab_capture_input))`) ?? "null") as T | null;
+  } finally {
+    python.globals.delete("_pulse_lab_capture_input");
+  }
+}
+
 async function capture({
   source, path, base, device: deviceText, inventory, bindings, recipe,
 }: PythonCaptureRequest) {
-  const python = await loadPythonSdk(base);
-  python.runPython(provenance);
-  python.runPython(adapter);
-  python.globals.set("editor_source", source);
-  python.globals.set("editor_path", path);
-  python.globals.set("device_source", deviceText ?? null);
-  const requested = JSON.parse(python.runPython("workspace_imports(editor_source, editor_path)") ?? "null") as
-    { modules: string[] } | { error: string } | null;
+  interpreter ??= loadPythonSdk(base).then(python => {
+    // Only the validated kernel tracer runs here. It creates a fresh Python
+    // namespace and removes every staged calibration module after each capture.
+    python.runPython(provenance);
+    python.runPython(adapter);
+    return { python, version: python.runPython("sys.version.split()[0]") };
+  });
+  const { python, version } = await interpreter;
+  const requested = callPython<{ modules: string[] } | { error: string }>(python, "workspace_imports", [source, path]);
   if (!requested) throw new Error("The Python frontend returned no import list.");
-  if ("error" in requested) throw new Error(requested.error);
+  if ("error" in requested) throw new CaptureInputError(requested.error);
   const imports = requested.modules.length
-    ? await new Promise<WorkspacePythonImports>(resolve => {
-        self.addEventListener("message", (event: MessageEvent<WorkspacePythonImports>) => resolve(event.data), { once: true });
-        self.postMessage({ imports: requested.modules });
-      })
+    ? await requestHost<WorkspacePythonImports>({ imports: requested.modules })
     : { modules: {} };
-  if ("error" in imports) throw new Error(imports.error);
-  python.globals.set("workspace_modules", JSON.stringify(imports.modules));
-  python.globals.set("scalar_bindings", JSON.stringify(bindings ?? {}));
-  python.globals.set("device_projection", recipe?.projection ?? null);
-  const json = python.runPython("capture(editor_source, device_source, workspace_modules, editor_path, scalar_bindings, device_projection)");
-  if (!json) throw new Error("The Python frontend returned no recording.");
-  const recording = JSON.parse(json) as PythonRecording | { error: string };
-  if ("error" in recording) throw new Error(recording.error);
+  if ("error" in imports) throw new CaptureInputError(imports.error);
+  const recording = callPython<PythonRecording | { error: string }>(python, "capture", [
+    source, deviceText ?? null, JSON.stringify(imports.modules), path, JSON.stringify(bindings ?? {}), recipe?.projection ?? null,
+  ]);
+  if (!recording) throw new Error("The Python frontend returned no recording.");
+  if ("error" in recording) throw new CaptureInputError(recording.error);
   const { clock, carriers, flux } = recording.device;
-  const mlir = await buildPackedMlir(base, {
+  const decoded = await requestHost<PackedMlirReply>({ packed: {
     words: recording.words.map(word => BigInt(word)), clock, quditCount: carriers.length, slotCount: 0,
     carriers: carriers.map(({ frequency, readout }) => ({ frequency, readout: readout ?? frequency })),
     parameters: Object.keys(recording.parameters).map(name => ({ name, type: "f64" })),
-  });
+  } });
+  if ("error" in decoded) throw new Error(decoded.error);
+  const { mlir } = decoded;
   if (recording.measurement_loop && !/\bscf\.for\b/.test(mlir)) {
     throw new Error("The SDK recording did not preserve the requested measurement loop.");
   }
@@ -78,7 +95,6 @@ async function capture({
   const importNotes = (await Promise.all(Object.values(imports.modules).map(async ({ path, source }) =>
     `// Python import SHA-256 ${await digest(source)} ${JSON.stringify(path)}\n`,
   ))).join("");
-  const version = python.runPython("sys.version.split()[0]");
   const experiment: PortableExperiment & { recipe: { version: 1 } } = {
     format: "cudaq-pulse.lab.experiment/1",
     source: `// Python source SHA-256 ${await digest(source)}\n${deviceNote}${importNotes}// CUDA-Q Pulse Python capture, CPython ${version} (Pyodide ${python.version}), packed schema 1.1\n${mlir}`,
@@ -115,11 +131,13 @@ async function capture({
   return { experiment, locations: pythonMlirLocations(experiment.source, recording.locations) };
 }
 
-self.onmessage = async ({ data }: MessageEvent<PythonCaptureRequest | WorkspacePythonImports>) => {
+self.onmessage = async ({ data }: MessageEvent<PythonCaptureRequest | WorkspacePythonImports | PackedMlirReply>) => {
   if (!("source" in data)) return;
+  let response: PythonCaptureReply;
   try {
-    self.postMessage({ result: await capture(data) });
+    response = { result: await capture(data) };
   } catch (error) {
-    self.postMessage({ error: error instanceof Error ? error.message : String(error) });
+    response = { error: error instanceof Error ? error.message : String(error), reusable: error instanceof CaptureInputError };
   }
+  self.postMessage(response);
 };

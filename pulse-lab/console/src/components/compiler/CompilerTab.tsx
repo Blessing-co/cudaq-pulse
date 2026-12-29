@@ -82,6 +82,7 @@ const CompilerTab = ({ active = true, toolchain, savedRevision, starter }: {
   const [filesOpen, showFiles] = useState(() => window.matchMedia("(min-width: 64rem)").matches);
   const [pulseControlsOpen, showPulseControls] = useState(false);
   const [pythonCompiler, setPythonCompiler] = useState<PythonCompiler | null>(null);
+  const [pythonOpened, setPythonOpened] = useState(false);
   const [pythonToolsHost, setPythonToolsHost] = useState<HTMLDivElement | null>(null);
   const [pythonReportHost, setPythonReportHost] = useState<HTMLDivElement | null>(null);
   const [paneView, setPaneView] = useState<{ key: string; view: PaneView; timelineOpened: boolean }>();
@@ -212,6 +213,9 @@ const CompilerTab = ({ active = true, toolchain, savedRevision, starter }: {
 
   const { compile: compileSource, save, busy, dirty, lastAttempt, externalLine, text: sourceText } = compiler;
   const pythonSource = Boolean(browserRuntime && BrowserPythonCompile && !compiler.snapshot && /\.py$/i.test(compiler.path));
+  useEffect(() => {
+    if (pythonSource) setPythonOpened(true);
+  }, [pythonSource]);
   const python = pythonSource && pythonCompiler?.path === compiler.path ? pythonCompiler : undefined;
   const canCompile = pythonSource ? Boolean(python && !python.runningScript && !compiler.loading && sourceText.trim()) : compiler.canCompile;
   const canAutoCompile = canCompile && (!python || python.automatic);
@@ -329,7 +333,7 @@ const CompilerTab = ({ active = true, toolchain, savedRevision, starter }: {
       )}
       <header className="compiler-heading flex flex-wrap items-center justify-between gap-2">
         <h1 className="pl-page-head__title">Compiler Explorer</h1>
-        {isPulse && browserRuntime && BrowserPythonCompile && <Suspense fallback={null}>
+        {isPulse && (pythonSource || pythonOpened) && BrowserPythonCompile && <Suspense fallback={null}>
           <BrowserPythonCompile ref={setPythonCompiler} path={compiler.path} paths={compiler.paths} source={sourceText}
             loading={compiler.loading} compiling={busy} visible={active && pythonSource}
             toolsHost={pythonToolsHost} reportHost={pythonReportHost} />

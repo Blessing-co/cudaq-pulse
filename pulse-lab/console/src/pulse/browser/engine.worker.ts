@@ -3,18 +3,12 @@
 
 import type { SharedLineMembers } from "./electronics";
 import { exchangeElectronics } from "./electronicsRuntime";
+import { buildPackedMlir, openPulseRuntime, type PackedMlirInput } from "./buildPackedMlir";
 import { carrierPopulation, type PopulationProjection } from "./populationProjection";
 
 type OutputGroup = SharedLineMembers & { owner: number };
 
-interface EmscriptenModule {
-  ccall: (name: string, result: "number" | null, argumentTypes: string[], args: Array<string | number>) => number;
-  UTF8ToString: (address: number) => string;
-}
-
-interface EngineModule {
-  default: (options: { locateFile: (filename: string) => string }) => Promise<EmscriptenModule>;
-}
+type EmscriptenModule = Awaited<ReturnType<typeof openPulseRuntime>>["runtime"];
 
 interface JobRequest {
   action: string;
@@ -36,13 +30,7 @@ interface JobResponse extends PointResponse {
   error?: string;
 }
 
-let engine: Promise<EmscriptenModule> | undefined;
-
-async function openEngine(base: string) {
-  const entry = new URL("engine/pulse_engine.mjs", base);
-  const module = await import(/* @vite-ignore */ entry.href) as EngineModule;
-  return module.default({ locateFile: filename => new URL(filename, entry).href });
-}
+let engine: ReturnType<typeof openPulseRuntime> | undefined;
 
 async function execute(runtime: EmscriptenModule, request: JobRequest, base: string): Promise<JobResponse> {
   const address = runtime.ccall("pulse_engine_run_json", "number", ["string"], [JSON.stringify(request)]);
@@ -87,11 +75,22 @@ async function execute(runtime: EmscriptenModule, request: JobRequest, base: str
   return response;
 }
 
-self.onmessage = async (message: MessageEvent<{ base: string; request: JobRequest }>) => {
+self.onmessage = async ({ data }: MessageEvent<{ base: string } & (
+  { request: JobRequest } | { packed: PackedMlirInput } | { warm: true }
+)>) => {
   try {
-    const { base, request } = message.data;
-    engine ??= openEngine(base);
-    const runtime = await engine;
+    const { base } = data;
+    engine ??= openPulseRuntime(base);
+    const { runtime, memory } = await engine;
+    if ("warm" in data) {
+      self.postMessage({ ok: true });
+      return;
+    }
+    if ("packed" in data) {
+      self.postMessage({ ok: true, mlir: buildPackedMlir(runtime, memory, data.packed) });
+      return;
+    }
+    const { request } = data;
     const batchSize = 8;
     if (request.points.length <= batchSize) {
       self.postMessage(await execute(runtime, request, base));

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { PulseRpcError, rpc } from "../rpc";
+import { decodePackedMlir, warmEngine } from "./engine";
+import type { PackedMlirInput } from "./buildPackedMlir";
 import type { PortableExperiment } from "./portable";
 import type { PythonMlirLocation } from "./pythonMlirLocations";
 import type { SweepAxis } from "../../components/sweeps/sweepData";
@@ -19,6 +21,46 @@ type PythonCaptureInputs = {
 };
 export type PythonCaptureRequest = PythonCaptureInputs & { base: string };
 export type WorkspacePythonImports = { modules: Record<string, WorkspacePythonModule> } | { error: string };
+export type PackedMlirReply = { mlir: string } | { error: string };
+export type PythonCaptureReply =
+  { result: WorkerCapture } | { error: string; reusable: boolean } | { imports: string[] } | { packed: PackedMlirInput };
+
+type CaptureWorker = { instance: Worker; captures: number };
+let idle: { worker: CaptureWorker; clear: () => void } | undefined;
+
+function takeWorker(): CaptureWorker {
+  if (idle) {
+    const { worker, clear } = idle;
+    clear();
+    return worker;
+  }
+  return { instance: new Worker(new URL("./pythonCapture.worker.ts", import.meta.url), { type: "module" }), captures: 0 };
+}
+
+function releaseWorker(worker: CaptureWorker) {
+  const { instance } = worker;
+  instance.onmessage = null;
+  // Bound the lifetime of the SDK's internal bytecode caches and WASM heap.
+  if (idle || worker.captures >= 32) {
+    instance.terminate();
+    return;
+  }
+  function expire() {
+    if (idle?.worker !== worker) return;
+    clear();
+    instance.terminate();
+  }
+  const timer = setTimeout(expire, 60_000);
+  function clear() {
+    clearTimeout(timer);
+    window.removeEventListener("pagehide", expire);
+    idle = undefined;
+  }
+  idle = { worker, clear };
+  instance.onerror = expire;
+  instance.onmessageerror = expire;
+  window.addEventListener("pagehide", expire, { once: true });
+}
 
 async function readModules(names: string[], path: string) {
   const directory = path.slice(0, path.lastIndexOf("/") + 1);
@@ -56,22 +98,45 @@ export function captureBrowserPython(inputs: PythonCaptureInputs, signal: AbortS
   }
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL("./pythonCapture.worker.ts", import.meta.url), { type: "module" });
+    const worker = takeWorker();
+    const { instance } = worker;
+    worker.captures++;
     let closed = false;
     const captured = new Map([[path, source]]);
+    const engine = new AbortController();
+    // Startup can overlap Python loading, and decoded MLIR can then use the
+    // same worker that schedules the corresponding experiment.
+    const warmed = warmEngine(engine.signal).catch(() => undefined);
     const timer = setTimeout(() => {
       close();
       reject(new Error("The browser Python capture did not finish within 45 seconds."));
     }, 45_000);
-    function close() {
+    function close(reusable = false) {
+      if (closed) return;
       closed = true;
       clearTimeout(timer);
+      engine.abort();
       signal.removeEventListener("abort", abort);
-      worker.terminate();
+      window.removeEventListener("pagehide", leavePage);
+      if (reusable) releaseWorker(worker);
+      else instance.terminate();
     }
     function abort() { close(); reject(signal.reason); }
+    function leavePage() { close(); reject(new DOMException("The workspace closed.", "AbortError")); }
     signal.addEventListener("abort", abort, { once: true });
-    worker.onmessage = async ({ data }: MessageEvent<{ result: WorkerCapture } | { error: string } | { imports: string[] }>) => {
+    window.addEventListener("pagehide", leavePage, { once: true });
+    instance.onmessage = async ({ data }: MessageEvent<PythonCaptureReply>) => {
+      if ("packed" in data) {
+        let reply: PackedMlirReply;
+        try {
+          await warmed;
+          reply = { mlir: await decodePackedMlir(data.packed, engine.signal) };
+        } catch (error) {
+          reply = { error: error instanceof Error ? error.message : String(error) };
+        }
+        if (!closed) send(reply);
+        return;
+      }
       if ("imports" in data) {
         let reply: WorkspacePythonImports;
         try {
@@ -83,16 +148,21 @@ export function captureBrowserPython(inputs: PythonCaptureInputs, signal: AbortS
           if ("modules" in reply) {
             for (const module of Object.values(reply.modules)) captured.set(module.path, module.source);
           }
-          worker.postMessage(reply);
+          send(reply);
         }
         return;
       }
-      close();
+      close("result" in data || data.reusable);
       if ("error" in data) reject(new Error(data.error));
       else resolve({ ...data.result, sources: [...captured].map(([path, text]) => ({ path, text })) });
     };
-    worker.onerror = event => { close(); reject(new Error(event.message || "Could not start browser Python.")); };
+    instance.onerror = event => { close(); reject(new Error(event.message || "Could not start browser Python.")); };
+    instance.onmessageerror = () => { close(); reject(new Error("Browser Python returned an unreadable capture.")); };
     const request: PythonCaptureRequest = { ...inputs, base: new URL(import.meta.env.BASE_URL, location.href).href };
-    worker.postMessage(request);
+    function send(message: PythonCaptureRequest | WorkspacePythonImports | PackedMlirReply) {
+      try { instance.postMessage(message); }
+      catch (error) { close(); reject(error); }
+    }
+    send(request);
   });
 }

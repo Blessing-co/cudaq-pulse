@@ -60,9 +60,12 @@ function prepareCanvas(canvas: HTMLCanvasElement) {
   if (!ctx) return null;
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
-  canvas.width = rect.width * dpr;
-  canvas.height = rect.height * dpr;
-  ctx.scale(dpr, dpr);
+  const width = Math.ceil(rect.width * dpr);
+  const height = Math.ceil(rect.height * dpr);
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width / dpr, height / dpr);
   return { ctx, width: rect.width, height: rect.height };
 }
 
@@ -94,6 +97,7 @@ const Heatmap = ({ heatmapData, selectedIndex, onSelect, transposed, onTranspose
   const theme = useThemeVersion();
 
   const mainCanvasRef = useRef<HTMLCanvasElement>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
   const xSliceCanvasRef = useRef<HTMLCanvasElement>(null);
   const ySliceCanvasRef = useRef<HTMLCanvasElement>(null);
   const colorbarCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -178,7 +182,7 @@ const Heatmap = ({ heatmapData, selectedIndex, onSelect, transposed, onTranspose
     return `rgb(${r}, ${g}, ${b})`;
   }, [scale]);
 
-  // Draw main heatmap
+  // Pointer and selection changes only repaint the overlay.
   useEffect(() => {
     const canvas = mainCanvasRef.current;
     if (!canvas) return;
@@ -221,8 +225,17 @@ const Heatmap = ({ heatmapData, selectedIndex, onSelect, transposed, onTranspose
         }
       }
     }
+  }, [data, rows, cols, scale, interpolate, getColor, plotSize]);
 
+  useEffect(() => {
+    const canvas = overlayCanvasRef.current;
+    if (!canvas) return;
+    const prepared = prepareCanvas(canvas);
+    if (!prepared) return;
+    const { ctx, width, height } = prepared;
     if (region) {
+      const cellW = width / cols;
+      const cellH = height / rows;
       const area = bounds(region);
       const x = area.firstColumn * cellW, y = area.firstRow * cellH;
       const w = (area.lastColumn + 1 - area.firstColumn) * cellW;
@@ -255,7 +268,7 @@ const Heatmap = ({ heatmapData, selectedIndex, onSelect, transposed, onTranspose
       ctx.setLineDash([]);
       ctx.globalAlpha = 1;
     }
-  }, [data, rows, cols, scale, showCrosshair, crosshairX, crosshairY, interpolate, getColor, plotSize, region, theme]);
+  }, [rows, cols, showCrosshair, crosshairX, crosshairY, plotSize, region, theme]);
 
   // Draw X slice (horizontal cut)
   useEffect(() => {
@@ -495,6 +508,8 @@ const Heatmap = ({ heatmapData, selectedIndex, onSelect, transposed, onTranspose
                   onPointerCancel={() => { gesture.current = undefined; }}
                   onPointerLeave={() => { setHover(undefined); setPointer(undefined); }}
                 />
+                <canvas ref={overlayCanvasRef} aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 block size-full rounded border border-transparent" />
                 {hover && pointer && (
                   <div aria-hidden="true" className="heatmap-tooltip" style={{
                     left: Math.min(pointer.x + 14, Math.max(0, plotSize.width - 180)),

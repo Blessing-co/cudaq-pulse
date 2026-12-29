@@ -9,7 +9,7 @@ import { restoreSweepDrafts } from "./components/sweeps/sweepDrafts";
 import ProjectEnvironment from "./pulse/ProjectEnvironment";
 import StarterIqRecording, { StarterIqRecordingProvider } from "./pulse/StarterIqRecording";
 import WorkspacePicker, { WorkspaceDialog } from "./pulse/WorkspacePicker";
-import { rpc, scopedUrl } from "./pulse/rpc";
+import { rpc, scopedUrl, workspaceId } from "./pulse/rpc";
 import { usePulseWorkspace, workspaceUrl } from "./pulse/Workspace";
 import { browserRuntime } from "./pulse/runtimeMode";
 import { starterExampleTitle } from "./pulse/starterExampleTitles";
@@ -25,10 +25,16 @@ import { useMotionPreference, type MotionPreference } from "./design/motion";
 
 type SearchRecipe = { path: string; name: string; kind?: string; source?: string; target?: string };
 
-const RunWorkspace = lazy(() => import("./pulse/RunWorkspace"));
-const DeviceWorkspace = lazy(() => import("./pulse/DeviceWorkspace"));
-const CalibrationWorkspace = lazy(() => import("./pulse/CalibrationWorkspace"));
-const CompilerTab = lazy(() => import("./components/compiler/CompilerTab"));
+const viewLoaders = {
+  "/": () => import("./components/compiler/CompilerTab"),
+  "/run": () => import("./pulse/RunWorkspace"),
+  "/device": () => import("./pulse/DeviceWorkspace"),
+  "/calibration": () => import("./pulse/CalibrationWorkspace"),
+};
+const RunWorkspace = lazy(viewLoaders["/run"]);
+const DeviceWorkspace = lazy(viewLoaders["/device"]);
+const CalibrationWorkspace = lazy(viewLoaders["/calibration"]);
+const CompilerTab = lazy(viewLoaders["/"]);
 const PulseAssistant = lazy(() => import("./pulse/PulseAssistant"));
 const LearnPanel = lazy(() => import("./components/common/LearnPanel"));
 const BrowserArtifact = lazy(() => import("./pulse/browser/Artifact"));
@@ -39,6 +45,11 @@ const THEMES = [
   { id: "nvidia", label: "Dark" }, { id: "nvidia-light", label: "Light" }, { id: "nvidia-retro", label: "Retro" },
 ] as const;
 const SIZES: Array<[FontScale, string]> = [[0.875, "Compact"], [1, "Standard"], [1.125, "Large"]];
+
+function preloadView(route: string) {
+  const load = viewLoaders[route as keyof typeof viewLoaders];
+  if (load) void load().catch(() => undefined);
+}
 
 function LegacyRoute({ to, anchor }: { to: string; anchor?: string }) {
   const { search, hash } = useLocation();
@@ -148,6 +159,9 @@ const AppShell = () => {
 
   useKeyboardShortcuts();
   useEffect(restoreSweepDrafts, []);
+  useEffect(() => {
+    if (browserRuntime && workspaceId !== "") preloadView(pathname);
+  }, [pathname]);
   useLayoutEffect(() => {
     document.documentElement.style.setProperty("--pulse-font-scale", String(fontScale));
   }, [fontScale]);

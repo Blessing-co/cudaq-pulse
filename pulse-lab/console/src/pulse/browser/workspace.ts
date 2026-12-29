@@ -4,6 +4,7 @@
 import type { AxisValue, Recipe, SweepAxis, SweepRun } from "../../components/sweeps/sweepData";
 import type { RecordedSourceInput } from "../../components/controller/recordedTypes";
 import { PulseRpcError, workspaceId } from "../rpc";
+import { notifyRunSettled } from "../runUpdates";
 import { runEngine, type EnginePoint, type EngineRequest } from "./engine";
 import { BrowserStore } from "./storage";
 import { analyzePoints, requireRabiAmplitudeAxis } from "./analysis";
@@ -219,6 +220,7 @@ async function capturedSources(value: unknown): Promise<SourceFile[]> {
 let seeded: Promise<void> | undefined;
 const unavailableStarterFiles = new Set<string>();
 let sharedOpening: { link: string; result: Promise<{ shared?: string; share_error?: string }> } | undefined;
+const starterPacks = new Map<string, Promise<Record<string, string> | undefined>>();
 
 function starterFiles(project: typeof catalog[number]) {
   return [
@@ -234,9 +236,30 @@ function starterFiles(project: typeof catalog[number]) {
   ];
 }
 
-async function readStarterAsset({ path, asset }: { path: string; asset: string }) {
-  const root = new URL(import.meta.env.BASE_URL, location.href);
-  const response = await fetch(new URL("starter/" + asset, root));
+function starterAssetUrl(asset: string) {
+  return new URL("starter/" + asset, new URL(import.meta.env.BASE_URL, location.href));
+}
+
+function starterPack(project: typeof catalog[number]) {
+  const family = project.starter;
+  let pack = starterPacks.get(family);
+  if (!pack) {
+    pack = fetch(starterAssetUrl(`packs/${family}.json`))
+      .then(response => response.ok ? response.json() as Promise<Record<string, string>> : undefined)
+      .catch(() => undefined)
+      .then(loaded => {
+        if (!loaded) starterPacks.delete(family);
+        return loaded;
+      });
+    starterPacks.set(family, pack);
+  }
+  return pack;
+}
+
+async function readStarterAsset({ path, asset }: { path: string; asset: string }, pack?: Record<string, string>) {
+  const text = pack?.[asset];
+  if (typeof text === "string") return file(path, text);
+  const response = await fetch(starterAssetUrl(asset));
   if (!response.ok) fail(`The public lab is missing ${path}.`, "starter_unavailable");
   return file(path, await response.text());
 }
@@ -244,10 +267,12 @@ async function readStarterAsset({ path, asset }: { path: string; asset: string }
 function seed() {
   seeded ??= (async () => {
     if (!starter) return;
-    const saved = new Set((await store.list<SourceFile>("file/")).map(({ path }) => path));
+    const saved = new Set(await store.keys("file/"));
     const missing = starterFiles(starter).filter(({ path }) => !saved.has(path));
     unavailableStarterFiles.clear();
-    const prepared = await Promise.allSettled(missing.map(readStarterAsset));
+    if (!missing.length) return;
+    const pack = await starterPack(starter);
+    const prepared = await Promise.allSettled(missing.map(input => readStarterAsset(input, pack)));
     const files = prepared.flatMap((result, index) => {
       if (result.status === "fulfilled") return [result.value];
       unavailableStarterFiles.add(missing[index].path);
@@ -262,9 +287,12 @@ function seed() {
   return seeded;
 }
 
-async function openSharedExperiment() {
+function sharedExperimentLink() {
   const query = location.hash.split("?")[1]?.split("#")[0];
-  const link = new URLSearchParams(query).get("share");
+  return new URLSearchParams(query).get("share");
+}
+
+async function openSharedExperiment(link: string | null) {
   if (!link) return {};
   if (sharedOpening?.link !== link) {
     const result = Promise.resolve().then(async () => ({ shared: await importBundle(decodeShare(link)) }))
@@ -946,8 +974,8 @@ function publicRun(run: BrowserRun, summary = false) {
   const files = [run.source, run.recipe, run.pythonScript, run.profile, run.inventory, run.composition, run.graph, run.sourceLink].flatMap(input =>
     input ? [[input.path, { revision: input.revision, size: bytes(input.text).byteLength }]] : []);
   const script = run.pythonScript;
-  const inputs = run.capture?.files.filter(input => input.path !== script?.path) ?? [];
-  if (script) inputs.unshift(sourceInput(script));
+  const inputs = summary ? [] : run.capture?.files.filter(input => input.path !== script?.path) ?? [];
+  if (script && !summary) inputs.unshift(sourceInput(script));
   return { ...run.status, input_revision: run.input_revision,
     source_revision: (run.graph ?? run.source).revision, files: Object.fromEntries(files),
     ...(!summary && inputs.length > 0 && { source_inputs: inputs }),
@@ -1024,8 +1052,38 @@ async function reconcileRun(run: BrowserRun) {
 
 async function getRun(id: unknown) {
   if (typeof id !== "string") fail("Choose a recorded run.");
-  const run = await store.get<BrowserRun>("job/" + id) ?? fail("Run unavailable in this browser.", "not_found");
-  return reconcileRun(run);
+  let loading = runReads.get(id);
+  if (!loading) {
+    loading = store.get<BrowserRun>("job/" + id).then(run =>
+      reconcileRun(run ?? fail("Run unavailable in this browser.", "not_found")),
+    ).finally(() => { runReads.delete(id); });
+    runReads.set(id, loading);
+  }
+  return loading;
+}
+
+const runReads = new Map<string, Promise<BrowserRun>>();
+
+async function listRunSummaries() {
+  const [ids, saved] = await Promise.all([store.keys("job/"), store.runSummaries<ReturnType<typeof publicRun>>()]);
+  const summaries = new Map(saved.map(summary => [summary.id, summary]));
+  const missing = ids.filter(id => !summaries.has(id));
+  if (missing.length) {
+    const runs = await store.getMany<BrowserRun>(missing.map(id => "job/" + id));
+    const completed: ReturnType<typeof publicRun>[] = [];
+    await Promise.all(runs.map(async run => {
+      if (!run) return;
+      const summary = publicRun(await reconcileRun(run), true);
+      summaries.set(summary.id, summary);
+      // Terminal runs are immutable. Imported and older records are indexed when first listed.
+      if (summary.status !== "running" && summary.status !== "queued") completed.push(summary);
+    }));
+    if (completed.length) void store.cacheRunSummaries(completed).catch(() => undefined);
+  }
+  return ids.flatMap(id => {
+    const summary = summaries.get(id);
+    return summary ? [summary] : [];
+  });
 }
 
 function proposalKey(id: unknown) {
@@ -1155,7 +1213,11 @@ async function start(
 
   async function finish() {
     try {
+      let lastProgressWrite = -Infinity;
       const resolved = await runEngine(engine, controller.signal, completed => {
+        const now = performance.now();
+        if (now - lastProgressWrite < 150) return;
+        lastProgressWrite = now;
         void store.update<BrowserRun>(key, existing => existing?.status.status === "running"
           ? { ...existing, status: { ...existing.status, completed_points: completed } } : existing ?? job)
           .catch(() => undefined);
@@ -1178,6 +1240,7 @@ async function start(
         : existing ?? job).catch(() => undefined);
     } finally {
       active.delete(id);
+      notifyRunSettled(id);
     }
   }
 }
@@ -1270,10 +1333,11 @@ async function runStarterShowcase(project: typeof catalog[number]): Promise<Star
   if (!navigator.locks) return { skipped: "unavailable" };
   return navigator.locks.request(runLock("showcase:" + project.id), async () => {
     const files = new Map(starterFiles(project).map(asset => [asset.path, asset]));
+    const pack = await starterPack(project);
     const asset = (path: unknown) => {
       const entry = typeof path === "string" ? files.get(path) : undefined;
       if (!entry) fail("The showcase depends on an unavailable bundled file.", "starter_unavailable");
-      return readStarterAsset(entry);
+      return readStarterAsset(entry, pack);
     };
 
     let bundled: SourceFile[];
@@ -1345,16 +1409,23 @@ export async function browserRpc(method: string, params: Record<string, unknown>
 
   const workspace = starter ?? (workspaceId && await registry.get<UserWorkspace>(userWorkspaceKey(workspaceId)));
   if (!workspace) fail("This browser project is unavailable. Choose a workspace to continue.", "workspace_not_found");
+  const link = sharedExperimentLink();
+  if (method === "workspace") {
+    const loading = seed();
+    if (link) await loading;
+    else void loading.catch(() => undefined);
+    const { shared, share_error } = await openSharedExperiment(link);
+    return { id: workspace.id, name: workspace.name, root: workspace.root,
+      default_recipe: shared ?? workspace.default_recipe,
+      default_calibration_recipe: starter?.default_calibration_recipe,
+      share_error, environment: {}, hardware_backends: {} };
+  }
   await seed();
-  const { shared, share_error } = await openSharedExperiment();
+  const { shared, share_error } = await openSharedExperiment(link);
   if (typeof params.id === "string" && /^iq-[a-f0-9]{32}$/.test(params.id)) {
     return recordedIqRpc(method, params, params.id);
   }
   switch (method) {
-    case "workspace": return { id: workspace.id, name: workspace.name, root: workspace.root,
-      default_recipe: shared ?? workspace.default_recipe,
-      default_calibration_recipe: starter?.default_calibration_recipe,
-      share_error, environment: {}, hardware_backends: {} };
     case "capabilities": return { api_version: 1, compiler_explorer: { source_drafts: true }, visual_program_version: 2,
       routine_adapters: { visual: { execution: "Pulse MLIR in WebAssembly", lowerings: ["mlir"], source_editing: true },
         mlir: { execution: "Pulse C ABI in WebAssembly", source_editing: true } },
@@ -1461,9 +1532,8 @@ export async function browserRpc(method: string, params: Record<string, unknown>
       return submit({ ...params, action: "compile" }, false, undefined, { prepared, sources });
     }
     case "list_runs": {
-      const [runs, recordings] = await Promise.all([store.list<BrowserRun>("job/"), store.list<ArchivedIq>("archive/")]);
-      const reconciled = await Promise.all(runs.map(reconcileRun));
-      return [...reconciled.map(run => publicRun(run, true)), ...recordings.map(archived => archivedIqRun(archived, true))]
+      const [runs, recordings] = await Promise.all([listRunSummaries(), store.list<ArchivedIq>("archive/")]);
+      return [...runs, ...recordings.map(archived => archivedIqRun(archived, true))]
         .sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
     }
     case "get_run": return publicRun(await getRun(params.id));
@@ -1509,6 +1579,7 @@ export async function browserRpc(method: string, params: Record<string, unknown>
         ? { ...current, status: { ...current.status, status: "cancelled" } } : current ?? run);
       active.get(run.status.id)?.abort();
       cancellations?.postMessage(run.status.id);
+      notifyRunSettled(run.status.id);
       return publicRun(updated);
     }
     case "reproduce_run": {

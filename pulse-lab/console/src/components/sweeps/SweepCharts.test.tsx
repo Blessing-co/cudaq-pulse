@@ -58,6 +58,29 @@ it("draws continuous colormaps with the origin at the bottom-left", () => {
   expect(screen.getByRole("status")).toHaveTextContent("Selected region: 2 points. Mean 0.5, minimum 0, maximum 1.");
 });
 
+it("repaints the selection overlay without rasterizing the sweep again", () => {
+  const raster = { setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn() };
+  const overlay = { ...raster, fillRect: vi.fn(), strokeRect: vi.fn(), setLineDash: vi.fn(), beginPath: vi.fn(),
+    moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn() };
+  const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+    if (this.getAttribute("aria-label") === "2D sweep heatmap") return raster as unknown as CanvasRenderingContext2D;
+    if (this.getAttribute("aria-hidden") === "true") return overlay as unknown as CanvasRenderingContext2D;
+    return null;
+  } as typeof HTMLCanvasElement.prototype.getContext);
+  try {
+    render(<Heatmap {...projection} heatmapData={heatmap} selectedIndex={null} onSelect={vi.fn()} controls={null} valueLabel="population" />);
+    const canvas = screen.getByRole("img", { name: "2D sweep heatmap" });
+    expect(raster.fillRect).toHaveBeenCalledTimes(6);
+    fireEvent.keyDown(canvas, { key: "ArrowLeft", shiftKey: true });
+    expect(overlay.strokeRect).toHaveBeenCalledTimes(1);
+    expect(raster.fillRect).toHaveBeenCalledTimes(6);
+    fireEvent.change(screen.getByRole("combobox", { name: "Colormap" }), { target: { value: "Magma" } });
+    expect(raster.fillRect).toHaveBeenCalledTimes(12);
+  } finally {
+    context.mockRestore();
+  }
+});
+
 function lightness([r, g, b]: readonly [number, number, number]) {
   const linear = (channel: number) => {
     const value = channel / 255;
@@ -85,7 +108,8 @@ it("builds 256-entry perceptual LUTs that match published endpoints and rise in 
   }
 });
 
-it("selects 1-D sweep points with chart dots and a single keyboard stop", () => {
+it("selects 1-D sweep points with chart dots and a single keyboard stop", async () => {
+  await import("./SweepLineCharts");
   const axis = { name: "amplitude", label: "Drive amplitude", unit: "V", start: 0, stop: 1, count: 3 };
   const run: SweepRun = {
     id: "line-run", status: "running", action: "run", recipe_path: "experiments/rabi.lab.json", recipe_revision: "r1",
@@ -98,7 +122,7 @@ it("selects 1-D sweep points with chart dots and a single keyboard stop", () => 
   </MemoryRouter>);
   const point = screen.getByRole("combobox", { name: "Point" });
   expect(point).toHaveValue("");
-  const plot = screen.getByRole("group", { name: "Sweep plot" });
+  const plot = await screen.findByRole("group", { name: "Sweep plot" });
   const dots = plot.querySelectorAll(".sweep-line-dot");
   expect(dots).toHaveLength(3);
   expect(plot).toHaveAttribute("tabindex", "0");

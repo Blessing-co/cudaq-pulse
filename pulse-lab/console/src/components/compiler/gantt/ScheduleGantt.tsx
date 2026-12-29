@@ -21,26 +21,37 @@ export default function ScheduleGantt({ events, linked, onLink, onPick }: {
   events: ScheduleEvent[]; linked: number | null; onLink: (index: number | null) => void; onPick: (index: number) => void;
 }) {
   const [open, setOpen] = useState(true);
-  const timed = useMemo(() => events.map((event, index) => ({ event, index }))
-    .filter(({ event }) => typeof event.start_ns === "number"), [events]);
-  const lanes = useMemo(() => [...new Set(timed.map(({ event }) => event.channel ?? "program"))], [timed]);
-  const end = Math.max(1, ...timed.map(({ event }) => (event.start_ns ?? 0) + (event.duration_ns ?? 0)));
-  if (!timed.length) return null;
+  const { lanes, count, end } = useMemo(() => {
+    const grouped = new Map<string, Array<{ event: ScheduleEvent; index: number }>>();
+    let count = 0;
+    let end = 1;
+    events.forEach((event, index) => {
+      if (typeof event.start_ns !== "number") return;
+      const channel = event.channel ?? "program";
+      let lane = grouped.get(channel);
+      if (!lane) { lane = []; grouped.set(channel, lane); }
+      lane.push({ event, index });
+      end = Math.max(end, event.start_ns + (event.duration_ns ?? 0));
+      count++;
+    });
+    return { lanes: [...grouped], count, end };
+  }, [events]);
+  if (!count) return null;
   const linkedEvent = linked === null ? undefined : events[linked];
 
   return <section className="pl-gantt" aria-label="Schedule Gantt">
     <header className="pl-gantt__bar">
       <button type="button" className="pl-gantt__toggle" aria-expanded={open} onClick={() => setOpen(!open)}>Schedule</button>
-      <span className="pl-gantt__meta">{timed.length} timed {timed.length === 1 ? "instruction" : "instructions"} · {lanes.length} {lanes.length === 1 ? "channel" : "channels"} · {Number(end.toPrecision(6))} ns</span>
+      <span className="pl-gantt__meta">{count} timed {count === 1 ? "instruction" : "instructions"} · {lanes.length} {lanes.length === 1 ? "channel" : "channels"} · {Number(end.toPrecision(6))} ns</span>
       <span className="pl-gantt__hint" role="status">{linkedEvent
         ? `${eventLabel(linkedEvent)} · ${linkedEvent.channel ?? "program"} · ${linkedEvent.start_ns} ns${linkedEvent.duration_ns ? ` + ${linkedEvent.duration_ns} ns` : ""}`
         : "Inspect a scheduled instruction"}</span>
     </header>
     {open && <div className="pl-gantt__body" onPointerLeave={() => onLink(null)}>
-      {lanes.map(lane => <div key={lane} className="pl-gantt__lane">
+      {lanes.map(([lane, instructions]) => <div key={lane} className="pl-gantt__lane">
         <span className="pl-gantt__lane-name" title={lane}>{lane}</span>
         <div className="pl-gantt__track">
-          {timed.filter(({ event }) => (event.channel ?? "program") === lane).map(({ event, index }) => {
+          {instructions.map(({ event, index }) => {
             const start = (event.start_ns ?? 0) / end * 100;
             const width = (event.duration_ns ?? 0) / end * 100;
             const label = eventLabel(event);

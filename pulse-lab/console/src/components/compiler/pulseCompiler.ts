@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { rpc } from "../../pulse/rpc";
+import { waitForRunUpdate } from "../../pulse/runUpdates";
 import { pythonStarters } from "../../pulse/browser/pythonStarters";
 import type { PythonMlirLocation } from "../../pulse/browser/pythonMlirLocations";
 import { browserRuntime } from "../../pulse/runtimeMode";
@@ -75,7 +76,6 @@ type Catalog = { workspace: Workspace; recipes: RecipeItem[]; paths: string[]; s
 const drafts = new Map<string, Draft>();
 const activePhases = new Set(["queued", "running", "pending", "cancelling", "cancel_requested"]);
 const draftKinds = new Set(["visual", "python", "mlir", "native"]);
-const pause = () => new Promise<void>((resolve) => window.setTimeout(resolve, 300));
 const filesMatch = (path: string) => !/\.(?:lab\.json|pulsemap\.json)$/i.test(path);
 const codeMatch = (path: string) => /\.(?:py|mlir|sh|js|ts|jl|rb|lua|cpp|c)$/i.test(path);
 const visualOrBinaryMatch = (path: string) => /\.(?:mlirbc|packed|pulse\.json)$/i.test(path);
@@ -457,7 +457,8 @@ export function usePulseCompiler(savedRevision = 0) {
       }
       if (mounted.current) setPendingRun(run.id);
       while (activePhases.has(run.status) && mounted.current && !controller?.signal.aborted) {
-        await pause();
+        await waitForRunUpdate(run.id, 300, controller?.signal);
+        if (!mounted.current || controller?.signal.aborted) return;
         run = await rpc<Run>("get_run", { id: run.id });
       }
       if (!mounted.current || request.context !== contextRef.current || controller?.signal.aborted) return;
