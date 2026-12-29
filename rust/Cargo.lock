@@ -141,9 +141,20 @@ dependencies = [
 name = "cudaq-pulse-codec"
 version = "0.0.0"
 dependencies = [
- "cudaq-pulse-electronics",
+ "cudaq-pulse-common",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "cudaq-pulse-common"
+version = "0.0.0"
+dependencies = [
+ "num-bigint",
+ "num-rational",
+ "num-traits",
+ "serde_json",
+ "unicode-ident",
 ]
 
 [[package]]
@@ -162,6 +173,7 @@ name = "cudaq-pulse-electronics"
 version = "0.0.0"
 dependencies = [
  "blake2",
+ "cudaq-pulse-common",
  "num-bigint",
  "num-rational",
  "num-traits",
