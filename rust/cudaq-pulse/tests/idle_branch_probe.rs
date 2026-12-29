@@ -168,9 +168,10 @@ fn own_probe_occupies_the_qudits_idle_window() -> Result<(), Box<dyn std::error:
             placed.windows
         );
     };
-    for (window, (start, end, fill)) in
-        [(before_probe, (40, 200, 100)), (after_probe, (500, 800, 630))]
-    {
+    for (window, (start, end, fill)) in [
+        (before_probe, (40, 200, 100)),
+        (after_probe, (500, 800, 630)),
+    ] {
         assert_eq!(window.interval.qudit, 0);
         assert_eq!(window.interval.start_cycles, start);
         assert_eq!(window.interval.end_cycles, end);
