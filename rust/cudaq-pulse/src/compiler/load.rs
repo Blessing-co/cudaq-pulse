@@ -310,8 +310,7 @@ fn load_entry(
     Ok((
         Scheduled {
             module: Arc::new(module),
-            callback_source: None,
-            idle_source: None,
+            prepared_source: None,
             carriers: None,
             metrics,
             schedule,
