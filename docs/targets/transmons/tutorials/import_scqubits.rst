@@ -509,8 +509,10 @@ The layout ``[2, 0]`` gives the kernel logical qudit 0 on physical qudit 2.
 
 Add a stored pulse definition, then save and reload the device. The device file
 preserves the spectrum, coupling operator matrices, layout, wiring and gate MLIR.
-Here the amplitude is a numeric argument. On an instrument, use the amplitude
-measured for the addressed qudit.
+This synthetic example records the energies to the nearest Hz so the exported
+tone frequencies are reproducible across eigensolvers. Here the amplitude is a
+numeric argument. On an instrument, use the amplitude measured for the addressed
+qudit.
 
 .. code-block:: python
 
@@ -519,10 +521,20 @@ measured for the addressed qudit.
        drive(get_drive_line(q), square(200, amplitude))
 
 
+   calibrated = {}
+   for physical_id, qudit in wired.physical_qudits.items():
+       assert qudit.energies_hz is not None
+       energies_hz = [float(round(energy)) for energy in qudit.energies_hz]
+       calibrated[physical_id] = qudit.replace(
+           energies_hz=energies_hz,
+           frequency_hz=energies_hz[1],
+           anharmonicity_hz=energies_hz[2] - 2 * energies_hz[1],
+       )
+
    output = Path("circuit-import-output")
    output.mkdir(exist_ok=True)
    system_file = output / "chip.system.json"
-   stored = wired.replace(mlir_definitions={"x": calibrated_x})
+   stored = wired.replace(qudits=calibrated, mlir_definitions={"x": calibrated_x})
    system_file.write_text(json.dumps(stored.as_dict(), indent=2), encoding="utf-8")
    reopened = pulse.QuantumSystem.load(system_file)
    x_gate = reopened.gate("x")

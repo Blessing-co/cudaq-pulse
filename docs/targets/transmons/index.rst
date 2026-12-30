@@ -280,7 +280,12 @@ All of this use case: :doc:`../../tutorials/by_use_case/simulate`.
 Examples
 --------
 
-The examples of ``examples/transmon/``, each run on ``transmon_surface17``:
+- :example:`transmon/import_scqubits_device.py` imports a circuit spectrum and
+  simulates a four-level transmon.
+- :example:`transmon/import_metal_device.py` imports a labeled capacitance
+  matrix and simulates a pulse on the resulting coupled device.
+
+Examples using ``transmon_surface17``:
 
 - :example:`transmon/transmon_surface17_rabi.py`: a Rabi drive, lowered to
   the operator (QOp) dialect the simulator consumes.

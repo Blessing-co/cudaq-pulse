@@ -34,6 +34,13 @@ _OPTIONAL_TOOLS = {
 _BUILD_BIN = Path(cudaq_pulse.__file__).parent.parent.parent / "bin"
 
 
+def _prepare_optional_example(path, monkeypatch, tmp_path):
+    if dependency := _OPTIONAL_TOOLS.get(path.name):
+        pytest.importorskip(dependency)
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(sys, "argv", [str(path)])
+
+
 @pytest.mark.parametrize(
     "path",
     [pytest.param(p, marks=pytest.mark.slow) if p.name in _SLOW else p for p in _SCRIPTS],
@@ -42,10 +49,7 @@ _BUILD_BIN = Path(cudaq_pulse.__file__).parent.parent.parent / "bin"
 def test_example_runs(path, monkeypatch, capsys, tmp_path):
     if path.name in _CUDAQ_QEC:
         pytest.importorskip("cudaq_qec", reason="needs CUDA-Q QEC (Linux)")
-    if path.name in _OPTIONAL_TOOLS:
-        monkeypatch.chdir(tmp_path)
-        pytest.importorskip(_OPTIONAL_TOOLS[path.name])
-        monkeypatch.setattr(sys, "argv", [str(path)])
+    _prepare_optional_example(path, monkeypatch, tmp_path)
     if (_BUILD_BIN / "cudaq-pulse-opt").exists():
         monkeypatch.setenv("PATH", f"{_BUILD_BIN}{os.pathsep}{os.environ.get('PATH', '')}")
     monkeypatch.setenv("MPLBACKEND", "Agg")

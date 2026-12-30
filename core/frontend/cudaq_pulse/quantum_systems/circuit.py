@@ -108,6 +108,8 @@ def _positive_matrix(value: Any, size: int, path: str) -> np.ndarray:
 
 @dataclass(frozen=True)
 class _Mode:
+    """Circuit mode identity, measurement role, and loss metadata."""
+
     id: str
     role: str
     reads: str | None
@@ -118,6 +120,8 @@ class _Mode:
 
 @dataclass(frozen=True)
 class _Branch:
+    """An ordered circuit branch between two named terminals."""
+
     mode: _Mode
     kind: str
     terminals: tuple[str, str]
@@ -126,6 +130,8 @@ class _Branch:
 
 @dataclass(frozen=True)
 class _Bare:
+    """Grounded circuit matrices expressed in branch coordinates."""
+
     branches: list[_Branch]
     ground: str
     inverse_capacitance: np.ndarray
@@ -134,6 +140,8 @@ class _Bare:
 
 @dataclass(frozen=True)
 class _DressedMode:
+    """Measured mode energies or conditional readout frequencies in Hz."""
+
     mode: _Mode
     energies: tuple[float, ...] = ()
     conditional_frequencies: tuple[float, float] | None = None
@@ -141,6 +149,8 @@ class _DressedMode:
 
 @dataclass(frozen=True)
 class _Dressed:
+    """A dressed spectrum and the remaining signed Kerr interactions."""
+
     modes: list[_DressedMode]
     kerr: list[tuple[str, str, float]]
 
@@ -333,6 +343,8 @@ def _parse(document: Mapping[str, Any]) -> tuple[str, dict[str, Any], _Bare | _D
 
 @dataclass(frozen=True)
 class _Spectrum:
+    """Local eigenenergies and operators exposed to the spectrum importer."""
+
     id_str: str
     energies: np.ndarray
     operators: dict[str, np.ndarray]
@@ -347,6 +359,8 @@ class _Spectrum:
 
 @dataclass(frozen=True)
 class _Term:
+    """One product of two local circuit operators with a coupling in Hz."""
+
     g_strength: float
     operator_list: tuple[tuple[int, str], tuple[int, str]]
 
