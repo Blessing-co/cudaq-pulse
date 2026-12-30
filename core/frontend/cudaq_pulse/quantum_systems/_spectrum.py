@@ -32,11 +32,12 @@ __tracebackhide__ = _hide
 if TYPE_CHECKING:
     from .base import PhysicalQudit
 
+    type _Basis = tuple[Any, Any]
+
 # Hz per energy unit, by the name a package's ``get_units()`` gives.
 _UNITS = {"GHz": 1.0e9, "MHz": 1.0e6, "kHz": 1.0e3, "Hz": 1.0}
 # Relative difference within which two frequencies are the same.
 _SAME = 1.0e-9
-type _Basis = tuple[Any, Any]
 
 
 def as_matrix(given: Any, what: str) -> Any:
