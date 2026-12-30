@@ -6,7 +6,7 @@ Import a Device from Its Circuit Model
 ======================================
 
 .. meta::
-   :description: Use external circuit spectra and operator matrices to build a CUDA-Q Pulse device with coupling and readout models.
+   :description: Use external circuit spectra and operator matrices to build a CUDA-Q Pulse device and preserve the coupling and readout models used in simulation.
 
 A qudit, or a whole chip, can come from the user's own model of it: a
 circuit object that gives its levels and matrix elements, and a space that

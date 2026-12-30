@@ -6,7 +6,7 @@ Import a Chip from Its Circuit Model
 ====================================
 
 .. meta::
-   :description: Import scqubits energy levels, drive operators, and interactions into a CUDA-Q Pulse device for CPU simulation.
+   :description: Import scqubits energy levels, drive operators, and interactions into a CUDA-Q Pulse device, then verify a pulse with CPU simulation.
 
 A chip is often designed in a circuit model first: scqubits, for one, gives
 each transmon's levels and matrix elements, and a ``HilbertSpace`` joins

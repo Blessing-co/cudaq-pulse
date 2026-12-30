@@ -684,7 +684,9 @@ def system_from_spectrum(
         partners.setdefault(b, set()).add(a)
     for r, q in given_pairs.items():
         if r == q or any(
-            not isinstance(i, numbers.Integral) or isinstance(i, bool) or not 0 <= i < len(made)
+            not isinstance(i, numbers.Integral)
+            or isinstance(i, bool)
+            or not 0 <= int(i) < len(made)
             for i in (r, q)
         ):
             raise InvalidValueError(
