@@ -5,6 +5,9 @@
 Import a Chip from Its Layout
 =============================
 
+.. meta::
+   :description: Extract capacitances in Quantum Metal, build a lumped circuit model, and import the resulting device into CUDA-Q Pulse.
+
 A chip drawn in Quantum Metal reaches a Hamiltonian in two steps: Metal's
 electrostatics gives the capacitance of every metal island, and its lumped
 model turns those capacitances, the junctions and the inductors into a

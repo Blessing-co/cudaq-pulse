@@ -5,6 +5,9 @@
 Choose Control Hardware for a Chip
 ==================================
 
+.. meta::
+   :description: Compare control systems for a transmon chip by compiling the same pulse program and inspecting its timing and channel use.
+
 Before control electronics are bought, a chip's programs can be compiled
 for each control system that could drive it. The compile says how many
 lines, controllers and channels each one needs, how long a round of the
