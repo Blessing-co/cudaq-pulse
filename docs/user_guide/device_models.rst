@@ -21,7 +21,8 @@ One qudit: ``PhysicalQudit.from_spectrum``
    :class: fragment
 
    PhysicalQudit.from_spectrum(index, circuit, *, levels, drive=None,
-                               t1_us=None, t2_star_us=None, **fields)
+                               t1_us=None, t2_star_us=None, energy_unit=None,
+                               **fields)
 
 .. list-table:: What the qudit takes from the circuit
    :header-rows: 1
@@ -30,9 +31,11 @@ One qudit: ``PhysicalQudit.from_spectrum``
    * - Field
      - From
    * - ``energies_hz``
-     - ``circuit.eigenvals(evals_count=levels)``, less the ground level, in
-       the unit the circuit's package states (scqubits' ``get_units()``,
-       read only if the caller has loaded it), else GHz.
+     - ``circuit.eigenvals(evals_count=levels)``, less the ground level,
+       converted to Hz. Give ``energy_unit="GHz"``, ``"MHz"``, ``"kHz"``
+       or ``"Hz"``, or let the importer read the unit from the circuit's
+       loaded package, using scqubits' ``get_units()`` for example. The
+       fallback is GHz.
    * - ``frequency_hz``, ``anharmonicity_hz``
      - Levels 1 and 2 of those energies.
    * - ``drive.operator``
@@ -86,7 +89,8 @@ A whole chip: ``QuantumSystem.from_spectrum``
 
    QuantumSystem.from_spectrum(device, /, *, name, levels=None, drive=None,
                                t1_us=None, t2_star_us=None, resonators="auto",
-                               readouts=None, **options)
+                               readouts=None, energy_unit=None, coupling_unit=None,
+                               **options)
 
 *device* is any of:
 
@@ -95,8 +99,8 @@ A whole chip: ``QuantumSystem.from_spectrum``
 - an object holding one as ``hilbertspace`` (a ``ParameterSweep``, read at
   the parameters its space holds);
 - an analysis whose ``add_interaction()`` returns one (Quantum Metal's
-  lumped ``CompositeSystem``; call ``scqubits.set_units("MHz")`` first, its
-  energies are in MHz);
+  lumped ``CompositeSystem``; pass ``energy_unit="MHz"`` for its bare
+  energies and coupling coefficients);
 - a single circuit.
 
 Each subsystem becomes a qudit by ``PhysicalQudit.from_spectrum`` at
@@ -106,19 +110,26 @@ Each subsystem becomes a qudit by ``PhysicalQudit.from_spectrum`` at
 ``quantum_system``'s (``control_system=``, ``clock_ghz=`` and so on).
 
 Each interaction ``g Xa Xb`` (its ``operator_list`` of two
-(subsystem, operator) pairs, and ``g_strength``) becomes a
-``Coupling(..., operator=(Xa, Xb))`` of the two operators' matrices in the
-subsystems' eigenbases. A term with ``add_hc=True`` is refused: give it as a
-product of two Hermitian operators.
+(subsystem, operator) pairs, and ``g_strength``) has a finite real coefficient
+and two Hermitian operators in the subsystems' eigenbases. Each retained pair
+supports one ``Coupling(..., operator=(Xa, Xb))``. Express terms with
+``add_hc=True`` as a product of two Hermitian operators before importing.
+
+``energy_unit`` sets the unit for every subsystem's bare spectrum.
+``coupling_unit`` sets the unit for every ``g_strength`` and defaults to
+``energy_unit`` or to the first subsystem's inferred unit. Each accepts
+the same four unit names. Give ``t1_us`` and ``t2_star_us`` directly when
+the source model's noise methods report times using a different unit.
 
 Readout resonators
 ------------------
 
 A subsystem whose levels are evenly spaced is a linear mode. Each linear
-mode reads the qudit it couples to most strongly, by
-:math:`|g\,\langle 0|X_q|1\rangle\langle 0|X_r|1\rangle|`, and each qudit is
-read by one mode at most. Where two modes want one qudit, a mode coupled to
-it alone wins, then the stronger pair; the other reads nothing.
+mode reads the qudit it couples to most strongly, by the magnitude of the net
+:math:`\langle 0,0|H_{\mathrm{int}}|1,1\rangle`. At most one mode reads each
+qudit. When two modes choose the same qudit, a dedicated readout wins, then
+the stronger pair. The readout center is the average of the resonator's dressed
+frequencies at qudit levels 0 and 1. The dispersive shift is half their difference.
 
 .. list-table:: What becomes of a linear mode
    :header-rows: 1
@@ -127,13 +138,11 @@ it alone wins, then the stronger pair; the other reads nothing.
    * - The mode
      - Becomes
    * - Reads a qudit and couples to it alone
-     - That qudit's ``DispersiveReadout``, at the mode's frequency, with the
-       dispersive shift of their coupling; no qudit of its own. The qudit's
-       levels are those the mode dresses, in its ground level.
+     - That qudit's ``DispersiveReadout``. The qudit's levels include dressing
+       from every term between the pair with the resonator in its ground level.
    * - Reads a qudit and couples to others too
-     - A qudit of its own, with every coupling (nothing dropped); the qudit
-       it reads gets the ``DispersiveReadout``, its levels undressed (the
-       simulation takes the mode in).
+     - A qudit of its own, with its explicit couplings. The qudit it reads gets
+       the ``DispersiveReadout`` and the simulator includes the mode explicitly.
    * - Reads nothing
      - A qudit of its own, with every coupling.
 
@@ -143,6 +152,12 @@ modes from reading anything; ``"readout"`` requires that a mode reads a
 qudit. A hand pairing with a qudit the mode does not couple to, or a mode
 that must read but whose qudit is taken, is refused, and the message says
 which.
+
+With a two-level truncation, the importer probes a third energy to identify
+harmonicity. Use ``readouts={resonator: qudit}`` to identify roles in a source
+that only supplies two energies. Retained subsystems keep their original
+physical IDs. Use those IDs in a logical layout or when composing a control
+system, even if a folded resonator leaves a gap.
 
 Qudits a program leaves out
 ---------------------------

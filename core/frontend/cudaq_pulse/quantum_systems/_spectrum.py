@@ -7,8 +7,8 @@ and the matrix of its drive operator in its eigenbasis
 (``Drive(operator=)``), as plain numbers. ``PhysicalQudit.from_spectrum``
 asks an object for both: any object with ``eigenvals(evals_count=)`` and
 ``matrixelement_table(operator, evals_count=)`` (a scqubits qubit, for one).
-Nothing here imports the package such an object comes from; its energy
-unit is read from that package only if the caller has loaded it.
+The caller can state the unit, or let the importer read it from the object's
+package if it has already been loaded.
 
 Loaded only where a qudit gives either, so that a system of ladders never
 loads it.
@@ -38,11 +38,12 @@ _SAME = 1.0e-9
 
 def as_matrix(given: Any, what: str) -> Any:
     """*given* as a square complex numpy matrix: an array-like, or an object
-    that gives one by ``.full()`` (a QuTiP operator) or ``.to_numpy()`` (a
-    table)."""
+    that gives one by ``.full()`` (a QuTiP operator), ``.to_numpy()`` (a
+    table), or ``.toarray()`` (a sparse operator already in the level basis).
+    Native-basis sparse operators are projected before conversion."""
     import numpy as np
 
-    for method in ("full", "to_numpy"):
+    for method in ("full", "to_numpy", "toarray"):
         convert = getattr(given, method, None)
         if callable(convert) and not isinstance(given, np.ndarray):
             given = convert()
@@ -51,15 +52,20 @@ def as_matrix(given: Any, what: str) -> Any:
         matrix = np.asarray(given, dtype=np.complex128)
     except (TypeError, ValueError):
         raise InvalidTypeError(
-            f"{what} is a matrix (an array-like, or an object with .full() or .to_numpy()); "
+            f"{what} is a matrix (an array-like, or an object with .full(), .to_numpy(), "
+            "or .toarray()); "
             f"got {type(given).__name__}"
         ) from None
-    if matrix.ndim != 2 or matrix.shape[0] != matrix.shape[1] or matrix.shape[0] < 2:
-        shape = " x ".join(map(str, matrix.shape)) or "scalar"
-        raise InvalidValueError(f"{what} is a square matrix of 2 or more levels; got {shape}")
+    _check_square(matrix.shape, what)
     if not np.all(np.isfinite(matrix)):
         raise InvalidValueError(f"{what} has a non-finite entry")
     return matrix
+
+
+def _check_square(shape: tuple[int, ...], what: str) -> None:
+    if len(shape) != 2 or shape[0] != shape[1] or shape[0] < 2:
+        dimensions = " x ".join(map(str, shape)) or "scalar"
+        raise InvalidValueError(f"{what} is a square matrix of 2 or more levels; got {dimensions}")
 
 
 def frozen(matrix: Any) -> tuple[tuple[Any, ...], ...]:
@@ -74,15 +80,19 @@ def frozen(matrix: Any) -> tuple[tuple[Any, ...], ...]:
 def drive_operator(given: Any) -> tuple[tuple[Any, ...], ...]:
     """What ``Drive(operator=given)`` holds: a Hermitian matrix as rows of
     numbers."""
-    import numpy as np
-
     matrix = as_matrix(given, "the drive operator")
-    if not np.allclose(matrix, matrix.conj().T, rtol=0.0, atol=1e-9 * np.abs(matrix).max()):
+    if not _hermitian(matrix):
         raise InvalidValueError(
             "the drive operator is a Hermitian matrix (an observable such as n or phi, in the "
             "qudit's eigenbasis); this one is not"
         )
     return frozen(matrix)
+
+
+def _hermitian(matrix: Any) -> bool:
+    import numpy as np
+
+    return bool(np.allclose(matrix, matrix.conj().T, rtol=0.0, atol=1e-9 * np.abs(matrix).max()))
 
 
 def neighbour_elements(operator: Any, levels: int) -> list[float]:
@@ -171,10 +181,16 @@ def _same(a: float, b: float) -> bool:
     return math.isclose(a, b, rel_tol=_SAME, abs_tol=1e-3)
 
 
-def energy_unit(circuit: Any) -> tuple[float, str]:
-    """Hz per energy unit of *circuit*, and the unit's name: what
-    ``get_units()`` of the package *circuit*'s class comes from gives, if the
-    caller has loaded that package (it is never imported here); else GHz."""
+def _spectrum_unit(circuit: Any, unit: str | None, *, argument: str) -> tuple[float, str]:
+    """Hz per unit and its name, from an explicit argument, a loaded package, or GHz."""
+    if unit is not None:
+        choices = ", ".join(_UNITS)
+        if not isinstance(unit, str):
+            raise InvalidTypeError(f"{argument} must name a frequency unit ({choices})")
+        if unit not in _UNITS:
+            raise InvalidValueError(f"{argument} must be one of {choices}; got {unit!r}")
+        return _UNITS[unit], unit
+
     root = type(circuit).__module__.partition(".")[0]
     package = sys.modules.get(root)
     units = getattr(package, "get_units", None)
@@ -224,34 +240,35 @@ _DRIVES = ("n_operator", "phi_operator", "sx_operator")
 
 def _table(circuit: Any, operator: str, levels: int) -> tuple[Any, str]:
     """The matrix of *circuit*'s *operator* in its eigenbasis at *levels*
-    levels, and where it came from: ``matrixelement_table(operator,
-    evals_count=levels)``; where the circuit has no such table (an
-    oscillator, whose eigenbasis is its number basis), ``operator()``
-    itself."""
+    levels, and where it came from."""
     name = type(circuit).__name__
     table = getattr(circuit, "matrixelement_table", None)
     if callable(table):
         try:
             return table(operator, evals_count=levels), f"matrixelement_table({operator!r})"
+        except NotImplementedError:
+            # scqubits Oscillator implements eigensys() but has no table.
+            pass
         except Exception as error:  # noqa: BLE001 - anyone's model
-            refused = f"{type(error).__name__}: {error}"
-    else:
-        refused = "it has no matrixelement_table"
+            raise InvalidValueError(
+                f"{name}.matrixelement_table({operator!r}) could not provide an operator in "
+                f"the eigenbasis: {type(error).__name__}: {error}; "
+                "supply the eigenbasis matrix explicitly"
+            ) from None
     method = getattr(circuit, operator, None)
     if not callable(method):
         raise InvalidValueError(
-            f"the drive operator {operator!r} of {name}: matrixelement_table refused it "
-            f"({refused}), and {name} has no method {operator}(); its operators are "
+            f"the drive operator {operator!r} of {name} has no matrixelement_table and "
+            f"{name} has no method {operator}(); its operators are "
             f"{', '.join(_operators(circuit)) or 'none named *_operator'}"
         )
     try:
         made = method()
     except Exception as error:  # noqa: BLE001 - anyone's model
         raise InvalidValueError(
-            f"the drive operator {operator!r} of {name}: matrixelement_table refused it "
-            f"({refused}), and {operator}() raised {type(error).__name__}: {error}"
+            f"{name}.{operator}() raised {type(error).__name__}: {error}"
         ) from None
-    return made, f"{operator}() as its eigenbasis matrix (matrixelement_table: {refused})"
+    return _transform_operator(circuit, made, levels), f"{operator}() transformed by eigensys()"
 
 
 def _operators(circuit: Any) -> list[str]:
@@ -297,6 +314,24 @@ def _default_drive(circuit: Any, levels: int) -> tuple[Any, str]:
     )
 
 
+def _ordered_energies(given: Any, levels: int, source: str) -> Any:
+    import numpy as np
+
+    raw = np.asarray(given)
+    if np.iscomplexobj(raw):
+        raise InvalidValueError(f"{source} must give real energies")
+    values = np.asarray(raw, dtype=float)
+    if values.shape != (levels,):
+        raise InvalidValueError(
+            f"{source} gave energies with shape {values.shape}, expected ({levels},)"
+        )
+    if not np.all(np.isfinite(values)) or np.any(values[1:] < values[:-1]):
+        raise InvalidValueError(
+            f"{source} must give finite energies in ascending order to match the operator basis"
+        )
+    return values
+
+
 def from_spectrum(
     cls: type,
     index: int,
@@ -306,10 +341,10 @@ def from_spectrum(
     t1_us: float | None,
     t2_star_us: float | None,
     fields: dict[str, Any],
+    *,
+    energy_unit: str | None,
 ) -> Any:
     """``PhysicalQudit.from_spectrum``: see there."""
-    import numpy as np
-
     from .base import Drive, MicrowaveDrive
 
     if levels.__class__ is not int or levels < 2:
@@ -320,12 +355,10 @@ def from_spectrum(
             f"from_spectrum asks the circuit for eigenvals(evals_count=...), which a {name} "
             "does not have"
         )
-    scale, unit = energy_unit(circuit)
-    values = np.sort(np.asarray(circuit.eigenvals(evals_count=levels), dtype=float))
-    if values.shape != (levels,):
-        raise InvalidValueError(
-            f"{name}.eigenvals(evals_count={levels}) gave {values.size} energies, not {levels}"
-        )
+    scale, unit = _spectrum_unit(circuit, energy_unit, argument="energy_unit")
+    values = _ordered_energies(
+        circuit.eigenvals(evals_count=levels), levels, f"{name}.eigenvals(evals_count={levels})"
+    )
     energies = ((values - values[0]) * scale).tolist()
     if drive is None:
         matrix, drive_source = _default_drive(circuit, levels)
@@ -460,18 +493,46 @@ def _in_eigenbasis(subsystem: Any, operator: Any, levels: int) -> tuple[Any, str
         table, source = _table(
             subsystem, operator if isinstance(operator, str) else str(name), levels
         )
-        return as_matrix(table, source)[:levels, :levels], source
+        matrix = as_matrix(table, source)
+        if matrix.shape[0] < levels:
+            raise InvalidValueError(
+                f"{source} gives {matrix.shape[0]} levels, and the interaction needs {levels}"
+            )
+        return matrix[:levels, :levels], source
     if callable(operator):
         operator = operator()
-    matrix = as_matrix(operator, f"an operator of {type(subsystem).__name__}")
+    matrix = _transform_operator(subsystem, operator, levels)
+    return matrix, "a matrix in its own basis, by eigensys()"
+
+
+def _transform_operator(subsystem: Any, operator: Any, levels: int) -> Any:
+    name = type(subsystem).__name__
+    what = f"an operator of {name}"
+    if callable(getattr(operator, "toarray", None)):
+        matrix = operator
+        _check_square(matrix.shape, what)
+    else:
+        matrix = as_matrix(operator, what)
+    if levels > matrix.shape[0]:
+        raise InvalidValueError(
+            f"{what} has a {matrix.shape[0]}-dimensional native basis and needs {levels} levels"
+        )
     eigensys = getattr(subsystem, "eigensys", None)
     if not callable(eigensys):
         raise InvalidValueError(
-            f"an interaction gives an operator of {type(subsystem).__name__} as a matrix, which "
-            "is turned into its eigenbasis by its eigensys(evals_count=), and it has none"
+            f"the native-basis operator of {name} requires eigensys(evals_count=...) "
+            "to transform it to the eigenbasis"
         )
-    vectors = _vectors(eigensys(evals_count=levels)[1])
-    return vectors.conj().T @ matrix @ vectors, "a matrix in its own basis, by eigensys()"
+    energies, eigenvectors = eigensys(evals_count=levels)
+    source = f"{name}.eigensys(evals_count={levels})"
+    _ordered_energies(energies, levels, source)
+    vectors = _vectors(eigenvectors)
+    if vectors.shape != (matrix.shape[0], levels):
+        raise InvalidValueError(
+            f"{source} gave eigenvectors with shape {vectors.shape}, "
+            f"expected {levels} columns in the operator's {matrix.shape[0]}-dimensional basis"
+        )
+    return as_matrix(vectors.conj().T @ (matrix @ vectors), f"{what} in its eigenbasis")
 
 
 def _vectors(vectors: Any) -> Any:
@@ -481,32 +542,42 @@ def _vectors(vectors: Any) -> Any:
     return np.asarray(full() if callable(full) else vectors, dtype=np.complex128)
 
 
-def _linear(energies: list[float]) -> bool:
-    """Whether *energies* are evenly spaced: a linear mode's."""
+def _linear(subsystem: Any, energies: tuple[float, ...] | None) -> bool | None:
+    """Infer harmonicity without changing the number of imported levels."""
+    assert energies is not None
+    if len(energies) == 2:
+        try:
+            extra = _ordered_energies(subsystem.eigenvals(evals_count=3), 3, "eigenvals()")
+        except Exception:  # noqa: BLE001 - the source may only have two levels
+            return None
+        energies = tuple((extra - extra[0]).tolist())
     step = energies[1]
     return all(abs(e - k * step) <= _SAME * step * k for k, e in enumerate(energies))
 
 
-def _dispersive_shift(
-    qudit: Any, mode: Any, g: float, xq: Any, xr: Any
-) -> tuple[float, list[float]]:
-    """chi of *mode* read through *qudit*: half the change of its frequency
-    between the qudit's levels 0 and 1, with the term ``g Xq Xr``, by exact
-    diagonalisation of the two (the dressed state with the most of each
-    bare state); and the qudit's levels dressed by the mode in its ground
-    level, from 0."""
+def _dispersive_readout(
+    qudit: Any, mode: Any, terms: list[tuple[float, Any, Any]]
+) -> tuple[float, float, list[float]]:
+    """The readout center, half the difference of the two conditional
+    frequencies, and the qudit's dressed levels when the resonator is in
+    its ground level. Include all ``g Xq Xr`` terms by diagonalizing the pair
+    and matching each bare state to its largest dressed overlap."""
     import numpy as np
 
     eq, er = np.asarray(qudit.energies_hz), np.asarray(mode.energies_hz)
     dq, dr = len(eq), len(er)
-    h = np.kron(np.diag(eq), np.eye(dr)) + np.kron(np.eye(dq), np.diag(er)) + g * np.kron(xq, xr)
+    h = np.kron(np.diag(eq), np.eye(dr)) + np.kron(np.eye(dq), np.diag(er))
+    h = h.astype(np.complex128)
+    for g, xq, xr in terms:
+        h += g * np.kron(xq, xr)
     values, vectors = np.linalg.eigh(h)
 
     def dressed(i: int, j: int) -> float:
         return float(values[int(np.argmax(np.abs(vectors[i * dr + j, :])))])
 
-    chi = ((dressed(1, 1) - dressed(1, 0)) - (dressed(0, 1) - dressed(0, 0))) / 2.0
-    return chi, [dressed(k, 0) - dressed(0, 0) for k in range(dq)]
+    f0 = dressed(0, 1) - dressed(0, 0)
+    f1 = dressed(1, 1) - dressed(1, 0)
+    return (f0 + f1) / 2.0, (f1 - f0) / 2.0, [dressed(k, 0) - dressed(0, 0) for k in range(dq)]
 
 
 def system_from_spectrum(
@@ -518,6 +589,9 @@ def system_from_spectrum(
     readouts: Any,
     decay: dict[str, Any],
     options: dict[str, Any],
+    *,
+    energy_unit: str | None,
+    coupling_unit: str | None,
 ) -> Any:
     """``QuantumSystem.from_spectrum``: see there."""
     from .._device import quantum_system
@@ -548,10 +622,18 @@ def system_from_spectrum(
 
     made = []
     for i, subsystem in enumerate(subsystems):
-        made.append(PhysicalQuditOf(i, subsystem, levels_of(i, subsystem), drive_of(i), decay))
+        made.append(
+            PhysicalQuditOf(
+                i, subsystem, levels_of(i, subsystem), drive_of(i), decay, energy_unit=energy_unit
+            )
+        )
     # Each interaction as (subsystem a, subsystem b, g in Hz, Xa, Xb).
     terms = []
-    scale = energy_unit(space if subsystems == [space] else subsystems[0])[0]
+    coupling_scale, _ = _spectrum_unit(
+        subsystems[0],
+        coupling_unit if coupling_unit is not None else energy_unit,
+        argument="coupling_unit",
+    )
     for k, term in enumerate(interactions):
         operators = list(getattr(term, "operator_list", None) or [])
         g = getattr(term, "g_strength", None)
@@ -559,6 +641,18 @@ def system_from_spectrum(
             raise InvalidValueError(
                 f"interaction_list[{k}] is not a term g Xa Xb of two subsystems (its "
                 "operator_list and g_strength); write it as one, or leave it out"
+            )
+        try:
+            strength_value = complex(g)
+        except (TypeError, ValueError, OverflowError):
+            raise InvalidValueError(
+                f"interaction_list[{k}].g_strength must be a finite real scalar; got {g!r}"
+            ) from None
+        strength_hz = strength_value.real * coupling_scale
+        if strength_value.imag != 0.0 or not math.isfinite(strength_hz):
+            raise InvalidValueError(
+                f"interaction_list[{k}].g_strength must give a finite real strength in Hz; "
+                f"got {g!r}. Give a real coefficient and two Hermitian operators"
             )
         (a, xa), (b, xb) = operators
         la, lb = made[a].levels, made[b].levels
@@ -569,53 +663,80 @@ def system_from_spectrum(
                 f"interaction_list[{k}] adds its Hermitian conjugate (add_hc=True); give it as a "
                 "product of two Hermitian operators, as g n_a n_b"
             )
-        terms.append((a, b, complex(g).real * scale, ma, mb))
+        if not (_hermitian(ma) and _hermitian(mb)):
+            raise InvalidValueError(
+                f"interaction_list[{k}] must give two Hermitian operators in the "
+                "subsystems' eigenbases"
+            )
+        terms.append((a, b, strength_hz, ma, mb))
 
     # Each linear mode reads the qudit it couples to most strongly (by
-    # |g <0|Xq|1> <0|Xr|1>|), each qudit by one mode at most; *readouts*
+    # the net |<0,0|H_int|1,1>|), each qudit by one mode at most; *readouts*
     # ({mode: qudit}) pairs by hand.
-    def linear(i: int) -> bool:
-        return _linear(list(made[i].qudit.energies_hz or ()))
-
-    def element(m: Any) -> float:
-        return float(abs(m[0, 1])) if m.shape[0] > 1 else 0.0
-
+    linear = [
+        _linear(subsystem, imported.qudit.energies_hz)
+        for subsystem, imported in zip(subsystems, made, strict=True)
+    ]
     given_pairs = dict(readouts or {})
     partners: dict[int, set[int]] = {}
-    strength: dict[tuple[int, int], float] = {}
-    for a, b, g, ma, mb in terms:
+    for a, b, *_ in terms:
         partners.setdefault(a, set()).add(b)
         partners.setdefault(b, set()).add(a)
+    for r, q in given_pairs.items():
+        if r == q or any(
+            not isinstance(i, numbers.Integral) or isinstance(i, bool) or not 0 <= i < len(made)
+            for i in (r, q)
+        ):
+            raise InvalidValueError(
+                f"readouts must pair distinct subsystem indices from 0 to {len(made) - 1}; "
+                f"got {r!r}: {q!r}"
+            )
+        if q not in partners.get(r, ()):
+            raise InvalidValueError(
+                f"readouts pairs subsystem {r} with subsystem {q}, which it does not couple "
+                f"to; it couples to subsystems {sorted(partners.get(r, ()))}"
+            )
+        if linear[r] is False:
+            raise InvalidValueError(
+                f"readouts pairs subsystem {r}, which is no linear mode; readouts maps "
+                "a resonator's subsystem to the qudit's it reads"
+            )
+        if linear[q] is True or q in given_pairs:
+            raise InvalidValueError(
+                f"readouts pairs subsystem {r} with subsystem {q}, which is a linear mode "
+                "or is already designated as a readout resonator. Choose the qudit it reads"
+            )
+        linear[r], linear[q] = True, False
+    readout_terms: dict[tuple[int, int], list[tuple[float, Any, Any]]] = {}
+    for a, b, g, ma, mb in terms:
         for r, q, mr, mq in ((a, b, ma, mb), (b, a, mb, ma)):
-            if linear(r) and not linear(q):
-                strength[(r, q)] = strength.get((r, q), 0.0) + abs(g) * element(mr) * element(mq)
-    roles: dict[int, str] = {}
+            if linear[r] is True and linear[q] is False:
+                readout_terms.setdefault((r, q), []).append((g, mq, mr))
+    strength = {
+        pair: abs(sum(g * xq[0, 1] * xr[0, 1] for g, xq, xr in pair_terms))
+        for pair, pair_terms in readout_terms.items()
+    }
     wanted: dict[int, str] = {}
     for i in range(len(made)):
-        if not linear(i):
-            if i in given_pairs:
-                raise InvalidValueError(
-                    f"readouts pairs subsystem {i}, which is no linear mode; readouts maps "
-                    "a resonator's subsystem to the qudit's it reads"
-                )
-            continue
         given = resonators.get(i) if isinstance(resonators, Mapping) else resonators
         if given not in (None, "auto", "readout", "mode"):
             raise InvalidValueError(
                 f"resonators gives subsystem {i} {given!r}; a linear mode is a 'readout' "
                 "resonator of a qudit it couples to, or a 'mode' of its own"
             )
+        if linear[i] is not True:
+            if isinstance(resonators, Mapping) and given == "readout":
+                raise InvalidValueError(
+                    f"cannot identify subsystem {i} as a linear readout mode from its spectrum. "
+                    "If only two energies are available, give readouts={resonator: qudit}"
+                )
+            continue
         if i in given_pairs:
             q = given_pairs[i]
             if given == "mode":
                 raise InvalidValueError(
                     f"subsystem {i} is a 'mode' in resonators and reads qudit {q} in readouts; "
                     "give it one of the two"
-                )
-            if (i, q) not in strength:
-                raise InvalidValueError(
-                    f"readouts pairs subsystem {i} with subsystem {q}, which it does not couple "
-                    f"to; it couples to subsystems {sorted(partners.get(i, ()))}"
                 )
             given = "readout"
         if given == "readout" and not any(r == i for r, _ in strength):
@@ -658,38 +779,34 @@ def system_from_spectrum(
                 f"{read_by[candidate[i]]} (given by hand, coupled to it alone, or more "
                 "strongly); pair them by hand with readouts={resonator: qudit}"
             )
-        # A mode coupled to its qudit alone is absorbed into it; one coupled
-        # to more keeps its couplings (nothing dropped) and stays a qudit.
-        roles[i] = "readout" if i in reads and partners.get(i) == {reads[i]} else "mode"
+    # Absorb a mode coupled only to the qudit it reads. Preserve original
+    # subsystem IDs so authored layout and electronic wiring still address
+    # the same physical qudits after absorption.
+    folded = {r for r, q in reads.items() if partners[r] == {q}}
     readouts_of: dict[int, Any] = {}
     # A qudit's levels dressed by a readout resonator that is no mode of its
     # own, and the resonator.
     dressed: dict[int, tuple[list[float], int]] = {}
     through: dict[int, int] = {}  # qudit -> the mode it is read through
-    kept = [i for i in range(len(made)) if roles.get(i) != "readout"]
-    index = {i: n for n, i in enumerate(kept)}
-    couplings = []
-    for a, b, g, ma, mb in terms:
-        if roles.get(a) == "readout" or roles.get(b) == "readout":
-            q, r, xq, xr = (b, a, mb, ma) if roles.get(a) == "readout" else (a, b, ma, mb)
-            chi, levels_hz = _dispersive_shift(made[q].qudit, made[r].qudit, g, xq, xr)
+    kept = [i for i in range(len(made)) if i not in folded]
+    for r, q in reads.items():
+        frequency_hz, chi, levels_hz = _dispersive_readout(
+            made[q].qudit, made[r].qudit, readout_terms[r, q]
+        )
+        readouts_of[q] = DispersiveReadout(frequency_hz=frequency_hz, dispersive_shift_hz=chi)
+        if r in folded:
             dressed[q] = (levels_hz, r)
-            readouts_of[q] = DispersiveReadout(
-                frequency_hz=made[r].qudit.frequency_hz, dispersive_shift_hz=chi
-            )
-            continue
-        for r, q, xr, xq in ((a, b, ma, mb), (b, a, mb, ma)):
-            if reads.get(r) == q:
-                chi, _ = _dispersive_shift(made[q].qudit, made[r].qudit, g, xq, xr)
-                readouts_of[q] = DispersiveReadout(
-                    frequency_hz=made[r].qudit.frequency_hz, dispersive_shift_hz=chi
-                )
-                through[q] = r
-        couplings.append(Coupling((index[a], index[b]), g, operator=(ma, mb)))
+        else:
+            through[q] = r
+    couplings = [
+        Coupling((a, b), g, operator=(ma, mb))
+        for a, b, g, ma, mb in terms
+        if a not in folded and b not in folded
+    ]
     qudits = {}
     for i in kept:
         q = made[i].qudit
-        changes: dict[str, Any] = {"index": index[i]}
+        changes: dict[str, Any] = {}
         metadata = {**dict(q.metadata), "subsystem": i}
         if i in through:
             changes["readout"] = readouts_of[i]
@@ -717,8 +834,8 @@ def system_from_spectrum(
         if isinstance(label, str) and label:
             changes["label"] = label
         changes["metadata"] = metadata
-        qudits[index[i]] = q.replace(**changes)
-    model = TransmonModel(levels={index[i]: made[i].levels for i in kept})
+        qudits[i] = q.replace(**changes)
+    model = TransmonModel(levels={i: made[i].levels for i in kept})
     return quantum_system(name=name, qudits=qudits, couplings=couplings, model=model, **options)
 
 
@@ -727,7 +844,16 @@ class PhysicalQuditOf:
 
     __slots__ = ("qudit", "levels")
 
-    def __init__(self, i: int, subsystem: Any, levels: int, drive: Any, decay: dict[str, Any]):
+    def __init__(
+        self,
+        i: int,
+        subsystem: Any,
+        levels: int,
+        drive: Any,
+        decay: dict[str, Any],
+        *,
+        energy_unit: str | None,
+    ):
         from .base import PhysicalQudit
 
         self.levels = levels
@@ -740,4 +866,5 @@ class PhysicalQuditOf:
             drive=drive,
             t1_us=t1.get(i) if isinstance(t1, Mapping) else t1,
             t2_star_us=t2.get(i) if isinstance(t2, Mapping) else t2,
+            energy_unit=energy_unit,
         )

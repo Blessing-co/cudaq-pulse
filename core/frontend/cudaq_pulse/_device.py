@@ -1032,6 +1032,8 @@ class QuantumSystem:
         t2_star_us: float | Mapping[int, float] | None = None,
         resonators: str | Mapping[int, str] = "auto",
         readouts: Mapping[int, int] | None = None,
+        energy_unit: str | None = None,
+        coupling_unit: str | None = None,
         **options: Any,
     ) -> QuantumSystem:
         """The quantum system of a whole device described in the user's own
@@ -1043,25 +1045,37 @@ class QuantumSystem:
         ``CompositeSystem``), or a single circuit. Each subsystem becomes a qudit
         (``PhysicalQudit.from_spectrum``) at *levels* levels (an int, or a
         dict by subsystem index; else the subsystem's ``truncated_dim``, else
-        3), and each interaction ``g Xa Xb`` (its ``operator_list`` and
-        ``g_strength``) a ``Coupling`` of those two operators in the
-        subsystems' eigenbases. A linear mode (evenly spaced levels) reads
-        the qudit it couples to most strongly (by ``|g <0|Xq|1> <0|Xr|1>|``),
+        3). Each interaction ``g Xa Xb`` (its ``operator_list`` and
+        ``g_strength``) gives a finite real coefficient and two Hermitian
+        operators in the subsystems' eigenbases. A linear mode (evenly
+        spaced levels) reads the qudit with the largest magnitude of the
+        net interaction's ``<0,0|H_int|1,1>`` element,
         each qudit read by one mode at most (where two want one, a mode
         coupled to it alone wins, then the stronger pair; the other reads
         nothing): that
-        qudit gets a ``DispersiveReadout`` at the mode's frequency with the
-        dispersive shift their coupling gives. A mode coupled to its qudit
-        alone is folded into it, the qudit's levels those its resonator
-        dresses (in its ground level); a mode coupled to more stays a qudit
-        of its own with every coupling (stray ones included, nothing
-        dropped), and so does a mode that reads no qudit. A program that
+        qudit gets a ``DispersiveReadout`` with a center between its two
+        conditional resonator frequencies and half their difference as the
+        dispersive shift. A mode coupled to its qudit
+        alone is folded into it, with every term between the pair included
+        in the dispersive shift and the qudit's dressed energies. A mode
+        coupled to more, or that reads no qudit, stays a qudit of its own.
+        Each retained pair supports one ``Coupling``. Physical IDs of
+        retained subsystems remain their original positions. Author
+        *layout* and *control_system* against those IDs. A program that
         leaves a coupled qudit out takes it in at second order
         (``simulate``). *readouts* pairs by hand, ``{resonator: qudit}`` by
         subsystem; *resonators* says ``"mode"`` (reads nothing) or
         ``"readout"`` (must read one), for all or as ``{3: "mode"}``.
+        With a two-level truncation, role inference asks the source for a
+        third energy when available. If the source has only two levels,
+        name the resonator and qudit explicitly with *readouts*.
         *drive*, *t1_us* and *t2_star_us* are ``from_spectrum``'s, for all
-        or as dicts by subsystem. *options* are ``quantum_system``'s
+        or as dicts by subsystem. *energy_unit* overrides the frequency unit
+        for every bare subsystem spectrum and defaults to each subsystem's
+        own unit inference. *coupling_unit* sets the unit of ``g_strength``
+        and defaults to *energy_unit* or the unit inferred for the first
+        subsystem. Both accept ``"GHz"``, ``"MHz"``, ``"kHz"`` or ``"Hz"``.
+        *options* are ``quantum_system``'s
         (``control_system=``, ``clock_ghz=``, ...). Nothing of the device's
         package is imported.
 
@@ -1082,6 +1096,8 @@ class QuantumSystem:
             readouts,
             {"t1_us": t1_us, "t2_star_us": t2_star_us},
             options,
+            energy_unit=energy_unit,
+            coupling_unit=coupling_unit,
         )
         return made
 

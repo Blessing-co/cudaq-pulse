@@ -1475,6 +1475,7 @@ class PhysicalQudit(_QuditFields):
         drive: Any = None,
         t1_us: float | None = None,
         t2_star_us: float | None = None,
+        energy_unit: str | None = None,
         **fields: Any,
     ) -> PhysicalQudit:
         """The qudit *index* whose levels and drive are those *circuit*, the
@@ -1487,9 +1488,12 @@ class PhysicalQudit(_QuditFields):
         (a scqubits qubit, for one); cudaq-pulse imports nothing of its kind.
         T1 and T2* are *t1_us* and *t2_star_us* where given, else
         ``circuit.t1_effective()`` and ``circuit.t2_effective()`` where it has
-        them, else 0 (no decay). Energies are read in the unit the circuit's
-        package states (scqubits' ``get_units()``, read only if the caller has
-        loaded it; GHz otherwise). A circuit that states an asymmetric SQUID
+        them, else 0 (no decay). *energy_unit* gives the spectrum's frequency
+        unit (``"GHz"``, ``"MHz"``, ``"kHz"`` or ``"Hz"``). By default, the
+        importer reads the unit from the circuit's loaded package, using
+        scqubits' ``get_units()`` for example, or assumes GHz. If the noise
+        methods use a different unit, supply the decay times in microseconds.
+        A circuit that states an asymmetric SQUID
         (``EJmax``, ``EC``, ``d`` and ``flux``, at offset charge 0, as
         scqubits' ``TunableTransmon``) gives the qudit a ``FluxTuning``, so
         its coupling line moves it: in simulation by the tuning's change of
@@ -1506,7 +1510,7 @@ class PhysicalQudit(_QuditFields):
         from ._spectrum import from_spectrum
 
         made: PhysicalQudit = from_spectrum(
-            cls, index, circuit, levels, drive, t1_us, t2_star_us, fields
+            cls, index, circuit, levels, drive, t1_us, t2_star_us, fields, energy_unit=energy_unit
         )
         return made
 
@@ -1758,10 +1762,10 @@ class Coupling:
     ``operator=(Xa, Xb)``, two Hermitian matrices, one per qudit in its
     eigenbasis (``n`` of each, from the qudits' own models), is the term
     ``g Xa Xb``, every element kept: numbers, which a system file holds.
-    Such a coupling does not dress its qudits' tones, a system file cannot
-    hold it (``QuantumSystem.as_dict()`` refuses it), and a pickle holds it
-    only when ``operator`` is a function defined at the top level of a
-    module. Given ``control=`` too, a pulse on the coupling's coupling line
+    A coupling with an explicit operator leaves its qudits' tones undressed.
+    ``QuantumSystem.as_dict()`` serializes the matrix form. A callable
+    operator supports pickling when it is a function defined at the top
+    level of a module. Given ``control=`` too, a pulse on the coupling's coupling line
     adds ``2 pi (control(A) - control(0)) (O + O^dagger)``, at baseband;
     such a coupling takes no ``charge_coupling_hz``. A coupling is
     read-only: ``replace`` makes a

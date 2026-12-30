@@ -116,9 +116,11 @@ The same import from scqubits:
    6.0635 GHz, -277.4 MHz
    scqubits.core.transmon.Transmon 5.0
 
-Energies are read in the unit the package states (scqubits' ``get_units()``,
-read only if it is already loaded), GHz otherwise. T1 and T2* are the ones
-given, else the object's ``t1_effective()`` and ``t2_effective()``.
+Pass ``energy_unit`` when the source spectrum's unit is known. Otherwise
+the importer uses scqubits' ``get_units()`` when the package is loaded,
+or GHz. T1 and T2* come from the explicit microsecond values or from the
+object's ``t1_effective()`` and ``t2_effective()`` methods. Give the times
+explicitly when those methods return values in a different unit.
 
 A whole chip in one call
 ------------------------
@@ -178,11 +180,15 @@ the first:
    print(coupling.qudits, f"{coupling.strength_hz / 1e6:.1f} MHz")  # (0, 1) 4.0 MHz
 
 The resonator, a linear mode (evenly spaced levels) coupled to qudit 0
-alone, is no qudit of its own: it is qudit 0's ``DispersiveReadout``, at its
-frequency, with the dispersive shift the coupling gives. Qudit 0's levels
+alone, becomes qudit 0's ``DispersiveReadout``. Its center frequency is the
+average of the dressed resonator frequencies for qudit levels 0 and 1. The
+dispersive shift is half their difference. Qudit 0's levels
 are those the resonator dresses, in its ground level: 2.9 MHz below the
 bare 6.0635 GHz. The charge coupling between the transmons is a ``Coupling``
 that states its operator, the two charge matrices in the qudits' eigenbases.
+The retained qudits keep their original subsystem IDs, including when a
+folded resonator leaves a gap. Authored controller wiring and logical
+layouts reference these original physical IDs.
 
 The same chip from scqubits:
 
@@ -248,10 +254,13 @@ Readout resonators and their qudits
 -----------------------------------
 
 On a real layout a resonator couples to more than its own qudit. Each linear
-mode reads the qudit it couples to most strongly, by
-:math:`|g\,\langle 0|X_q|1\rangle\langle 0|X_r|1\rangle|`, and each qudit is
-read by one mode at most. A mode coupled to more than its qudit stays a
-qudit of its own, with every coupling: nothing is dropped. Here resonator 2
+mode reads the qudit it couples to most strongly, by the magnitude of the
+net :math:`\langle 0,0|H_{\mathrm{int}}|1,1\rangle`, and each qudit is read by
+one mode at most. For a folded readout resonator, its dispersive shift and
+the qudit's dressed energies include every term between the pair. A mode
+coupled to more than its qudit stays a qudit of its own and keeps its explicit
+couplings. Each retained pair supports one product of two Hermitian operators
+with a finite real coefficient. Here resonator 2
 also couples to transmon 1, more weakly than to transmon 0, and transmon 1
 has a resonator of its own:
 
@@ -283,7 +292,9 @@ Transmon 0 is read through resonator 2, which stays qudit 2 with both its
 couplings; resonator 3 couples to transmon 1 alone and is folded into it.
 Where two modes want one qudit, a mode coupled to it alone wins, then the
 stronger pair, and the other reads nothing. ``readouts=`` pairs by hand,
-``{resonator: qudit}`` by subsystem:
+``{resonator: qudit}`` by subsystem. If you import two levels per subsystem,
+role inference asks the source for a third energy without retaining that
+level. Use an explicit pair if the source only supplies two energies.
 
 .. code-block:: python
 

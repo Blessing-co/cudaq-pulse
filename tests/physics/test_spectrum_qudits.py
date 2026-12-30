@@ -25,6 +25,7 @@ import cudaq_pulse as pulse
 import numpy as np
 import pytest
 from cudaq_pulse import UnsupportedError
+from cudaq_pulse.controller import DriveLine
 from cudaq_pulse.quantum_systems import (
     Coupling,
     Drive,
@@ -92,6 +93,11 @@ def _transmon(**kw):
 def _square(q, amp: float):
     d = get_drive_line(q)  # noqa: F821
     drive(d, square(200, amp))  # noqa: F821
+
+
+@pulse.kernel
+def _square_for(q, length_ns: float, amp: float):
+    drive(get_drive_line(q), square(length_ns * pulse.ns, amp))  # noqa: F821
 
 
 @pulse.kernel
@@ -179,6 +185,52 @@ def test_a_drive_operator_may_be_any_matrix_or_an_object_with_full():
         )
 
 
+def test_spectrum_energies_must_be_in_the_same_order_as_the_operator_basis():
+    circuit = _Circuit([5.0, 0.0, 9.5], {"n_operator": TRANSMON_N})
+    with pytest.raises(pulse.InvalidValueError, match="eigenvals.*ascending order"):
+        PhysicalQudit.from_spectrum(0, circuit, levels=3)
+
+
+def test_a_failed_eigenbasis_table_does_not_substitute_the_raw_operator():
+    class Circuit(_Circuit):
+        def matrixelement_table(self, operator, evals_count):
+            raise RuntimeError("eigensolver did not converge")
+
+        def n_operator(self):
+            return np.asarray(TRANSMON_N)
+
+    circuit = Circuit(TRANSMON_GHZ, {})
+    with pytest.raises(pulse.InvalidValueError, match="matrixelement_table.*did not converge"):
+        PhysicalQudit.from_spectrum(0, circuit, levels=3, drive="n_operator")
+
+
+def test_a_missing_eigenbasis_table_uses_the_eigenvectors_to_transform_the_operator():
+    class Circuit(_Circuit):
+        def matrixelement_table(self, operator, evals_count):
+            raise NotImplementedError
+
+        def n_operator(self):
+            return np.array([[0.0, 2.0, 3.0], [2.0, 0.0, 5.0], [3.0, 5.0, 0.0]])
+
+        def eigensys(self, evals_count):
+            return self.eigenvals(evals_count), np.eye(3)[:, (2, 0, 1)]
+
+    circuit = Circuit(TRANSMON_GHZ, {})
+    qudit = PhysicalQudit.from_spectrum(0, circuit, levels=3, drive="n_operator")
+    np.testing.assert_array_equal(
+        qudit.drive.operator, [[0.0, 3.0, 5.0], [3.0, 0.0, 2.0], [5.0, 2.0, 0.0]]
+    )
+    with pytest.raises(pulse.InvalidValueError, match="3-dimensional native basis"):
+        PhysicalQudit.from_spectrum(0, circuit, levels=4, drive="n_operator")
+
+
+def test_a_sparse_drive_in_the_eigenbasis_becomes_a_small_operator_table():
+    sparse = pytest.importorskip("scipy.sparse")
+    drive = sparse.csc_matrix(np.asarray(TRANSMON_N)[:3, :3])
+    qudit = PhysicalQudit.from_spectrum(0, _transmon(), levels=3, drive=drive)
+    np.testing.assert_array_equal(qudit.drive.operator, drive.toarray())
+
+
 @pytest.mark.parametrize("levels", [4, 5])
 def test_a_transmon_of_its_own_levels_is_driven_through_its_own_elements(levels):
     q = PhysicalQudit.from_spectrum(0, _transmon(), levels=levels, t1_us=0.0, t2_star_us=0.0)
@@ -198,6 +250,22 @@ def test_a_fluxonium_at_its_sweet_spot_is_driven_on_its_0_1_transition():
     simulated, by_hand = _driven(q, 3)
     assert np.abs(simulated - by_hand).max() < 1e-10
     assert simulated[1, 1].real > 0.99
+
+
+def test_swept_pulse_lengths_keep_imported_levels_and_drive_operators():
+    qudit = PhysicalQudit.from_spectrum(0, _transmon(), levels=4)
+    system = pulse.quantum_system(
+        name="swept spectrum", qudits={0: qudit}, model=TransmonModel(levels={0: 4})
+    )
+    target = system.qudits[0]
+    lengths = [24.0, 36.0, 24.0]
+    amplitudes = [0.04, 0.06, 0.10]
+    sweep = pulse.simulate(_square_for, target, lengths, amplitudes, dt_ns=0.05)
+    alone = [
+        pulse.simulate(_square_for, target, length, amp, dt_ns=0.05).density_matrix
+        for length, amp in zip(lengths, amplitudes, strict=True)
+    ]
+    np.testing.assert_allclose(sweep.density_matrix, alone, rtol=0.0, atol=1e-10)
 
 
 def test_a_qudit_that_gives_the_ladder_as_its_own_simulates_as_the_ladder():
@@ -364,15 +432,38 @@ def _chip(g_res=0.05):
     )  # fmt: skip
 
 
-def _dispersive_by_hand(g_hz, levels=4):
+def test_a_native_basis_sparse_interaction_is_projected_without_densifying_it():
+    sparse = pytest.importorskip("scipy.sparse")
+
+    class SparseOperator(sparse.csc_matrix):
+        def toarray(self, *args, **kwargs):
+            pytest.fail("The native-basis operator must stay sparse until it is projected")
+
+    class Circuit(_Circuit):
+        def eigensys(self, evals_count):
+            return self.eigenvals(evals_count), np.eye(4)[:, (2, 0, 1)][:, :evals_count]
+
+    circuit = Circuit(TRANSMON_GHZ, {"n_operator": TRANSMON_N})
+    native = SparseOperator(
+        [[0.0, 2.0, 3.0, 0.0], [2.0, 0.0, 5.0, 0.0],
+         [3.0, 5.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
+    )  # fmt: skip
+    space = _Space([circuit, _transmon()], [_Term(0.01, (0, native), (1, "n_operator"))])
+    qs = pulse.QuantumSystem.from_spectrum(space, name="sparse", levels=3)
+    np.testing.assert_array_equal(
+        qs.couplings[0].operator[0], [[0.0, 3.0, 5.0], [3.0, 0.0, 2.0], [5.0, 2.0, 0.0]]
+    )
+
+
+def _dispersive_by_hand(g_hz, levels=4, *, additional_term=0.0):
     eq = np.asarray(TRANSMON_GHZ[:levels]) * 1e9
-    er = np.arange(4) * 7.5e9
-    x = np.diag(np.sqrt(np.arange(1.0, 4)), 1)
-    h = np.kron(np.diag(eq), np.eye(4)) + np.kron(np.eye(levels), np.diag(er))
-    w, v = np.linalg.eigh(h + g_hz * np.kron(np.asarray(TRANSMON_N)[:levels, :levels], x + x.T))
-    e = {(i, j): w[np.argmax(np.abs(v[4 * i + j]))] for i in range(levels) for j in (0, 1)}
-    chi = ((e[1, 1] - e[1, 0]) - (e[0, 1] - e[0, 0])) / 2
-    return chi, [e[i, 0] - e[0, 0] for i in range(levels)]
+    er = np.arange(levels) * 7.5e9
+    x = np.diag(np.sqrt(np.arange(1.0, levels)), 1)
+    h = np.kron(np.diag(eq), np.eye(levels)) + np.kron(np.eye(levels), np.diag(er))
+    charge = np.kron(np.asarray(TRANSMON_N)[:levels, :levels], x + x.T)
+    w, v = np.linalg.eigh(h + g_hz * charge + additional_term)
+    e = {(i, j): w[np.argmax(np.abs(v[levels * i + j]))] for i in range(levels) for j in (0, 1)}
+    return e[0, 1] - e[0, 0], e[1, 1] - e[1, 0], [e[i, 0] - e[0, 0] for i in range(levels)]
 
 
 def test_a_whole_device_becomes_qudits_couplings_and_readout_resonators():
@@ -381,13 +472,15 @@ def test_a_whole_device_becomes_qudits_couplings_and_readout_resonators():
     )
     assert sorted(qs.physical_qudits) == [0, 1]
     q0, q1 = qs.physical_qudits[0], qs.physical_qudits[1]
-    chi, dressed = _dispersive_by_hand(0.05e9)
+    frequency_0, frequency_1, dressed = _dispersive_by_hand(0.05e9)
     # Qudit 0's levels are those its resonator dresses: lower, by about
     # g^2 / detuning (61.5 MHz against 1.44 GHz).
     assert q0.energies_hz == pytest.approx(dressed, abs=1e-3)
     assert -3.5e6 < q0.frequency_hz - TRANSMON_GHZ[1] * 1e9 < -2.5e6
-    assert q1.readout is None and q0.readout.frequency_hz == pytest.approx(7.5e9)
-    assert q0.readout.dispersive_shift_hz == pytest.approx(chi)
+    assert q1.readout is None
+    center, chi = q0.readout.frequency_hz, q0.readout.dispersive_shift_hz
+    assert center - chi == pytest.approx(frequency_0, rel=0, abs=1e-3)
+    assert center + chi == pytest.approx(frequency_1, rel=0, abs=1e-3)
     assert "dressed by its readout resonator" in q0.metadata["from_spectrum"]["energies_hz"]
     assert q0.metadata["subsystem"] == 0
     (coupling,) = qs.couplings
@@ -412,6 +505,71 @@ def test_a_whole_device_becomes_qudits_couplings_and_readout_resonators():
         pulse.simulate(_square.lower(qs.qudits[0], 0.03))
     r = pulse.simulate(_square.lower(qs.qudits[0], 0.03), levels={0: 3})
     assert r.density_matrix.shape == (3, 3)
+
+
+def test_a_folded_resonator_dresses_the_qudit_with_all_interaction_terms():
+    q, r = _transmon(), _resonator()
+    number = np.diag(np.arange(4.0))
+    q.tables["number_operator"] = r.tables["number_operator"] = number
+    charge = _Term(0.05, (0, "n_operator"), (1, "n_operator"))
+    cross_kerr = _Term(-0.004, (1, "number_operator"), (0, "number_operator"))
+    f0, f1, energies = _dispersive_by_hand(
+        0.05e9, additional_term=-0.004e9 * np.kron(number, number)
+    )
+    for terms in ([charge, cross_kerr], [cross_kerr, charge]):
+        qs = pulse.QuantumSystem.from_spectrum(_Space([q, r], terms), name="pair", levels=4)
+        assert list(qs.physical_qudits) == [0]
+        assert not qs.couplings
+        imported = qs.physical_qudits[0]
+        assert imported.energies_hz == pytest.approx(energies, rel=0, abs=1e-3)
+        center, chi = imported.readout.frequency_hz, imported.readout.dispersive_shift_hz
+        assert center - chi == pytest.approx(f0, rel=0, abs=1e-3)
+        assert center + chi == pytest.approx(f1, rel=0, abs=1e-3)
+
+
+def test_folding_preserves_subsystem_ids_for_layout_wiring_and_simulation():
+    space = _Space(
+        [_transmon(), _resonator(), _Circuit(TRANSMON_B_GHZ, {"n_operator": TRANSMON_B_N})],
+        [_Term(0.05, (0, "n_operator"), (1, "n_operator")),
+         _Term(0.004, (0, "n_operator"), (2, "n_operator"))],
+    )  # fmt: skip
+    control = pulse.ControlSystem(
+        controllers=[pulse.Controller(drive_lines=[DriveLine(0), DriveLine(2)])]
+    )
+    system = pulse.QuantumSystem.from_spectrum(
+        space, name="sparse", layout=[2, 0], control_system=control, levels=3
+    )
+    assert list(system.physical_qudits) == [0, 2]
+    assert system.qudits[0].index == 2
+    assert system.control_system is control
+    assert system.couplings[0].qudits == (0, 2)
+    program = _idle.lower(system.qudits[0], system.qudits[1])
+    assert {event.qudit for event in program.schedule} == {0, 2}
+    assert pulse.simulate(program).density_matrix.shape == (9, 9)
+    round_trip = pulse.QuantumSystem.from_dict(system.as_dict())
+    assert round_trip.qudits[0].index == 2
+    assert round_trip.control_system == control
+
+
+@pytest.mark.parametrize("source_levels", [2, 3])
+def test_two_level_models_infer_readout_roles_only_when_the_source_can(source_levels):
+    q = _Circuit(TRANSMON_GHZ[:source_levels], {"n_operator": TRANSMON_N})
+    r = _resonator(levels=source_levels)
+    space = _Space([q, r], [_Term(0.05, (0, "n_operator"), (1, "n_operator"))])
+    inferred = pulse.QuantumSystem.from_spectrum(space, name="inferred", levels=2)
+    if source_levels == 2:
+        assert list(inferred.physical_qudits) == [0, 1]
+        assert inferred.physical_qudits[0].readout is None
+    else:
+        assert list(inferred.physical_qudits) == [0]
+        assert len(inferred.physical_qudits[0].energies_hz) == 2
+        assert inferred.physical_qudits[0].readout is not None
+    specified = pulse.QuantumSystem.from_spectrum(
+        space, name="specified", levels=2, readouts={1: 0}
+    )
+    assert list(specified.physical_qudits) == [0]
+    assert len(specified.physical_qudits[0].energies_hz) == 2
+    assert specified.physical_qudits[0].readout is not None
 
 
 def test_a_device_may_keep_its_modes_and_come_from_a_sweep():
@@ -452,6 +610,20 @@ def test_a_device_may_keep_its_modes_and_come_from_a_sweep():
             ),
             "add_hc",
         ),
+        (
+            _Space(
+                [_transmon(), _resonator()],
+                [_Term(0.01 + 0.02j, (0, "n_operator"), (1, "n_operator"))],
+            ),
+            "g_strength must give a finite real strength",
+        ),
+        (
+            _Space(
+                [_transmon(), _transmon()],
+                [_Term(math.inf, (0, "n_operator"), (1, "n_operator"))],
+            ),
+            "g_strength must give a finite real strength",
+        ),
         (_Space([_transmon(), _transmon(), _resonator()], []), "coupled to no qudit"),
     ],
 )  # fmt: skip
@@ -483,8 +655,11 @@ def test_a_resonator_coupled_to_many_reads_its_strongest_and_keeps_every_couplin
     # couplings; resonator 3 couples to transmon 1 alone and is folded in.
     assert sorted(qs.physical_qudits) == [0, 1, 2]
     q0, q1, r2 = (qs.physical_qudits[i] for i in range(3))
-    assert q0.readout.frequency_hz == pytest.approx(7.5e9)
-    assert q1.readout.frequency_hz == pytest.approx(7.2e9)
+    f0, f1, _ = _dispersive_by_hand(0.05e9, levels=3)
+    center, chi = q0.readout.frequency_hz, q0.readout.dispersive_shift_hz
+    assert center - chi == pytest.approx(f0, rel=0, abs=1e-3)
+    assert center + chi == pytest.approx(f1, rel=0, abs=1e-3)
+    assert q1.readout.frequency_hz == pytest.approx(7.2e9, abs=5e6)
     assert "through subsystem 2" in q0.metadata["from_spectrum"]["readout"]
     assert q0.energies_hz[1] == pytest.approx(TRANSMON_GHZ[1] * 1e9)  # not dressed: r2 is simulated
     assert r2.readout is None and len(qs.couplings) == 3
@@ -494,7 +669,7 @@ def test_a_resonator_coupled_to_many_reads_its_strongest_and_keeps_every_couplin
     by_hand = pulse.QuantumSystem.from_spectrum(
         _crossed_chip(), name="c", levels=3, readouts={2: 1}, t1_us=0.0, t2_star_us=0.0
     )
-    assert by_hand.physical_qudits[1].readout.frequency_hz == pytest.approx(7.5e9)
+    assert by_hand.physical_qudits[1].readout.frequency_hz == pytest.approx(7.5e9, abs=5e6)
     assert by_hand.physical_qudits[0].readout is None and len(by_hand.physical_qudits) == 4
     assert len(by_hand.couplings) == 4
 
@@ -511,9 +686,9 @@ def test_a_dedicated_readout_resonator_wins_its_qudit_over_a_bus():
          _Term(0.05, (1, "n_operator"), (3, "n_operator"))],
     )  # fmt: skip
     qs = pulse.QuantumSystem.from_spectrum(space, name="c", levels=3, t1_us=0.0, t2_star_us=0.0)
-    assert sorted(qs.physical_qudits) == [0, 1, 2]
-    assert qs.physical_qudits[0].readout.frequency_hz == pytest.approx(7.5e9)
-    assert qs.physical_qudits[1].readout is None and qs.physical_qudits[2].readout is None
+    assert sorted(qs.physical_qudits) == [0, 1, 3]
+    assert qs.physical_qudits[0].readout.frequency_hz == pytest.approx(7.5e9, abs=5e6)
+    assert qs.physical_qudits[1].readout is None and qs.physical_qudits[3].readout is None
     assert len(qs.couplings) == 2
 
 
@@ -666,6 +841,52 @@ def test_a_ladder_system_is_unchanged():
     q = PhysicalQudit(0, 5.0e9, 50.0, 30.0, anharmonicity_hz=-2.0e8)
     assert "energies_hz" not in repr(q) and "operator" not in repr(MicrowaveDrive())
     assert MicrowaveDrive()._values == (None,)
+
+
+def test_explicit_spectrum_units_override_the_model_packages_units(monkeypatch):
+    package = types.ModuleType("metal_spectrum_stand_in")
+    package.get_units = lambda: "GHz"
+    monkeypatch.setitem(sys.modules, package.__name__, package)
+    model_class = type("Mode", (_Circuit,), {"__module__": f"{package.__name__}.modes"})
+    first = type(
+        "TunableMode",
+        (_Tunable,),
+        {"__module__": f"{package.__name__}.modes", "EJmax": 30000.0, "EC": 250.0},
+    )(0.1)
+    second = model_class((0.0, 5100.0, 10000.0), {"n_operator": TRANSMON_N})
+    model = types.SimpleNamespace(
+        add_interaction=lambda: _Space(
+            [first, second], [_Term(4.0, (0, "n_operator"), (1, "n_operator"))]
+        )
+    )
+
+    nominal = _Tunable(0.1).eigenvals(3)
+    energy_hz = (nominal - nominal[0]) * 1e9
+    qudit = PhysicalQudit.from_spectrum(0, first, levels=3, energy_unit="MHz")
+    assert qudit.energies_hz == pytest.approx(energy_hz)
+    assert qudit.metadata["from_spectrum"]["energy_unit"] == "MHz"
+
+    chip = pulse.QuantumSystem.from_spectrum(model, name="chip", energy_unit="MHz")
+    assert chip.physical_qudits[0].frequency_hz == pytest.approx(energy_hz[1])
+    assert chip.physical_qudits[1].frequency_hz == 5.1e9
+    assert chip.couplings[0].strength_hz == 4e6
+
+    chip = pulse.QuantumSystem.from_spectrum(
+        model, name="chip", energy_unit="MHz", coupling_unit="kHz"
+    )
+    assert chip.physical_qudits[1].frequency_hz == 5.1e9
+    assert chip.couplings[0].strength_hz == 4e3
+    tuning = chip.physical_qudits[0].tuning
+    assert tuning.ej_max_hz == 30e9 and tuning.ec_hz == 250e6
+    assert tuning(0.0)[0] == pytest.approx(energy_hz[1], abs=1.0)
+    assert package.get_units() == "GHz"
+
+
+def test_spectrum_unit_arguments_validate_names():
+    with pytest.raises(pulse.InvalidValueError, match="energy_unit.*GHz.*THz"):
+        PhysicalQudit.from_spectrum(0, _transmon(), levels=3, energy_unit="THz")
+    with pytest.raises(pulse.InvalidValueError, match="coupling_unit.*GHz.*THz"):
+        pulse.QuantumSystem.from_spectrum(_chip(), name="chip", coupling_unit="THz")
 
 
 def test_importing_and_using_spectra_loads_no_circuit_package():

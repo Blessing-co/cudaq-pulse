@@ -23,6 +23,10 @@ without either. Its code is also one Python script,
 :download:`import_quantum_metal.py <../../../tutorials/scripts/import_quantum_metal.py>`.
 :doc:`import_scqubits` covers the import itself.
 
+To run the Metal blocks, install ``quantum-metal[skfem]==0.10.2`` and
+``scqubits==5.0`` alongside cudaq-pulse. This release of the Quantum Metal
+distribution uses the Python import name ``qiskit_metal``.
+
 Draw the chip and find its capacitance
 --------------------------------------
 
@@ -49,8 +53,8 @@ each island, with the package walls as ground:
    Rectangle(design, "bus", options=dict(pos_x="0mm", pos_y="-0.02mm", width="2.4mm", height="0.08mm"))
 
    gmsh.initialize()
-   for option in ("General.NumThreads", "Mesh.MaxNumThreads1D", "Mesh.MaxNumThreads2D", "Mesh.MaxNumThreads3D"):
-       gmsh.option.setNumber(option, 1)  # one thread: the same layout meshes the same way
+   for option in ("Mesh.MaxNumThreads1D", "Mesh.MaxNumThreads2D", "Mesh.MaxNumThreads3D"):
+       gmsh.option.setNumber(option, 1)
    package = fem.package_from_design(design, eps_r=11.45)
    mesh = fem.mesh_package(package, h_metal=0.1, h_max=1.5, h_junction=0.04, r_junction=0.15)
    solved = fem.Electrostatics(mesh, order=2)
@@ -100,18 +104,19 @@ Import the model
 ----------------
 
 ``QuantumSystem.from_spectrum`` calls the model's ``add_interaction()`` for
-its space. The lumped model's energies are in MHz, so scqubits is told so
-first:
+its space. Quantum Metal's lumped model uses MHz for its bare subsystem
+energies and coupling coefficients, so pass ``energy_unit="MHz"``. The
+couplings use the same unit by default. Pass the measured decay times in
+microseconds when available.
 
 .. code-block:: python
    :class: fragment
 
-   import scqubits as scq
-
    import cudaq_pulse as pulse
 
-   scq.set_units("MHz")
-   system = pulse.QuantumSystem.from_spectrum(model, name="pair", t1_us=80.0, t2_star_us=60.0)
+   system = pulse.QuantumSystem.from_spectrum(
+       model, name="pair", energy_unit="MHz", t1_us=80.0, t2_star_us=60.0
+   )
    print(system.physical_qudits[0].readout is not None)
 
 .. code-block:: text
@@ -127,7 +132,7 @@ a qudit of its own with both couplings:
    :class: fragment
 
    system = pulse.QuantumSystem.from_spectrum(
-       model, name="pair", resonators={2: "mode"}, t1_us=80.0, t2_star_us=60.0
+       model, name="pair", energy_unit="MHz", resonators={2: "mode"}, t1_us=80.0, t2_star_us=60.0
    )
    for index, q in system.physical_qudits.items():
        read = "-" if q.readout is None else f"read at {q.readout.frequency_hz / 1e9:.3f} GHz"

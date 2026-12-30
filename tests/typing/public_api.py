@@ -74,6 +74,13 @@ assert_type(
 )
 assert_type(pulse.QuantumSystem.from_dict(dev.as_dict()), pulse.QuantumSystem)
 assert_type(pulse.QuantumSystem.load("qpu.json"), pulse.QuantumSystem)
+assert_type(
+    pulse.QuantumSystem.from_spectrum(
+        object(), name="chip", energy_unit="MHz", coupling_unit="kHz"
+    ),
+    pulse.QuantumSystem,
+)
+assert_type(PhysicalQudit.from_spectrum(0, object(), levels=3, energy_unit="MHz"), PhysicalQudit)
 assert_type(dev.mlir_definitions, Mapping[str, str])
 # A quantum system with other calibration definitions, by name.
 assert_type(dev.replace(mlir_definitions={"x": "module {}"}), pulse.QuantumSystem)
