@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import math
 import numbers
+import re
 import struct
 from itertools import compress
 from operator import attrgetter
@@ -25,6 +26,7 @@ from ..quantum_systems.models import OscillatorModel, TransmonModel
 __tracebackhide__ = _hide
 
 _QUDITS = attrgetter("qudits")
+_ANHARMONICITIES = re.compile(r"anharmonicity_hz = \[([^\]]*)\]")
 
 # The attributes _target_attributes writes when there is nothing to hold.
 _NO_THERMAL = "pulse.thermal_populations = array<f64>"
@@ -307,7 +309,17 @@ def _target_attributes(
         listed = _LEVEL_COUNTS.search(levels)
         counts = [int(c) for c in listed.group(1).split(",")] if listed else []
         dims = [counts[q] if q < len(counts) else 2 for q in qudits]
-        spectra = _spectra.attribute(target, qudits, dims, shifts)
+        listed_alphas = _ANHARMONICITIES.search(levels) if shifts else None
+        # A NaN (spelled in hex) selects transition tones and has no energy.
+        alphas = (
+            [
+                0.0 if c.strip().startswith("0x") else float(c)
+                for c in listed_alphas.group(1).split(",")
+            ]
+            if listed_alphas
+            else []
+        )
+        spectra = _spectra.attribute(target, qudits, dims, shifts, alphas)
         if spectra:
             attrs.append(spectra)
     if couplings:

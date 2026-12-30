@@ -484,9 +484,21 @@ def test_a_whole_device_becomes_qudits_couplings_and_readout_resonators():
     assert "dressed by its readout resonator" in q0.metadata["from_spectrum"]["energies_hz"]
     assert q0.metadata["subsystem"] == 0
     (coupling,) = qs.couplings
-    assert coupling == Coupling(
-        (0, 1), 0.004e9, operator=(np.asarray(TRANSMON_N)[:4, :4], np.asarray(TRANSMON_B_N))
-    )
+    charge = np.asarray(TRANSMON_N)[:4, :4]
+    lower = np.diag(np.sqrt(np.arange(1.0, 4)), 1)
+    pair_h = np.kron(np.diag(np.asarray(TRANSMON_GHZ[:4]) * 1e9), np.eye(4))
+    pair_h += np.kron(np.eye(4), np.diag(np.arange(4) * 7.5e9))
+    pair_h += 0.05e9 * np.kron(charge, lower + lower.T)
+    _, states = np.linalg.eigh(pair_h)
+    rows = np.arange(0, 16, 4)
+    columns = np.abs(states[rows]).argmax(axis=1)
+    retained = states[:, columns] * np.sign(states[rows, columns])
+    projected = retained.T @ np.kron(charge, np.eye(4)) @ retained
+    assert coupling.qudits == (0, 1) and coupling.strength_hz == 0.004e9
+    assert not np.allclose(projected, charge)
+    np.testing.assert_allclose(q0.drive.operator, projected, atol=1e-12)
+    np.testing.assert_allclose(coupling.operator[0], projected, atol=1e-12)
+    np.testing.assert_array_equal(coupling.operator[1], TRANSMON_B_N)
     # The pair alone, as given by hand, simulates the same.
     chip = _chip()
     alone = _Space(chip.subsystem_list[:2], chip.interaction_list[:1])
@@ -525,6 +537,177 @@ def test_a_folded_resonator_dresses_the_qudit_with_all_interaction_terms():
         center, chi = imported.readout.frequency_hz, imported.readout.dispersive_shift_hz
         assert center - chi == pytest.approx(f0, rel=0, abs=1e-3)
         assert center + chi == pytest.approx(f1, rel=0, abs=1e-3)
+
+
+def test_a_readout_uses_one_eigensystem_for_its_drive_and_every_interaction():
+    class Circuit(_Circuit):
+        solves = 0
+
+        def eigensys(self, evals_count):
+            self.solves += 1
+            vectors = np.eye(evals_count)
+            vectors[:, 1::2] *= -1 if self.solves % 2 else 1
+            return self.eigenvals(evals_count), vectors
+
+        def matrixelement_table(self, operator, evals_count, evecs=None):
+            if evecs is None:
+                _, evecs = self.eigensys(evals_count)
+            matrix = super().matrixelement_table(operator, evals_count)
+            return evecs.conj().T @ matrix @ evecs
+
+    circuit = Circuit(TRANSMON_GHZ, {"n_operator": TRANSMON_N})
+    term = _Term(0.05, (0, "n_operator"), (1, "n_operator"))
+    space = _Space([circuit, _resonator()], [term, term])
+    system = pulse.QuantumSystem.from_spectrum(space, name="shared-basis", levels=4)
+    assert circuit.solves == 1
+    f0, f1, energies = _dispersive_by_hand(0.1e9)
+    qudit = system.physical_qudits[0]
+    assert qudit.energies_hz == pytest.approx(energies)
+    assert qudit.readout.dispersive_shift_hz == pytest.approx((f1 - f0) / 2)
+
+
+def test_scqubits_sweep_import_requires_and_verifies_a_detached_snapshot(monkeypatch):
+    scqubits = pytest.importorskip("scqubits")
+    monkeypatch.setattr(scqubits.settings, "PROGRESSBAR_DISABLED", True)
+
+    def make_transmon(flux):
+        return scqubits.TunableTransmon(
+            EJmax=20.0, EC=0.25, d=0.1, flux=flux, ng=0, ncut=18, truncated_dim=3
+        )
+
+    live = make_transmon(0.0)
+    space = scqubits.HilbertSpace([live])
+
+    def update(sweep, flux):
+        sweep.hilbertspace[0].flux = flux
+
+    sweep = scqubits.ParameterSweep(
+        space, {"flux": np.array([0.0, 0.3])}, update, evals_count=3, num_cpus=1
+    )
+    assert live.flux == 0.3
+    select = {"name": "selected-flux", "levels": 3, "t1_us": 0.0, "t2_star_us": 0.0}
+    with pytest.raises(pulse.InvalidValueError, match="parameter_indices"):
+        pulse.QuantumSystem.from_spectrum(sweep[0], **select)
+    with pytest.raises(pulse.InvalidValueError, match="detached"):
+        pulse.QuantumSystem.from_spectrum(
+            sweep, parameter_indices=(0,), snapshot=lambda _: space, **select
+        )
+    with pytest.raises(pulse.InvalidValueError, match="does not match the selected sweep point"):
+        pulse.QuantumSystem.from_spectrum(
+            sweep, parameter_indices=(0,), snapshot=lambda _: make_transmon(0.3), **select
+        )
+    selected = pulse.QuantumSystem.from_spectrum(
+        sweep, parameter_indices=(0,), snapshot=lambda p: make_transmon(p["flux"]), **select
+    )
+    qudit = selected.physical_qudits[0]
+    assert qudit.frequency_hz == pytest.approx(6.06346933799075e9)
+    assert qudit.metadata["from_spectrum"]["sweep_point"]["parameters"] == {"flux": 0.0}
+    assert live.flux == 0.3
+
+
+def test_a_sweep_snapshot_records_parameter_order_and_uses_explicit_indices():
+    class Sweep:
+        param_info = {"flux": [0.0, 0.3], "bias": [2, 3]}
+
+        def __init__(self):
+            self.hilbertspace = _Space([_transmon()], [])
+
+        def bare_eigenvals(self, **kwargs):
+            pytest.fail("Read stored data directly without altering sweep preslicing")
+
+        def __getitem__(self, key):
+            assert key == "bare_evals"
+            return [
+                np.array([[[0.0, 4.0, 8.0], [0.0, 5.0, 9.0]], [[0.0, 6.0, 10.0], [0.0, 7.0, 11.0]]])
+            ]
+
+    def snapshot(parameters):
+        assert parameters == {"flux": 0.3, "bias": 2}
+        return _Circuit([0.0, 6.0, 10.0], {"n_operator": TRANSMON_N})
+
+    sweep = Sweep()
+    settings = {"name": "sweep-point", "levels": 3, "snapshot": snapshot}
+    with pytest.raises(pulse.InvalidValueError, match="Parameter 'flux' needs an index"):
+        pulse.QuantumSystem.from_spectrum(sweep, parameter_indices=(True, 0), **settings)
+    system = pulse.QuantumSystem.from_spectrum(sweep, parameter_indices=(1, 0), **settings)
+    qudit = system.physical_qudits[0]
+    point = qudit.metadata["from_spectrum"]["sweep_point"]
+    assert tuple(point["parameter_order"]) == ("flux", "bias")
+    assert tuple(point["parameter_indices"]) == (1, 0)
+    assert qudit.energies_hz == (0.0, 6.0e9, 10.0e9)
+
+
+def test_scqubits_hybridized_readout_preserves_the_explicit_mode():
+    scqubits = pytest.importorskip("scqubits")
+    qudit = scqubits.Transmon(EJ=20.0, EC=0.25, ng=0, ncut=18, truncated_dim=4)
+    resonator = scqubits.Oscillator(E_osc=5.759325842696629, truncated_dim=4)
+    space = scqubits.HilbertSpace([qudit, resonator])
+    space.add_interaction(
+        g=0.05,
+        op1=qudit.n_operator,
+        op2=(resonator.creation_operator() + resonator.annihilation_operator(), resonator),
+        check_validity=False,
+    )
+    settings = {"name": "hybridized", "levels": 4, "t1_us": 0.0, "t2_star_us": 0.0}
+    system = pulse.QuantumSystem.from_spectrum(space, **settings)
+    assert list(system.physical_qudits) == [0, 1]
+    assert system.physical_qudits[0].readout is None
+    assert len(system.couplings) == 1
+    with pytest.raises(pulse.InvalidValueError, match="Cannot identify distinct dispersive states"):
+        pulse.QuantumSystem.from_spectrum(space, readouts={1: 0}, **settings)
+
+
+def test_scqubits_phase_choices_do_not_cancel_identical_interactions():
+    scqubits = pytest.importorskip("scqubits")
+    solves = 0
+
+    def alternating_phase(hamiltonian, levels):
+        nonlocal solves
+        solves += 1
+        energies, vectors = np.linalg.eigh(hamiltonian)
+        vectors[:, 1::2] *= -1 if solves % 2 else 1
+        return energies[:levels], vectors[:, :levels]
+
+    def import_pair(method):
+        qudit = scqubits.Transmon(
+            EJ=20.0, EC=0.25, ng=0, ncut=18, truncated_dim=4, esys_method=method
+        )
+        resonator = scqubits.Oscillator(E_osc=7.5, truncated_dim=4)
+        space = scqubits.HilbertSpace([qudit, resonator])
+        for _ in range(2):
+            space.add_interaction(
+                g=0.05,
+                op1=qudit.n_operator,
+                op2=(resonator.creation_operator() + resonator.annihilation_operator(), resonator),
+                check_validity=False,
+            )
+        return pulse.QuantumSystem.from_spectrum(
+            space, name="same-physical-device", levels=4, t1_us=0.0, t2_star_us=0.0
+        ).physical_qudits[0]
+
+    ordinary = import_pair(None)
+    phased = import_pair(alternating_phase)
+    assert solves == 1
+    assert phased.energies_hz == pytest.approx(ordinary.energies_hz, rel=0, abs=1e-3)
+    assert phased.readout.dispersive_shift_hz == pytest.approx(
+        ordinary.readout.dispersive_shift_hz, rel=0, abs=1e-3
+    )
+
+
+def test_readout_inference_picks_dispersive_contrast_instead_of_pair_creation():
+    first, second, resonator = _transmon(), _transmon(), _resonator()
+    first.tables["number_operator"] = resonator.tables["number_operator"] = np.diag(np.arange(4))
+    space = _Space(
+        [first, second, resonator],
+        [
+            _Term(0.08, (0, "number_operator"), (2, "number_operator")),
+            _Term(0.001, (1, "n_operator"), (2, "n_operator")),
+        ],
+    )
+    system = pulse.QuantumSystem.from_spectrum(space, name="dispersive", levels=4)
+    assert system.physical_qudits[0].readout.dispersive_shift_hz == pytest.approx(40e6)
+    assert system.physical_qudits[1].readout is None
+    assert list(system.physical_qudits) == [0, 1, 2]
 
 
 def test_folding_preserves_subsystem_ids_for_layout_wiring_and_simulation():
@@ -835,6 +1018,28 @@ def test_a_left_out_qudit_too_close_for_second_order_is_refused():
     qs = _coupled_chip(coupler_ghz=6.15, g=0.03)
     with pytest.raises(UnsupportedError, match=r"taken in at second order; .* give qudit 2 a line"):
         pulse.simulate(_idle_one.lower(qs.qudits[0]))
+
+
+def test_spectator_offsets_keep_the_ladder_anharmonicity():
+    alpha = -201.125e6
+    f_qudit, f_spectator, g = 5e9, 7e9, 2e6
+    qudits = {
+        0: PhysicalQudit(0, f_qudit, 0.0, 0.0, anharmonicity_hz=alpha),
+        1: PhysicalQudit(1, f_spectator, 0.0, 0.0, anharmonicity_hz=-200e6),
+    }
+    system = pulse.quantum_system(
+        name="ordinary ladder with spectator",
+        qudits=qudits,
+        model=TransmonModel(levels={0: 3, 1: 2}),
+        couplings=[Coupling((0, 1), g, operator=lambda a, b: a @ b.conj().T)],
+    )
+    initial = np.array([0.0, 1.0, 1.0]) / math.sqrt(2)
+    result = pulse.simulate(_idle_one.lower(system.qudits[0]), initial_state=initial)
+    shift_one = g**2 / (f_qudit - f_spectator)
+    shift_two = 2 * g**2 / (f_qudit + alpha - f_spectator)
+    duration_s = (result.times_ns[-1] - result.times_ns[0]) * 1e-9
+    expected = 0.5 * np.exp(-2j * math.pi * duration_s * (alpha + shift_two - shift_one))
+    assert result.density_matrix[2, 1] == pytest.approx(expected, abs=1e-5)
 
 
 def test_a_ladder_system_is_unchanged():

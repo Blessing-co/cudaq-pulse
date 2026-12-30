@@ -18,15 +18,13 @@ that basis (``gauged``).
 
 The simulation's attributes carry them as ``pulse.qudit_spectra``, records
 of qudit, levels, each level's offset in Hz and each neighbouring element
-(``attribute``). The CPU path puts them into the operators the lowering
-gives (``Spectra.apply``); the GPU path's lowering does not read them yet,
-and refuses such a qudit.
+(``attribute``). The shared operator lowering uses the records for the CPU simulators.
+The GPU backend still rejects spectrum models.
 """
 
 from __future__ import annotations
 
 import math
-import re
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -40,8 +38,6 @@ if TYPE_CHECKING:
     import numpy.typing as npt
 
 MARK = "pulse.qudit_spectra = array<f64: "
-_MODES = re.compile(r"pulse\.modes = array<i64: ([^>]*)>")
-_RADIANS = 2.0 * math.pi * 1.0e-9
 
 
 def operator_of(qudit: Any) -> Any:
@@ -97,19 +93,23 @@ def gauged(qudit: Any, matrix: Any, levels: int, what: str) -> npt.NDArray[np.co
 
 
 def attribute(
-    target: Any, qudits: tuple[int, ...], dims: Any, shifts: dict[int, Any] | None = None
+    target: Any,
+    qudits: tuple[int, ...],
+    dims: Any,
+    shifts: dict[int, Any],
+    alphas: list[float],
 ) -> str:
     """``pulse.qudit_spectra`` of the simulated *qudits* (levels *dims*) that
     give their own energies or drive operator at three or more levels, or
     whose levels *shifts* moves (Hz by level, by qudit: left-out qudits
     folded in, ``_operator_terms._fold``); empty if none. Each level k is
     offset from k times the 0-1 frequency the simulation gives the qudit
-    (its own, or where couplings to left-out qudits move it) by
-    ``E_k - k E_1`` of its own energies, plus its shift."""
+    (its own, or where couplings to left-out qudits move it). These records
+    replace the scalar anharmonicity, so an ordinary ladder includes its
+    own ``alphas[q] * k * (k - 1) / 2`` along with any spectator shift."""
     from ..quantum_systems._spectrum import has_spectrum, neighbour_elements
 
     model = target.model
-    shifts = shifts or {}
     records: list[float] = []
     for q, d in zip(qudits, dims, strict=True):
         qudit = target.qudits[q]
@@ -122,7 +122,8 @@ def attribute(
             offsets = [e - k * energies[1] for k, e in enumerate(energies)]
         else:
             operator = None
-            offsets = [0.0] * d
+            alpha = alphas[q] if q < len(alphas) else 0.0
+            offsets = [alpha * (k * (k - 1) / 2) for k in range(d)]
         elements = (
             neighbour_elements(operator, d)
             if operator is not None
@@ -138,74 +139,3 @@ def attribute(
     from ._attributes import _f64_array
 
     return "pulse.qudit_spectra = " + _f64_array(records)
-
-
-class Spectra:
-    """The ``pulse.qudit_spectra`` of a simulation's attributes, by mode: each
-    mode's level offsets (Hz) and the factor by which each element of its
-    ladder's neighbouring band becomes its own (``element / sqrt(k + 1)``)."""
-
-    __slots__ = ("offsets", "factors")
-
-    def __init__(self, base: str) -> None:
-        text = base.partition(MARK)[2].partition(">")[0]
-        values = [float(v) for v in text.split(",")]
-        modes = _MODES.search(base)
-        assert modes is not None
-        mode_of = {int(q): i for i, q in enumerate(modes.group(1).split(","))}
-        self.offsets: dict[int, npt.NDArray[np.float64]] = {}
-        self.factors: dict[int, npt.NDArray[np.float64]] = {}
-        at = 0
-        while at < len(values):
-            q, d = int(values[at]), int(values[at + 1])
-            at += 2
-            mode = mode_of[q]
-            self.offsets[mode] = np.asarray(values[at : at + d])
-            at += d
-            elements = np.asarray(values[at : at + d - 1])
-            at += d - 1
-            self.factors[mode] = elements / np.sqrt(np.arange(1, d, dtype=float))
-
-    @staticmethod
-    def of(base: str) -> Spectra | None:
-        """The spectra *base* holds, or None (a system of ladders)."""
-        return Spectra(base) if MARK in base else None
-
-    def _factor(self, factor: Any) -> Any:
-        """*factor* (mode, levels, data) with its neighbouring band made the
-        mode's own, if it is a ladder operator of a mode with a spectrum (a
-        matrix with nothing off that band); else *factor*."""
-        mode, d, data = factor
-        scale = self.factors.get(mode)
-        if scale is None:
-            return factor
-        values = np.asarray(data, dtype=float)
-        matrix = (values[0::2] + 1j * values[1::2]).reshape((d, d), order="F")
-        band = np.diag(np.diag(matrix, 1), 1) + np.diag(np.diag(matrix, -1), -1)
-        if not np.any(band) or np.any(matrix - band):
-            return factor
-        k = np.arange(d - 1)
-        matrix = matrix.copy()
-        matrix[k, k + 1] *= scale
-        matrix[k + 1, k] *= scale
-        flat = matrix.ravel(order="F")
-        return (mode, d, np.column_stack((flat.real, flat.imag)).ravel().tolist())
-
-    def apply(self, program: Any) -> Any:
-        """*program*, an operator program of the lowering, with each spectrum
-        mode's level offsets added as a static term and its drives and
-        decays through its own elements: every term of one factor that turns
-        (a drive) and every collapse operator of one factor."""
-        hamiltonian = []
-        for term in program[1]:
-            factors = term[4]
-            if term[2] and len(factors) == 1:
-                term = (*term[:4], [self._factor(factors[0])])
-            hamiltonian.append(term)
-        for mode, offsets in self.offsets.items():
-            d = offsets.size
-            diagonal = np.diag(offsets).astype(np.complex128).ravel(order="F")
-            data = np.column_stack((diagonal.real, diagonal.imag)).ravel().tolist()
-            hamiltonian.append((_RADIANS, 0.0, 0, [], [(mode, d, data)]))
-        collapse = [(*c[:4], [self._factor(c[4][0])]) if len(c[4]) == 1 else c for c in program[2]]
-        return (program[0], hamiltonian, collapse, *program[3:])

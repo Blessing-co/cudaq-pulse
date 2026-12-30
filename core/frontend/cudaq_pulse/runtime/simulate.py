@@ -3148,8 +3148,6 @@ class _Backend:
         self.dt_ns = dt_ns
         self.base = "{" + base + "}"
         self.lock = lock
-        # Qudits that give their own levels or drive (runtime._spectra).
-        self.spectra = _spectra.Spectra.of(base) if _spectra.MARK in base else None
 
     def steps(self, t0: float, t1: float) -> int:
         return max(1, math.ceil((t1 - t0) / self.dt_ns - 1e-9))
@@ -3220,10 +3218,7 @@ class _CpuBackend(_Backend):
         steps = self.steps(t0, t1)
         with self.lock:
             self.module.set_attributes(self.base, _interval_attributes(entries, t0, t1, steps))
-            program = self.module.operator_program(self.arguments)
-        if self.spectra is not None:
-            program = self.spectra.apply(program)
-        _, hamiltonian, collapse, *_ = program
+            _, hamiltonian, collapse, *_ = self.module.operator_program(self.arguments)
         static = np.zeros((self.dim, self.dim), dtype=np.complex128)
         driven = []
         for re, im, kind, params, factors in hamiltonian:
@@ -4035,8 +4030,6 @@ def _evolve_members(
         with engine.lock:
             engine.module.set_attributes(engine.base, _interval_attributes([], t0, t1, steps))
             terms = [engine.module.operator_program(a) for a in program.arguments]
-        if engine.spectra is not None:
-            terms = [engine.spectra.apply(program_terms) for program_terms in terms]
         for k, (_, hamiltonian, collapse, *_) in zip(program.members, terms, strict=True):
             run = _Run(k, h, steps, [p for _, _, kind, p, _ in hamiltonian if kind])
             shape = (

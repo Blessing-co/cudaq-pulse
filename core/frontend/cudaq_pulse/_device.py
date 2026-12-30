@@ -1034,13 +1034,14 @@ class QuantumSystem:
         readouts: Mapping[int, int] | None = None,
         energy_unit: str | None = None,
         coupling_unit: str | None = None,
+        parameter_indices: tuple[int, ...] | None = None,
+        snapshot: Callable[[Mapping[str, int | float]], Any] | None = None,
         **options: Any,
     ) -> QuantumSystem:
         """The quantum system of a whole device described in the user's own
         model of it: an object with ``subsystem_list`` and
         ``interaction_list`` (a scqubits ``HilbertSpace``, for one), an
-        object holding one as ``hilbertspace`` (a ``ParameterSweep``, read at
-        the parameters its space holds), an analysis whose
+        object holding one as ``hilbertspace``, an analysis whose
         ``add_interaction()`` makes one (Quantum Metal's lumped
         ``CompositeSystem``), or a single circuit. Each subsystem becomes a qudit
         (``PhysicalQudit.from_spectrum``) at *levels* levels (an int, or a
@@ -1048,8 +1049,8 @@ class QuantumSystem:
         3). Each interaction ``g Xa Xb`` (its ``operator_list`` and
         ``g_strength``) gives a finite real coefficient and two Hermitian
         operators in the subsystems' eigenbases. A linear mode (evenly
-        spaced levels) reads the qudit with the largest magnitude of the
-        net interaction's ``<0,0|H_int|1,1>`` element,
+        spaced levels) reads the qudit with the largest modeled
+        absolute dispersive shift,
         each qudit read by one mode at most (where two want one, a mode
         coupled to it alone wins, then the stronger pair; the other reads
         nothing): that
@@ -1057,7 +1058,10 @@ class QuantumSystem:
         conditional resonator frequencies and half their difference as the
         dispersive shift. A mode coupled to its qudit
         alone is folded into it, with every term between the pair included
-        in the dispersive shift and the qudit's dressed energies. A mode
+        in the dispersive shift and the qudit's dressed energies. The
+        qudit's drive and remaining interactions are projected into the
+        retained dressed states. Strongly hybridized modes without unique
+        bare-state labels remain explicit. A mode
         coupled to more, or that reads no qudit, stays a qudit of its own.
         Each retained pair supports one ``Coupling``. Physical IDs of
         retained subsystems remain their original positions. Author
@@ -1075,6 +1079,13 @@ class QuantumSystem:
         own unit inference. *coupling_unit* sets the unit of ``g_strength``
         and defaults to *energy_unit* or the unit inferred for the first
         subsystem. Both accept ``"GHz"``, ``"MHz"``, ``"kHz"`` or ``"Hz"``.
+        To import a scqubits ``ParameterSweep``, give *parameter_indices*,
+        one index per parameter in sweep order, and a *snapshot* callable.
+        It receives the selected parameter names and values and must build an
+        independent circuit or HilbertSpace at those values. The import
+        checks the model against the stored bare energies and records the
+        selected point. The original sweep and its live HilbertSpace are
+        left alone.
         *options* are ``quantum_system``'s
         (``control_system=``, ``clock_ghz=``, ...). Nothing of the device's
         package is imported.
@@ -1098,6 +1109,8 @@ class QuantumSystem:
             options,
             energy_unit=energy_unit,
             coupling_unit=coupling_unit,
+            parameter_indices=parameter_indices,
+            snapshot=snapshot,
         )
         return made
 
