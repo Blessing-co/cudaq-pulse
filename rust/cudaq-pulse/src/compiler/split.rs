@@ -51,6 +51,7 @@ pub(super) struct ProgramSplit {
     starts: Box<[i64]>,
     pieces: Box<[Scheduled]>,
     gap_ns: f64,
+    explicit_shot: Option<Shot>,
 }
 
 struct WindowCutter<'a> {
@@ -124,7 +125,8 @@ impl Scheduled {
     /// Cut this schedule at explicit cycles using the controller's shot rules.
     /// Each piece starts at cycle zero and preserves the original measurement
     /// iteration coordinates. A cut through an operation or a dependency is refused.
-    /// Reapply explicit cuts after binding new values. Automatic cuts are recomputed.
+    /// Rebinding rebuilds the pieces at these cuts. A cut that no longer fits
+    /// the rebound schedule returns an error.
     pub fn with_program_cuts(&self, cuts: &[i64], shot: &Shot) -> Result<Self, Error> {
         let mut base = self.clone();
         if base.target.split_programs.is_some() {
@@ -170,6 +172,7 @@ impl Scheduled {
             starts,
             pieces,
             gap_ns: gap,
+            explicit_shot: Some(shot.clone()),
         }))
     }
 
@@ -193,8 +196,41 @@ impl Scheduled {
         target
     }
 
+    pub(super) fn explicit_program_cuts(&self) -> Option<(&[i64], &Shot)> {
+        let split = self.target.split_programs.as_deref()?;
+        Some((&split.starts[1..], split.explicit_shot.as_ref()?))
+    }
+
+    pub(super) fn rebuild_explicit_program_cuts(
+        &self,
+        cuts: &[i64],
+        shot: &Shot,
+        check_instruction_limits: bool,
+    ) -> Result<Self, Error> {
+        let rebound = self.with_program_cuts(cuts, shot)?;
+        if !check_instruction_limits || !self.target().has_instruction_limits() {
+            return Ok(rebound);
+        }
+        let mut violations = total_instructions::violations(self)?;
+        for (index, piece) in rebound.programs().iter().enumerate() {
+            violations.extend(
+                instruction_violations(piece)?
+                    .into_iter()
+                    .map(|problem| format!("program {index}: {problem}")),
+            );
+        }
+        if violations.is_empty() {
+            Ok(rebound)
+        } else {
+            Err(self.instruction_limit_error(violations))
+        }
+    }
+
     pub(super) fn apply_instruction_limits(mut self) -> Result<Self, Error> {
-        if self.target.split_programs.is_some() {
+        if let Some(split) = self.target.split_programs.as_deref() {
+            if let Some(shot) = &split.explicit_shot {
+                return self.rebuild_explicit_program_cuts(&split.starts[1..], shot, true);
+            }
             Arc::make_mut(&mut self.target).split_programs = None;
         }
         if !self.target().has_instruction_limits() {
@@ -920,6 +956,7 @@ impl CutSearch<'_> {
                         starts: starts.into_boxed_slice(),
                         pieces,
                         gap_ns: self.cutter.gap_ns,
+                        explicit_shot: None,
                     });
                 }
                 if (starts.len() as u64) < self.most

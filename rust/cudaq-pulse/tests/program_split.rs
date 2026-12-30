@@ -186,12 +186,13 @@ fn windows_keep_the_original_schedule_and_include_the_shot_gap() {
 }
 
 #[test]
-fn new_compiled_bindings_do_not_reuse_old_explicit_program_pieces() {
+fn compiled_bindings_rebuild_the_existing_explicit_program_cuts() {
     #[kernel]
     fn driven_rounds() -> BuildResult<()> {
         let amplitude = Param::<f64>::new(0, "amplitude");
+        let width = Param::<i64>::new(1, "width");
         let mut line = drive_line(&qudit(0)?)?;
-        let wave = square(8, amplitude.expr())?;
+        let wave = square(width.expr(), amplitude.expr())?;
         repeat(0..6, LoopMode::Recorded, {
             drive(&mut line, wave)?;
             wait(&mut line, 8)?;
@@ -210,7 +211,7 @@ fn new_compiled_bindings_do_not_reuse_old_explicit_program_pieces() {
     .unwrap();
     let cuts = [32, 64];
     let original = compiled
-        .lower(&[Argument::Float(0.125)])
+        .lower(&[Argument::Float(0.125), Argument::Integer(8)])
         .unwrap()
         .with_program_cuts(&cuts, &shot)
         .unwrap();
@@ -218,19 +219,38 @@ fn new_compiled_bindings_do_not_reuse_old_explicit_program_pieces() {
     let same = original
         .rebind(&[("amplitude", LoadValue::Float(0.125))])
         .unwrap();
+    assert!(std::ptr::eq(same.programs(), original.programs()));
     assert_eq!(piece_exports(&same, &target), original_pieces);
 
-    let fresh = compiled.lower(&[Argument::Float(0.375)]).unwrap();
+    let fresh = compiled
+        .lower(&[Argument::Float(0.375), Argument::Integer(8)])
+        .unwrap()
+        .with_program_cuts(&cuts, &shot)
+        .unwrap();
     let expected = piece_exports(&fresh, &target);
+    assert_ne!(expected, original_pieces);
     for rebound in [
         original
             .rebind(&[("amplitude", LoadValue::Float(0.375))])
             .unwrap(),
-        original.generic().bind(&[LoadValue::Float(0.375)]).unwrap(),
+        original
+            .generic()
+            .bind(&[LoadValue::Float(0.375), LoadValue::Integer(8)])
+            .unwrap(),
     ] {
-        assert_eq!(rebound.program_starts(), [0]);
+        assert_eq!(rebound.program_starts(), [0, 32, 64]);
         assert_eq!(piece_exports(&rebound, &target), expected);
     }
+
+    let incompatible = compiled
+        .lower(&[Argument::Float(0.125), Argument::Integer(36)])
+        .unwrap()
+        .with_program_cuts(&cuts, &shot)
+        .unwrap_err();
+    let refused = original
+        .rebind(&[("width", LoadValue::Integer(36))])
+        .unwrap_err();
+    assert_eq!(refused.to_string(), incompatible.to_string());
     assert_eq!(original.program_starts(), [0, 32, 64]);
     assert_eq!(piece_exports(&original, &target), original_pieces);
 }
@@ -575,6 +595,30 @@ fn loaded_timing_can_be_split_and_rebound_without_rescheduling() {
     assert_ne!(piece_exports(&rebound, &target), original);
     assert_eq!(piece_exports(&loaded, &target), original);
 
+    let shot = Shot::new(ShotOptions {
+        program_gap: Some(750.0),
+        programs_per_shot: Some(2),
+        tones_across_programs: Some(ShotTones::Continue),
+        ..ShotOptions::default()
+    })
+    .unwrap();
+    let explicit = loaded.with_program_cuts(&[24], &shot).unwrap();
+    let rebound = explicit
+        .rebind(&[("amplitude", LoadValue::Float(0.375))])
+        .unwrap();
+    let expected = fresh.with_program_cuts(&[24], &shot).unwrap();
+    assert_eq!(rebound.program_starts(), [0, 24]);
+    assert_eq!(
+        piece_exports(&rebound, &target),
+        piece_exports(&expected, &target)
+    );
+    let timing = ShotTimingOptions::default();
+    assert_eq!(
+        rebound.shot_duration(&timing).unwrap(),
+        expected.shot_duration(&timing).unwrap()
+    );
+    assert_eq!(explicit.program_starts(), [0, 24]);
+
     let single = target_with_budget(1, 1, &[]);
     let refused = load_amplitude(&single, 0.125).unwrap_err();
     assert_eq!(refused.kind(), ErrorKind::ControllerLimit);
@@ -643,6 +687,28 @@ module attributes {pulse.param_names = ["rounds"]} {
     let rebound_pieces = piece_exports(&rebound, &target);
     assert_eq!(rebound_pieces, piece_exports(&fresh, &target));
     assert_ne!(rebound_pieces, original_pieces);
+
+    let shot = Shot::new(ShotOptions {
+        program_gap: Some(750.0),
+        programs_per_shot: Some(3),
+        tones_across_programs: Some(ShotTones::Continue),
+        ..ShotOptions::default()
+    })
+    .unwrap();
+    let cuts = &original.program_starts()[1..];
+    let explicit = original.with_program_cuts(cuts, &shot).unwrap();
+    let rebound_explicit = explicit.rebind_definitions(&[("x", &changed)]).unwrap();
+    let expected_explicit = fresh.with_program_cuts(cuts, &shot).unwrap();
+    assert_eq!(rebound_explicit.program_starts(), explicit.program_starts());
+    assert_eq!(
+        piece_exports(&rebound_explicit, &target),
+        piece_exports(&expected_explicit, &target)
+    );
+    let refused = rebound_explicit
+        .rebind(&[("rounds", LoadValue::Integer(7))])
+        .unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::ControllerLimit);
+    assert!(refused.to_string().contains("program 2:"), "{refused}");
 
     let fewer = rebound
         .rebind(&[("rounds", LoadValue::Integer(2))])

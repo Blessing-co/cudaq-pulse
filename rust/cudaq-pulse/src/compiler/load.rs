@@ -912,16 +912,28 @@ impl Scheduled {
         kernel: &Arc<super::CompiledState>,
         arguments: &[Argument],
     ) -> Result<Self, Error> {
-        CompiledKernel {
+        let compiled = CompiledKernel {
             state: Arc::clone(kernel),
             metrics: self.metrics,
             call_target: self.binding_target(),
-        }
-        .lower_placed(arguments, self.carriers())
-        .map_err(|error| match error {
+        };
+        let rebind_error = |error| match error {
             CompileError::Native { error, .. } => error,
             _ => Error::InvalidRebindInput(error.to_string()),
-        })
+        };
+        if let Some((cuts, shot)) = self.explicit_program_cuts() {
+            let rebound = compiled
+                .lower_placed_unchecked(arguments, self.carriers())
+                .map_err(rebind_error)?;
+            return rebound.rebuild_explicit_program_cuts(
+                cuts,
+                shot,
+                kernel.check_instruction_limits,
+            );
+        }
+        compiled
+            .lower_placed(arguments, self.carriers())
+            .map_err(rebind_error)
     }
 
     /// Reload with replacements for definitions invoked by the loaded program.
