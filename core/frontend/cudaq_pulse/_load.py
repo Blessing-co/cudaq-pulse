@@ -47,6 +47,8 @@ def _past_the_longest_program(error: Exception, code: str) -> Exception:
     text = str(error)
     at = text.find("'s max_program_duration of ")
     if at < 0:
+        if isinstance(error, CompilationError):
+            return error
         return CompilationError(text, code=code)
     at = text.rfind("kernel '", 0, at)
     return CompilationError(text[at:].partition("\n")[0], code="limit_exceeded")
@@ -76,7 +78,8 @@ def load(
 
         q = pulse.quantum_system("transmon_surface17").qudits[0]
         program = excite.lower(q)
-        # The generic module takes q as an argument. The bound call allocates it.
+        # The generic module takes q as an argument, as q is annotated
+        # pulse.Qudit. The bound call allocates it.
         text = program.generic.mlir()
         restored = pulse.load(text, entry="main", qudits=[q])
         print(pulse.simulate(restored).level_population(1))
@@ -315,6 +318,10 @@ def load(
             )
         if not isinstance(entry, str) or not entry:
             raise InvalidTypeError(f"load(entry=) takes the function's name, got {entry!r}")
+        if isinstance(qudits, Qudit):
+            raise InvalidTypeError(
+                "load(qudits=) takes a sequence of qudits, got one Qudit: write qudits=[q]"
+            )
         placed = tuple(qudits)
         for qudit in placed:
             if not isinstance(qudit, Qudit):
@@ -458,14 +465,10 @@ def load(
                 # not valid as written here comes with the verifier's reasons.
                 raise CompilationError(str(error), code="wrong_argument") from None
             if declared:
-                # The links the calls travel on are the control system's.
+                from .compiler import _set_classical_link_attributes
+
                 used = [row[2] for row in declared]
-                system = machine._system
-                bound.set_attributes(
-                    machine.links_attribute(used)
-                    if system is None or machine.controller is not None
-                    else system._links_attribute(machine, used, target.clock_ghz)
-                )
+                _set_classical_link_attributes(bound, machine, used, target.clock_ghz)
             traced = _NoTrace()
             clocks = machine._clocked_builder(traced, target)
             # Whether a coupling line has a delay: the control system's line delays
@@ -499,7 +502,7 @@ def load(
                         bound.schedule(*_schedule_args(options, clocks))
                 except (RuntimeError, ValueError) as error:
                     if isinstance(error, CompilationError):
-                        raise
+                        raise _past_the_longest_program(error, "other") from None
                     if (again is None or not again.copies) and (
                         "cannot determine the duration of this pulse" in str(error)
                     ):
@@ -1265,6 +1268,7 @@ def _stated_function(
         # its implementation returns it.
         function.args, function.results = tuple(version.args), tuple(version.results)
         function.base_name = given.name
+        function.uniform = given.uniform
     else:
         function.args = tuple(_stated_type(spelled, name) for spelled in args)
         function.results = tuple(_stated_type(spelled, name) for spelled in results)

@@ -5,6 +5,9 @@
 Tutorials
 =========
 
+.. meta::
+   :description: CUDA-Q Pulse tutorials in reading order: first pulse program, Rabi chevron, coherence, active reset, real-time decoding, control electronics and more.
+
 Each tutorial builds one idea from a few short snippets you can run on a
 laptop, and ends by pointing to the example files that take it further.
 Each page's code is also one Python script you can download from the page.
@@ -165,7 +168,7 @@ Calibrate a device
 ------------------
 
 For people who tune up and characterize qubits. Read first:
-:doc:`../targets/transmons/tutorials/coherence`.
+:doc:`coherence`.
 
 Today "a device" is the simulated model: these tutorials calibrate the
 model of the built-in system, and on hardware the same kernels run through
@@ -178,20 +181,20 @@ protects a qubit while a neighbour is read out.
    :gutter: 3
 
    .. grid-item-card:: Coherence: T1, Ramsey and Echo
-      :link: ../targets/transmons/tutorials/coherence
+      :link: coherence
       :link-type: doc
       :link-alt: Coherence: T1, Ramsey and Echo
 
-      Measure T1, Ramsey fringes and an echo on a simulated qubit
+      Fit T1 and Ramsey T2* and see how an echo cancels a detuning
 
       .. card-footer::
 
-         Transmons
+         Transmons · Cat Qubits · Neutral Atoms
 
-   .. grid-item-card:: Idle Replacement: Echoing a Readout's Crosstalk
+   .. grid-item-card:: Idle Replacement: Decoupling a Readout's Crosstalk
       :link: ../targets/transmons/tutorials/idle_replacement
       :link-type: doc
-      :link-alt: Idle Replacement: Echoing a Readout's Crosstalk
+      :link-alt: Idle Replacement: Decoupling a Readout's Crosstalk
 
       Protect a qubit during a neighbour's readout with echo pulses
 
@@ -232,10 +235,10 @@ decoders and estimators. Read first: :doc:`measure_and_react`.
 .. grid:: 1 1 2 3
    :gutter: 3
 
-   .. grid-item-card:: Measure and React
+   .. grid-item-card:: Measure and React: Active Qubit Reset
       :link: measure_and_react
       :link-type: doc
-      :link-alt: Measure and React
+      :link-alt: Measure and React: Active Qubit Reset
 
       Branch on a readout during a shot: read a qudit out and flip it back only if it read 1
 
@@ -243,10 +246,10 @@ decoders and estimators. Read first: :doc:`measure_and_react`.
 
          Transmons · Cat Qubits · Neutral Atoms
 
-   .. grid-item-card:: Many Rounds: Kept Loops, a Stated Period and an Early Exit
+   .. grid-item-card:: Many Rounds: Kept Loops, Periods and Early Exits
       :link: many_rounds
       :link-type: doc
-      :link-alt: Many Rounds: Kept Loops, a Stated Period and an Early Exit
+      :link-alt: Many Rounds: Kept Loops, Periods and Early Exits
 
       Run a round a thousand times as one loop, hold it to a period and leave it on a readout
 
@@ -276,10 +279,10 @@ decoders and estimators. Read first: :doc:`measure_and_react`.
 
          Transmons
 
-   .. grid-item-card:: T-State Injection and a Heralded Repeat-Until-Success Loop
+   .. grid-item-card:: T-State Injection with Repeat-Until-Success
       :link: ../targets/transmons/tutorials/t_state_injection
       :link-type: doc
-      :link-alt: T-State Injection and a Heralded Repeat-Until-Success Loop
+      :link-alt: T-State Injection with Repeat-Until-Success
 
       Prepare a T state, measure it by tomography and improve it with a herald
 

@@ -5,6 +5,9 @@
 A Rabi Chevron: Sweeping Two Values
 ===================================
 
+.. meta::
+   :description: Simulate a Rabi chevron in Python: sweep a drive pulse's amplitude and detuning over a grid and read the excited-state population with one simulate call.
+
 A Rabi chevron drives a qubit at a range of amplitudes and, for each, at a
 range of detunings from its frequency. On resonance the population turns
 fully over at the π amplitude; off resonance it turns faster but less far,
@@ -572,8 +575,7 @@ Where to go next
 
 - :ref:`simulation-sweeps`: what sweeps and what stays fixed, ``list[float]``
   parameters, and what runs together on the CPU and on a GPU.
-- :doc:`../targets/transmons/tutorials/coherence`: T1, Ramsey and echo on a
-  transmon, each a sweep of a wait.
+- :doc:`coherence` measures T1 and Ramsey T2* by sweeping a wait.
 - :doc:`../targets/cat_qubits/tutorials/storage_mode`: a storage mode driven
   into a coherent state, and the ancilla that reads its parity.
 - :doc:`simulation_size`: the size of a simulation before it runs.

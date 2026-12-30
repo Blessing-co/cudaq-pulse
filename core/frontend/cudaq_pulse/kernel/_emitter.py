@@ -33,6 +33,7 @@ import numbers
 import operator
 import sys
 import types
+import weakref
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from itertools import compress, count
 from typing import TYPE_CHECKING, Any, NoReturn
@@ -76,7 +77,6 @@ from .ir_builder import (
     ParameterExpression,
     PythonIRBuilder,
     Selection,
-    SymbolicValueError,
     UndecidableComparison,
     _UndecidableComparisons,
     contains_answer,
@@ -103,7 +103,7 @@ if TYPE_CHECKING:
     _OPERAND_TYPES: dict[str, tuple[tuple[str, ...], ...]]
     _identity_keys: Callable[[dict[str, Any], Any, Any], tuple[str | None, str | None]] | None
     _journal_lines: type[_Lines] | None
-    _SIGNATURES: dict[int, tuple[Any, inspect.Signature]]
+    _SIGNATURES: weakref.WeakKeyDictionary[types.FunctionType, inspect.Signature]
 
 _WAVEFORMS = frozenset(
     {"gaussian", "square", "drag", "cosine", "tanh_ramp", "gaussian_square", "custom"}
@@ -154,7 +154,7 @@ _SCALARS = (int, float, complex, str, bytes, bool, type(None))
 
 # Bad-argument failures of a Python call evaluated at trace time. Anything
 # else (CompilationError, MemoryError, KeyboardInterrupt, ...) propagates.
-_EVALUATION_ERRORS = (TypeError, ValueError, ArithmeticError, LookupError)
+_EVALUATION_ERRORS = (TypeError, ValueError, ArithmeticError, LookupError, AttributeError)
 
 
 class _EmptyCell:
@@ -230,6 +230,13 @@ _ATTRIBUTES_NOT_KEPT.update((types.ModuleType, dict, list, Future))
 
 # Whether *value* is a branch condition computed from an answer.
 def _is_answer_condition(value: Any) -> bool:
+    if value.__class__ is UndecidableComparison and value.op in ("==", "!="):
+        from ._conditions import is_result
+
+        if is_result(value.lhs) and is_result(value.rhs):
+            # Two measurement results compared: one i1 of their two is_set
+            # bits, which the classical path makes (_classical.condition).
+            return True
     return isinstance(value, (AnswerValue, UndecidableComparison)) and contains_answer(value)
 
 
@@ -929,6 +936,11 @@ def take_timed_line(kind: str, word: str) -> None:
     _TIMED_LINES = timed
 
 
+# The codes of the errors of a kernel mistake tracing may go on past
+# (_emit_errors._RECOVERABLE_OPERATIONS names the ops).
+_RECOVERABLE_CODES = ("invalid_duration", "wrong_argument")
+
+
 # Record where tracing failed: ``pulse_source`` is the innermost
 # instruction, ``pulse_callers`` the calls that led to it, innermost
 # first.
@@ -962,65 +974,6 @@ def tracing_frames() -> list[tuple[bc.DecodedCode, int]]:
     return frames
 
 
-# The loops being unrolled now, outermost first, as (loop, trip count
-# or None, iterations started, the frames ``pulse_source`` and
-# ``pulse_callers`` name for its ``for`` line).
-def _unrolled_loops() -> list[tuple[Any, int | None, int, list[tuple[bc.DecodedCode, int]]]]:
-    code = PulseIREmitter._loop.__code__
-    frames: list[tuple[bc.DecodedCode, int, Any]] = []
-    frame: types.FrameType | None = sys._getframe(1)
-    while frame is not None:
-        if frame.f_code is code:
-            prog = frame.f_locals["prog"]
-            if not frames or frames[-1][0] is not prog:
-                frames.append((prog, frame.f_locals["pc"] - 1, frame.f_locals["self"].stack))
-        frame = frame.f_back
-    found: list[tuple[Any, int | None, int, list[tuple[bc.DecodedCode, int]]]] = []
-    for depth in range(len(frames) - 1, -1, -1):
-        prog, index, stack = frames[depth]
-        # A Region's list also holds the ends of the ifs being traced inside
-        # it: its own instructions are its function's, with its own ends.
-        own: bc.DecodedCode = prog
-        ends: set[int] = set()
-        if isinstance(prog, bc.Region):
-            own, ends = prog.base, prog.ends()
-        headers = [
-            i
-            for i, (op, arg) in enumerate(own.instrs[:index])
-            if op is FOR_ITER and i < index < arg[0] and i not in ends
-        ]
-        loops = [v for v in stack if type(v) is _Loop or type(v) is _Unrolled]
-        if len(loops) != len(headers):
-            continue
-        callers = [(p, i) for p, i, _ in frames[depth + 1 :]]
-        for loop, header in zip(loops, headers, strict=False):
-            if isinstance(loop, _Unrolled):
-                left = operator.length_hint(loop.it, -1)
-                trips = None if left < 0 else loop.count + left
-                found.append((loop, trips, loop.count, [(prog, header), *callers]))
-            elif loop.rolled is False:
-                rng = loop.rng
-                past = rng.step - (1 if rng.step > 0 else -1)
-                count = max(0, (rng.stop - rng.start + past) // rng.step)
-                started = count - operator.length_hint(loop.it)
-                found.append((loop, count, started, [(prog, header), *callers]))
-    return found
-
-
-# Of ``_unrolled_loops()``, the loop with the most iterations.
-def _widest(loops: list[Any]) -> Any:
-    return max(loops, key=lambda entry: entry[2] if entry[1] is None else entry[1])
-
-
-def note_unrolled_progress(op_count: int, checks: dict[int, tuple[int, int]]) -> None:
-    """Remember how far the widest unrolled loop is, at *op_count* ops; the
-    error of a trace past its limit estimates the ops per iteration from it."""
-    loops = _unrolled_loops()
-    if loops:
-        loop, _, started, _ = _widest(loops)
-        checks[id(loop)] = (started, op_count)
-
-
 # The error for ``obj.attr`` when *obj* has no attribute *attr*.
 def _attribute_error(obj: Any, attr: str) -> CompilationError:
     from ._emit_errors import attribute_error
@@ -1046,22 +999,12 @@ def _kept_attribute(obj: Any, attr: str, kept: dict[Any, Any] | None) -> Any:
     return value
 
 
-# How an operand error names what the kernel passed.
+# How an operand error names what the kernel passed: worded in
+# kernel/_emit_errors.py, loaded there.
 def _describe(value: Any) -> str:
-    if value.__class__ is IRValue:
-        word = _TYPE_WORDS.get(value.vtype, value.vtype)
-        return f"an {word}" if word[0] in "aeiou" else f"a {word}"
-    if isinstance(value, (list, tuple)):
-        return f"a {type(value).__name__} of {len(value)}"
-    if value.__class__ is _Choice:
-        return str(value.origin)
-    if value.__class__ is _NotMeasurement:
-        return f"`not` of {_describe(value.value)}"
-    if value.__class__ is UndecidableComparison:
-        from ._conditions import quoted
+    from ._emit_errors import describe
 
-        return f"the comparison {quoted(value)}"
-    return f"{type(value).__name__} {value!r}"
+    return describe(value)
 
 
 # The current values of the lines passed to *fname*, with lists and
@@ -1074,7 +1017,13 @@ def _sync_lines(fname: str, call_args: list[Any]) -> list[IRValue]:
         chan = v.chan
         lines.append(v if chan is None else chan.value)
     else:
-        if len(lines) >= 2:
+        # A line given twice is refused here, not left for the extension:
+        # the sync would give the line two values, and a kept loop carries
+        # one of them.
+        if len(lines) == 2:
+            if lines[0] is not lines[1]:
+                return lines
+        elif len(set(map(id, lines))) == len(call_args) > 2:
             return lines
     lines = []
 
@@ -1085,28 +1034,16 @@ def _sync_lines(fname: str, call_args: list[Any]) -> list[IRValue]:
             for i, item in enumerate(value):
                 add(item, f"{where}[{i}]")
         else:
-            message = f"{fname}(): {where} must be a line, got {_describe(value)}"
-            if value.__class__ is IRValue and value.vtype == "tone":
-                message += f"; pass the lines, not their tones, as in {fname}(d, r)"
-            raise CompilationError(message, code="wrong_argument")
+            from ._emit_errors import sync_error
+
+            raise sync_error(fname, value, where)
 
     for i, value in enumerate(call_args):
         add(value, f"argument {i + 1}")
-    if not lines:
-        raise CompilationError(
-            f"{fname}() got no lines; it aligns one or more lines, as in {fname}(d, r)",
-            code="wrong_argument",
-        )
-    if len({id(v) for v in lines}) != len(lines):
-        places: dict[int, int] = {}
-        for place, line in enumerate(lines, 1):
-            first = places.setdefault(id(line), place)
-            if first != place:
-                raise CompilationError(
-                    f"{fname}(): lines {first} and {place} are the same line; a line is in "
-                    "step with itself, so pass it once",
-                    code="wrong_argument",
-                )
+    if not lines or len({id(v) for v in lines}) != len(lines):
+        from ._emit_errors import sync_error
+
+        raise sync_error(fname, lines)
     return lines
 
 
@@ -1119,17 +1056,10 @@ def _sample_envelope(
     duration: Any, envelope: Any, rate: tuple[int, int] | None = None
 ) -> list[float]:
     scale = 1.0
-    if isinstance(envelope, str):
-        raise CompilationError(
-            f"custom(): got the name {envelope!r}; pass a callable f(t) that returns "
-            "the envelope at t clock cycles, or the samples to custom_samples()",
-            code="wrong_argument",
-        )
-    if not callable(envelope):
-        raise CompilationError(
-            f"custom(): argument 2 must be a callable f(t), got {_describe(envelope)}",
-            code="wrong_argument",
-        )
+    if isinstance(envelope, str) or not callable(envelope):
+        from ._emit_errors import envelope_refused
+
+        raise envelope_refused(envelope)
     if is_symbolic(duration):
         raise CompilationError(
             "custom(): the duration must be known while tracing, since the envelope "
@@ -1143,21 +1073,25 @@ def _sample_envelope(
             f"custom(): the duration must be an int number of clock cycles, got {duration!r}",
             code="invalid_duration",
         ) from None
+    given = envelope
     if rate is not None:
         from ._durations import at_rate
 
         count, scale, envelope = at_rate(count, rate, envelope)
     if count > MAX_CUSTOM_SAMPLES:
-        raise CompilationError(
-            f"custom(): a duration of {count} clock cycles is over the limit of "
-            f"{MAX_CUSTOM_SAMPLES}, one sample per cycle; split the envelope into "
-            "consecutive drives of at most that length",
-            code="limit_exceeded",
-        )
+        from ._emit_errors import too_many_samples
+
+        raise too_many_samples(count)
     samples = []
     for k in range(count):
         t = k + 0.5
-        value = envelope(t)
+        try:
+            value = envelope(t)
+        except Exception as error:
+            from ._emit_errors import envelope_raised
+
+            envelope_raised(given, t * scale, error)
+            raise
         if is_symbolic(value):
             raise CompilationError(
                 "custom(): the envelope returned a value that depends on a kernel "
@@ -1165,23 +1099,18 @@ def _sample_envelope(
                 "wf_scale(custom(duration, f), amplitude)",
                 code="invalid_waveform",
             )
-        try:
+        # Only a float is read here; anything else, a NumPy complex included,
+        # goes through complex() in envelope_number, so no imaginary part is lost.
+        if isinstance(value, float):
             number: complex = value.__float__()
-        except (AttributeError, TypeError, ValueError):
+        else:
             from ._emit_errors import envelope_number
 
             number = envelope_number(value, t * scale)
-        if number.imag != 0.0:
-            raise CompilationError(
-                f"custom(): the envelope returned {number} at t={t * scale}; complex envelopes "
-                "are not supported yet, so return real values",
-                code="invalid_waveform",
-            )
-        if not math.isfinite(number.real):
-            raise CompilationError(
-                f"custom(): the envelope returned {number.real} at t={t * scale}",
-                code="invalid_waveform",
-            )
+        if number.imag != 0.0 or not math.isfinite(number.real):
+            from ._emit_errors import envelope_value
+
+            raise envelope_value(number, t * scale)
         samples.append(number.real)
     return samples
 
@@ -1302,7 +1231,12 @@ class _Lines:
     # move on, where its qudits are (``_sites.Sites``), read with getattr.
     # ``differ``: whether an if of this trace left a name or a list place on
     # lines of different channels; a loop kept as one body then looks at
-    # its rounds (``_round_joins``).
+    # its rounds (``_round_joins``). ``written``: None until a loop the
+    # default threshold writes out is written out as its rounds differ; then
+    # (code, index, rounds) of each such loop, which is not traced as one
+    # body again with those rounds. ``errors``: from the first kernel
+    # mistake the trace goes on past (``_emit_errors.resume``) on, each such
+    # mistake, raised together where the trace ends; read with getattr.
     __slots__ = (
         "held",
         "shared",
@@ -1319,6 +1253,8 @@ class _Lines:
         "entering",
         "sites",
         "differ",
+        "written",
+        "errors",
     )
 
     if TYPE_CHECKING:
@@ -1337,6 +1273,8 @@ class _Lines:
         entering: Any
         sites: Any
         differ: bool
+        written: set[tuple[Any, int, int]] | None
+        errors: list[CompilationError]
 
     def __init__(self) -> None:
         self.held: dict[tuple[Any, ...], _Held] = {}
@@ -1344,6 +1282,7 @@ class _Lines:
         self.shared = False
         self.entering = None
         self.differ = False
+        self.written = None
         # Line acquisitions, in order: those a rolled loop body makes are
         # hoisted before the loop.
         self.log: list[tuple[str, IRValue]] = []
@@ -1365,8 +1304,8 @@ class _Lines:
     ) -> None:
         slots = emitter._slots
         names: dict[int, str | None] | None = None
-        if fname == "sync" and len(call_args) == 2 and call_args[0] is not call_args[1]:
-            # Two distinct lines: their names are found in one pass.
+        if fname == "sync" and len(call_args) == 2:
+            # Two lines (_sync_lines): their names are found in one pass.
             first, second = call_args
             if first.chan is not None and second.chan is not None and len(results) == 2:
                 # Both are claimable, so each claims its own result.
@@ -1481,6 +1420,11 @@ class _Tones(Mapping[tuple[int, int], IRValue]):
         if tone is not None:
             lines.share(tone)
             return tone.cells[0].value
+        if getattr(self._emitter.b, "_arm_lines", None) is not None:
+            # Taken first in an arm, or again after one, as a line is fetched.
+            from ._arm_lines import first_take
+
+            first_take(self._emitter, held.key, key, "line.tones")
         value: IRValue
         # A qudit with a carrier per transition (quantum_systems._carriers.
         # Carriers): the tone says which it is of.
@@ -1494,7 +1438,12 @@ class _Tones(Mapping[tuple[int, int], IRValue]):
         # Made once for the whole program, like a line: a rolled loop body
         # that makes one is unrolled.
         self._emitter._acquired[0] += 1
+        made = value.vid
         lines.add(key, (value,))
+        if getattr(self._emitter.b, "_arm_lines", None) is not None:
+            from ._arm_lines import adopted
+
+            return adopted(self._emitter, lines.held[key], made)
         return value
 
     def _missing(self, transition: Any) -> str:
@@ -1583,30 +1532,22 @@ def _parameter_names(value: Any) -> list[str]:
 
 # ``iter(value)`` for a ``for`` loop, with a kernel-specific error.
 def _iterate(value: Any) -> Any:
-    if isinstance(value, IRValue):
-        message = (
-            f"cannot iterate over a pulse {value.vtype} value; for loops "
-            "in pulse kernels run over Python values known at compile time"
-        )
-        if value.vtype in _LINE_TYPES:
-            message += "; a line is one value, and its tone is line.tone"
-        raise CompilationError(message, code="unsupported_construct")
-    if is_symbolic(value):
-        if value.__class__ is _Choice:
-            raise CompilationError(f"cannot iterate over {value.origin}", code="runtime_value")
-        names = _parameter_names(value)
-        raise SymbolicValueError(
-            f"cannot iterate over kernel parameter {', '.join(map(repr, names))}",
-            tuple(names),
-            "a for loop over it",
-        )
-    try:
-        return iter(value)
-    except TypeError:
-        raise CompilationError(
-            f"cannot iterate over {type(value).__name__} in a pulse kernel",
-            code="wrong_argument",
-        ) from None
+    if not isinstance(value, IRValue) and not is_symbolic(value):
+        try:
+            return iter(value)
+        except TypeError:
+            pass
+    from ._emit_errors import not_iterable
+
+    raise not_iterable(value) from None
+
+
+# kernel/_arm_lines.Rejoin for an if whose arms took a line or a tone
+# first, made where the if's names or list places first need it.
+def _rejoin(lines: Any, kept: Any, rejoin: Any) -> Any:
+    from ._arm_lines import Rejoin
+
+    return rejoin or Rejoin(lines, kept)
 
 
 # The current value of *value*'s channel, or *value* if it has none.
@@ -1807,8 +1748,12 @@ class PulseIREmitter:
         self._mutated = None
         # Number of enclosing inlined kernel and helper calls.
         self._depth = 0
-        # Lines acquired so far, counted across inlined calls.
-        self._acquired = [0]
+        # Lines acquired so far, counted across inlined calls; and how many
+        # times code may have changed a container in this trace: each change
+        # the tracer notes (``_note_mutation``) and each call it does not
+        # follow in an arm (``SlotJournalLines.untraced``), only compared for
+        # equality within the trace (``SlotJournalLines.settle``).
+        self._acquired = [0, 0]
         self._lines = _Lines()
         if not _PULSE_FUNCTIONS:
             _load_pulse_functions()
@@ -1824,29 +1769,42 @@ class PulseIREmitter:
         resolves it to a source span.
         """
         prog = decode(code)
-        return self._loop(prog, 0, -1, len(prog.instrs), -1)
+        try:
+            return self._loop(prog, 0, -1, len(prog.instrs), -1)
+        except CompilationError as e:
+            return self._traced(e)
 
     def trace(self, prog: bc.DecodedCode) -> StackVal:
         """Trace a whole kernel, as ``run`` traces a helper. A name read
         before it is bound raises a plain ``CompilationError``: the private
-        error is how a loop being rolled learns that, and stops here."""
+        error is how a loop being rolled learns that, and stops here. The
+        kernel mistakes the trace went on past are raised here, together."""
         try:
-            return self._loop(prog, 0, -1, len(prog.instrs), -1)
+            try:
+                result = self._loop(prog, 0, -1, len(prog.instrs), -1)
+            except CompilationError as e:
+                result = self._traced(e)
         except _UndefinedLocalError as e:
-            if e.message:
-                error = CompilationError(e.message, code="unassigned_name")
-            else:
-                error = CompilationError(
-                    f"{e.name!r} is used before it is assigned",
-                    code="unassigned_name",
-                    fix="assign it on every path that reaches this line (an if on a value "
-                    "known while tracing takes only one arm)",
-                )
-            # The private error's attributes, but the fix just given.
-            fix = error.fix
-            error.__dict__.update(e.__dict__)
-            error.fix = fix
-            raise error from None
+            from ._emit_errors import unassigned
+
+            raise unassigned(e) from None
+        if getattr(self._lines, "errors", None):
+            from ._emit_errors import raise_recorded
+
+            raise_recorded(self, prog)
+        return result
+
+    # _loop on from where *error* stopped it, past the kernel mistakes
+    # tracing can go on past; called in the handler of the _loop call that
+    # raised. An error with one of their codes, or any error once one is
+    # recorded, goes to _emit_errors.resume (loaded there), which records
+    # each such mistake and runs _loop on, or raises.
+    def _traced(self, error: CompilationError) -> Any:
+        if error._code in _RECOVERABLE_CODES or getattr(self._lines, "errors", None):
+            from ._emit_errors import resume
+
+            return resume(self, error)
+        raise error
 
     # ── Interpreter loop ─────────────────────────────────────────────
 
@@ -2658,7 +2616,7 @@ class PulseIREmitter:
                             continue
                     # lines.restore_container, inline for lists, dicts and sets.
                     if isinstance(obj, list):
-                        obj[:] = copy
+                        list.__setitem__(obj, slice(None), copy)
                         n = len(copy)
                         if (
                             n > 8
@@ -2676,8 +2634,7 @@ class PulseIREmitter:
                     else:
                         lines.restore_container(self, obj, copy)
                 if started:
-                    lines.canon = canon
-                    lines.dirty = False
+                    lines.settle(self, canon)
                     logged: Any = self._slots
                     logged.written.clear()
                     # What the then arm wrote into list slots counts, for an
@@ -2740,6 +2697,9 @@ class PulseIREmitter:
             # and each other name that holds the same pair, with that name.
             named: dict[_Chan, str] = {}
             twins: list[tuple[str, str]] = []
+            # Names and list places on a tone first taken in an arm.
+            rejoin: Any = None
+            arm = builder._arm_lines
             for name in sorted({*then_locals, *else_locals}):
                 a = then_locals.get(name, _MISSING)
                 b = else_locals.get(name, _MISSING)
@@ -2766,12 +2726,22 @@ class PulseIREmitter:
                             lines.join_name(
                                 name, a, b, then_held, journal, named, twins, merged, results
                             )
+                    elif arm and (rejoin := _rejoin(lines, arm, rejoin)).name(
+                        name, a, b, merged, twins, results
+                    ):
+                        continue
                     elif a.vtype == b.vtype and a.vtype not in ("qref", "waveform"):
+                        if chan is not None and b.chan is not None:
+                            # One line each arm fetched as its own?
+                            from ._arm_lines import fetched_in_both
+
+                            if fetched_in_both(name, chan, b.chan, merged):
+                                continue
                         # Two lines, or values of no channel.
-                        results.append((name, a, b))
                         if a.vtype in LINEAR_TYPES:
                             # Rolled loops look at their rounds (_round_joins).
                             lines.differ = True
+                        results.append((name, a, b))
                     else:
                         from ._conditions import bits_chosen
 
@@ -2794,6 +2764,13 @@ class PulseIREmitter:
                             self._one_arm[name] = (prog, index)
                     except AttributeError:
                         self._one_arm = {name: (prog, index)}
+                    if self._can_roll:
+                        # In a loop's body traced again with the name
+                        # unbound, it had a value entering the round
+                        # (_round_joins.one_arm_entered).
+                        from ._round_joins import one_arm_entered
+
+                        one_arm_entered(self, name)
                 elif type(a) is type(b) and isinstance(a, _SCALARS) and same_number(a, b):
                     merged[name] = a
                 else:
@@ -2869,6 +2846,10 @@ class PulseIREmitter:
                         old = obj[key[1]] if entry is None else entry[2]
                     a = then_new.get(key, old)
                     b = else_new.get(key, old)
+                    if arm:
+                        a, b = (rejoin := _rejoin(lines, arm, rejoin)).place(
+                            obj, key[1], a, b, listed
+                        )
                     if a is b:
                         continue
                     if (id(a), id(b)) in carrying:
@@ -2932,6 +2913,8 @@ class PulseIREmitter:
                     carried[(id(a), id(b))] = out
                     obj[i] = out
                 else:
+                    # Another place on the pair takes this result (Rejoin.place).
+                    carried.setdefault((id(a), id(b)), out)
                     listed.append((obj, i, a, b, out))
             if twins:
                 # Names that hold one line on both paths take its one result.
@@ -2966,7 +2949,15 @@ class PulseIREmitter:
                     if isinstance(chose, int):
                         stack[chose] = chosen_value(self, value, a, b, "", line, scope, first)
                     else:
-                        merged[chose] = chosen_value(self, value, a, b, chose, line, scope, first)
+                        try:
+                            merged[chose] = chosen_value(
+                                self, value, a, b, chose, line, scope, first
+                            )
+                        except CompilationError as e:
+                            # Too many values: refused where the name is read.
+                            from ._settled import too_many_values
+
+                            too_many_values(self, chose, e)
             for cell, alias in aliases:
                 out = merged[alias]
                 cell.value = out
@@ -2974,6 +2965,11 @@ class PulseIREmitter:
             # A channel first acquired in one arm is not held after the if.
             if len(held) != held_count:
                 lines.drop_acquired(held_count, builder)
+                from ._arm_lines import fetch_again
+
+                fetch_again(self, merged)
+                if arm and (results or rejoin):
+                    _rejoin(lines, arm, rejoin).held_again(merged, results)
         finally:
             value.name = ""
             lines.journal = outer
@@ -3073,7 +3069,10 @@ class PulseIREmitter:
                 # (_branch_journal.Logged).
                 lazy.begin(lines, mutated, around)
         try:
-            outcome = self._loop(view, start, branch, end, header)
+            try:
+                outcome = self._loop(view, start, branch, end, header)
+            except CompilationError as e:
+                outcome = self._traced(e)
         except _NotRollableError as e:
             if e.__class__ is not _NotRollableError:
                 # A rolled body's trace stopped before a change of state
@@ -3151,21 +3150,9 @@ class PulseIREmitter:
                     slots = None
                     break
         if slots is None:
-            from ._conditions import filtered
+            from ._emit_errors import arm_changed_a_container
 
-            if header >= 0 and filtered(self, containers):
-                raise CompilationError(
-                    "a comprehension or generator expression cannot filter on a condition "
-                    "known only when the program runs: which items it has would be decided "
-                    "as the program runs; loop with a for statement and branch with an if "
-                    "statement in its body instead",
-                    code="runtime_value",
-                )
-            raise CompilationError(
-                "a measurement-conditioned branch may only change list entries that "
-                "hold lines or tones",
-                code="runtime_value",
-            )
+            raise arm_changed_a_container(self, header, containers)
         return dict(self.locals), slots, copies
 
     # Return the jump target, or -1 when a rolled iteration completes.
@@ -3201,7 +3188,13 @@ class PulseIREmitter:
         exit_idx: int,
         hoisted: bool = False,
         unbound: dict[str, StackVal] | None = None,
+        entered: Any = None,
     ) -> bool:
+        lines = self._lines
+        if lines.written is not None and (prog.code, for_idx, len(loop.rng)) in lines.written:
+            # Its rounds differed before, and the default threshold writes
+            # it out (_round_joins._charge): written out again, untraced.
+            return False
         if self.b._n_readouts and unbound is None:
             # A name the body may rebind can hold a result that is held
             # elsewhere too: looked at once, before the body is traced.
@@ -3218,11 +3211,10 @@ class PulseIREmitter:
                 del self.locals[n]
         saved_locals = dict(self.locals)
         containers = [
-            (v, list(v) if isinstance(v, list) else dict(v))
+            (v, list.copy(v) if isinstance(v, list) else dict(v))
             for v in saved_locals.values()
             if isinstance(v, (list, dict))
         ]
-        lines = self._lines
         # Each channel value entering the loop, as (cell, value).
         held = lines.held
         held_count = len(held)
@@ -3246,8 +3238,17 @@ class PulseIREmitter:
         # ``delta`` is.
         crossing: list[str] = []
         try:
-            self._loop(prog, for_idx + 1, for_idx, exit_idx, for_idx)
-            slot_changes = _slot_changes(containers)
+            try:
+                self._loop(prog, for_idx + 1, for_idx, exit_idx, for_idx)
+            except CompilationError as e:
+                self._traced(e)
+            if mutated or entered:
+                # A list place left on another channel? (_kept_slots)
+                from ._kept_slots import left_places
+
+                slot_changes = left_places(self, containers, entered, checkpoint)
+            else:
+                slot_changes = _slot_changes(containers)
             rebound = self._rebound(saved_locals, var)
             ok = (
                 len(stack) == len(saved_stack)
@@ -3295,14 +3296,30 @@ class PulseIREmitter:
                 from cudaq_pulse.kernel._round_joins import left_apart
 
                 crossing = left_apart(self, saved_locals)
-        except _NotRollableError:
+        except _NotRollableError as e:
             ok = False
+            seen = getattr(e, "entered", None)
+            if seen is not None:
+                # A list place left on another channel (_kept_slots).
+                hoist = seen(self, checkpoint, containers, entering)
         except _UndefinedLocalError as e:
             # A name that enters on one channel and leaves on another is read
             # before it is rebound: iterations after the first differ.
             if unbound is None or e.name not in unbound:
                 raise
             ok = False
+            # A waveform is written out, if not too long (_kept_waveforms).
+            from cudaq_pulse.kernel._kept_waveforms import read_first
+
+            read_first(self, loop, prog, for_idx, e.name, unbound[e.name])
+        except CompilationError as e:
+            # Traced again with list places entering on their new channels
+            # (_kept_slots), the body fails: the rounds after the first
+            # differ from it.
+            if entered is None:
+                raise
+            ok = False
+            entered.failed(self, e)
         finally:
             self._mutated = outer
             if outer is not None:
@@ -3321,11 +3338,20 @@ class PulseIREmitter:
                 self.locals.update(unbound)
             for obj, copy in containers:
                 self._restore_container(obj, copy)
+            if entered is not None:
+                entered.back()
             _restore_channels(held, held_count, entering)
             # Acquisitions the undone body made did not happen.
             self._acquired[0] = acquired
             undone = log[mark:]
             del log[mark:]
+            own = None
+            if getattr(self.b, "_written_rounds", None):
+                # The rounds its trace counted (_round_joins._charge) go
+                # with it.
+                from cudaq_pulse.kernel._round_joins import uncounted
+
+                own = uncounted(self.b, loop)
             if lines.differ:
                 from cudaq_pulse.kernel._round_joins import as_carried
 
@@ -3335,6 +3361,9 @@ class PulseIREmitter:
                     # the names and places carried.
                     return self._roll(loop, prog, for_idx, exit_idx, hoisted, again)
             if hoist:
+                if hoist is not True:
+                    # The list places (_kept_slots).
+                    return hoist.again(self, loop, prog, for_idx, exit_idx, hoisted, unbound)
                 for fname, q in dict.fromkeys(undone):
                     self._emit_pulse_call(fname, [q])
                 return self._roll(loop, prog, for_idx, exit_idx, True, unbound)
@@ -3344,6 +3373,8 @@ class PulseIREmitter:
             if ok is None:
                 # Traced again from wider path states (_sites.Sites.loop_end).
                 return self._roll(loop, prog, for_idx, exit_idx, hoisted, unbound)
+            if own:
+                own()
             sites = sys.modules.get(_SITES)
             if sites is not None:
                 # Its first rounds written out when they move qudits elsewhere.
@@ -3366,6 +3397,11 @@ class PulseIREmitter:
             chan = new.chan
             if chan is not None and chan.value is not new and originals[id(obj)][i].chan is chan:
                 slot_changes[k] = (obj, i, chan.value)
+        if mutated and slot_changes:
+            # Places entering on an old value of the channel (_kept_slots).
+            from ._kept_slots import old_entering
+
+            lists_carried = old_entering(slot_changes, originals, entering)
         by_value: dict[int, str] | None = None
         for cell, before in entering:
             new = cell.value
@@ -3385,6 +3421,11 @@ class PulseIREmitter:
                 originals.setdefault(id(h), [None, None])[cell.index] = before
             else:
                 aliases.append((cell, alias))
+                old = saved_locals.get(alias)
+                if old is not before and old.__class__ is IRValue and old.chan is cell:
+                    # The name entered on an old value of the channel: it
+                    # enters with the channel's.
+                    saved_locals[alias] = before
         if delta or slot_changes:
             names = sorted(delta)
             order: list[Any] = (
@@ -3478,6 +3519,16 @@ class PulseIREmitter:
             result.chan = cell
         for n, chan in stale:
             self.locals[n] = chan.value
+        if mutated:
+            # Lists the body made hold the lines its round left: after the
+            # loop, their channels' values (as a name holds).
+            for obj, copy in mutated.values():
+                if copy is None and obj.__class__ is list:
+                    for i, v in enumerate(obj):
+                        if v.__class__ is IRValue:
+                            chan = v.chan
+                            if chan is not None and chan.value is not v:
+                                obj[i] = chan.value
         for n, qudit in qudits:
             self.locals[n] = qudit
         self.locals[var] = rng[-1]
@@ -3514,6 +3565,7 @@ class PulseIREmitter:
     # A rolled body's trace stops instead before it changes another object in
     # place, which cannot be put back.
     def _note_mutation(self, obj: Any) -> None:
+        self._acquired[1] += 1
         mutated = self._mutated
         if mutated is not None and id(obj) not in mutated:
             lines: Any = self._lines
@@ -3619,7 +3671,11 @@ class PulseIREmitter:
             return value
         if name in _BUILTINS:
             return _BUILTINS[name]
-        return (_UNRESOLVED, name)
+        if name in _PULSE_OP_NAMES:
+            return (_UNRESOLVED, name)
+        from ._undefined import Undefined
+
+        return Undefined(self, name)
 
     # The error for calling *name*, which nothing in scope defines.
     def _unknown_name(self, name: str) -> CompilationError:
@@ -4300,6 +4356,11 @@ class PulseIREmitter:
                 from ._round_period import traced_round_period
 
                 return traced_round_period(self, call_args)
+            if fname in ("line.tone", "line.tones"):
+                # A tone first taken in an arm, taken before a kept loop.
+                from ._arm_lines import taken_before
+
+                return taken_before(self, fname, call_args[0])
             if fname in ("get_move_line", "move"):
                 # kernel/_moves.py traces them.
                 from ._moves import traced
@@ -4519,7 +4580,7 @@ class PulseIREmitter:
             for i, value in enumerate(copy):
                 obj[i] = value
         elif isinstance(obj, list):
-            obj[:] = copy
+            list.__setitem__(obj, slice(None), copy)
             self._track_slots(obj, 0)
         elif isinstance(obj, (dict, set)):
             obj.clear()
@@ -4607,6 +4668,8 @@ def _slot_changes(
                 return None
             continue
         if obj.__class__ is not list:
+            from ._kept_slots import _subclass_slot_changes
+
             if not _subclass_slot_changes(obj, copy, changes):
                 return None
             continue
@@ -4623,23 +4686,6 @@ def _slot_changes(
                 return None
             changes.append((obj, i, new))
     return changes
-
-
-# ``_slot_changes`` of a list subclass, read as it iterates, once: False
-# for any change but a linear value replaced.
-def _subclass_slot_changes(obj: list[Any], copy: list[Any], changes: list[Any]) -> bool:
-    for i, (new, old) in enumerate(zip(obj, copy, strict=False)):
-        if new is old:
-            continue
-        if not (
-            isinstance(new, IRValue)
-            and isinstance(old, IRValue)
-            and new.vtype == old.vtype
-            and new.vtype in LINEAR_TYPES
-        ):
-            return False
-        changes.append((obj, i, new))
-    return True
 
 
 # The names a rolled loop body left on an old value of a channel, and
@@ -4663,6 +4709,11 @@ def _stale_names(
     for n, v in delta.items():
         chan = v.chan
         if chan is None:
+            if v.vtype == "waveform":
+                # Not carried (_kept_waveforms).
+                from ._kept_waveforms import left
+
+                left(n, v, before, stale, crossing)
             continue
         old = before.get(n, v)
         if old is v or (old.__class__ is IRValue and old.chan is chan):
@@ -4746,46 +4797,55 @@ def _contents(obj: Any) -> Any:
         return dict(obj)
     if isinstance(obj, set):
         return set(obj)
-    return list(obj)
+    # (A list subclass's places, as list's own methods read them.)
+    return list.copy(obj) if isinstance(obj, list) else list(obj)
 
 
 # Whether the container *obj* holds what its *copy* does: the same
-# objects, in the same order but for a set; the numbers a bytearray makes
-# on each read compare equal.
+# objects, or other values of the same lines and tones
+# (_kept_slots.same_lines), in the same order but for a set; the numbers a
+# bytearray makes on each read compare equal.
 def _container_unchanged(obj: Any, copy: Any) -> bool:
     if len(obj) != len(copy):
         return False
-    if isinstance(obj, list):
-        return all(a is b for a, b in zip(obj, copy, strict=False))
     if isinstance(obj, set):
         return all(k in copy for k in obj)
-    if isinstance(obj, dict):
-        return all(k is j and obj[k] is copy[j] for k, j in zip(obj, copy, strict=False))
+    if isinstance(obj, (list, dict)):
+        if isinstance(obj, dict):
+            if any(map(_IS_NOT, obj, copy)):
+                return False
+            obj, copy = obj.values(), copy.values()
+        if not any(map(_IS_NOT, obj, copy)):
+            return True
+        from ._kept_slots import same_lines
+
+        return same_lines(obj, copy)
     return all(
         a is b or (a.__class__ in _NUMBERS and a.__class__ is b.__class__ and a == b)
         for a, b in zip(obj, copy, strict=False)
     )
 
 
-_SIGNATURES = {}
+# A helper can close over large objects that should die with the helper.
+_SIGNATURES = weakref.WeakKeyDictionary()
 
 
 def _bound(fn: Any, args: list[StackVal], kwargs: dict[str, StackVal]) -> inspect.BoundArguments:
-    hit = _SIGNATURES.get(id(fn))
-    if hit is None or hit[0] is not fn:
+    signature = _SIGNATURES.get(fn)
+    if signature is None:
         try:
-            hit = (fn, inspect.signature(fn, follow_wrapped=False))
+            signature = inspect.signature(fn, follow_wrapped=False)
         except (TypeError, ValueError) as e:
             raise CompilationError(
                 f"cannot bind keyword arguments for {fn!r}", code="wrong_argument"
             ) from e
-        _SIGNATURES[id(fn)] = hit
+        _SIGNATURES[fn] = signature
     try:
-        bound = hit[1].bind(*args, **kwargs)
+        bound = signature.bind(*args, **kwargs)
     except TypeError as e:
         from ._emit_errors import bind_error
 
-        raise bind_error(fn, kwargs, e) from e
+        raise bind_error((fn, signature), args, kwargs, e) from e
     bound.apply_defaults()
     return bound
 

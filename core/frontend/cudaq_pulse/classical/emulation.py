@@ -54,6 +54,7 @@ from . import (
     _NOT_READY,
     _RESERVED_KEYS,
     ClassicalFunction,
+    _handler_for,
     _handlers_for,
     _NotReadyError,
     wire,
@@ -154,7 +155,7 @@ class InProcess:
 
     def call(self, function: ClassicalFunction[..., Any], request: bytes) -> tuple[bytes, float]:
         """Deliver *request*; returns the answer bytes and the service's time in ns."""
-        handler = self._handlers.get(function.name) or self._handlers.get(function.base_name)
+        handler = _handler_for(function, self._handlers)
         if handler is None:
             return self._call(function, request, None)
         key = self._keys.get(function.name)
@@ -169,7 +170,7 @@ class InProcess:
     ) -> tuple[bytes, float]:
         """``call``, giving a handler that keeps state per path *history*,
         the calls the shot made before this one (``None``: its own state)."""
-        handler = self._stateful.get(function.name) or self._stateful.get(function.base_name)
+        handler = _handler_for(function, self._stateful)
         if handler is None:
             if history is None:
                 raise NotFoundError(f"no service for {function.name!r}")
@@ -231,14 +232,52 @@ def serve_udp(
     compiled name, else the hash of the name). Built-in functions that share
     a key, such as QEC decoders, are told apart by their payload: its length,
     then the numbers each one always sends (the decoder id, how many bits). A
-    request that none of them sends is answered BAD_REQUEST."""
+    request that none of them sends is answered BAD_REQUEST.
+
+    Example::
+
+        import math
+
+        import cudaq_pulse as pulse
+        from cudaq_pulse.classical import emulation
+
+
+        @pulse.classical(max_latency_ns=2000)
+        def decode(syndrome: pulse.Bits) -> bool:
+            return bool(syndrome[0])
+
+
+        @pulse.kernel
+        def correct(q):
+            m = readout(get_readout_line(q), square(500 * pulse.ns, 0.05))
+            if decode.submit([m]).result():
+                drive(get_drive_line(q), square(20 * pulse.ns, math.pi / 20))
+
+
+        qs = pulse.quantum_system("transmon_surface17")
+        lowered = correct.lower(qs.qudits[0])
+        # Not what the body answers, to show that the answers come from the server.
+        handlers = {"decode": lambda syndrome: not syndrome[0]}
+        thread, address, stop = emulation.serve_udp(lowered.classical, handlers)
+        channel = emulation.UdpChannel(address)
+        try:
+            run = emulation.emulate(lowered, shots_count=4, channel=channel, seed=1)
+        finally:
+            channel.close()
+            stop()
+        print(run.outcomes)  # [[0], [1], [1], [1]]
+        print([shot[0].answer for shot in run.calls])  # [1, 0, 0, 0]
+        print(thread.is_alive())  # False
+    """
     import socket
 
     by_key = _by_dispatch_key(functions, dispatch_keys or {})
     # Each function's handler, else its body.
     served: dict[str, Callable[..., Any]] = {}
     for fn in functions:
-        handler = handlers.get(fn.name) or handlers.get(fn.base_name) or fn.implementation
+        handler = _handler_for(fn, handlers)
+        if handler is None:
+            handler = fn.implementation
         if handler is None:
             raise NotFoundError(
                 f"classical function {fn.base_name!r} is external and has no handler; pass "
@@ -351,7 +390,37 @@ def device_call_text(lowered: Any) -> str:
     """CUDA-Q kernel text that makes a compiled program's calls as
     ``cc.device_call`` operations. Not available yet: export the program
     with ``export`` (or ``ScheduledKernel.export_to_emulator()``), whose manifest holds
-    each function's dispatch key, payload types and link."""
+    each function's dispatch key, payload types and link.
+
+    Example::
+
+        import math
+
+        import cudaq_pulse as pulse
+        from cudaq_pulse.classical import emulation
+
+
+        @pulse.classical(max_latency_ns=2000)
+        def decode(syndrome: pulse.Bits) -> bool:
+            return bool(syndrome[0])
+
+
+        @pulse.kernel
+        def correct(q):
+            m = readout(get_readout_line(q), square(500 * pulse.ns, 0.05))
+            if decode.submit([m]).result():
+                drive(get_drive_line(q), square(20 * pulse.ns, math.pi / 20))
+
+
+        qs = pulse.quantum_system("transmon_surface17")
+        lowered = correct.lower(qs.qudits[0])
+        try:
+            emulation.device_call_text(lowered)
+        except pulse.UnsupportedError as error:
+            print(error)
+        # exporting calls as CUDA-Q cc.device_call operations is not available yet; use
+        # ScheduledKernel.export_to_emulator(), whose manifest lists every call
+    """
     raise UnsupportedError(
         "exporting calls as CUDA-Q cc.device_call operations is not available yet; "
         "use ScheduledKernel.export_to_emulator(), whose manifest lists every call"
@@ -567,6 +636,36 @@ def emulate(
     A late answer to a ``latency_mode="blocking"`` call holds back the lines
     that wait for it: what follows on them, with later calls' ``submit_ns``
     and the shot's ``ends_ns``, moves as much later as the answer came.
+
+    Example::
+
+        import math
+
+        import cudaq_pulse as pulse
+        from cudaq_pulse.classical import emulation
+
+
+        @pulse.classical(max_latency_ns=2000)
+        def decode(syndrome: pulse.Bits) -> bool:
+            return bool(syndrome[0])
+
+
+        @pulse.kernel
+        def correct(q):
+            m = readout(get_readout_line(q), square(500 * pulse.ns, 0.05))
+            if decode.submit([m]).result():
+                drive(get_drive_line(q), square(20 * pulse.ns, math.pi / 20))
+
+
+        qs = pulse.quantum_system("transmon_surface17")
+        lowered = correct.lower(qs.qudits[0])
+        link = emulation.Transport(fixed_ns=800, jitter_ns=100)
+        run = emulation.emulate(
+            lowered, shots_count=200, transport=link, service_time="none", seed=1
+        )
+        print(run.late_fraction)  # 0.075
+        call = run.calls[0][0]
+        print(call.budget_ns, round(call.latency_ns), call.in_time)  # 2000.5 2168 False
     """
     # An error leaves with the caller's own lines.
     try:
@@ -698,7 +797,10 @@ def emulate(
                         traces.append(
                             CallTrace(callee, start, fn.nominal_latency_ns, budget, True, (), value)
                         )
-                        module = module.bind_call(index, [float(value)], *schedule_args, entries)
+                        values = [float(value)]
+                        if answered and (timeout >= 0 or fn.timeout_ns is not None):
+                            values.insert(0, 1.0)
+                        module = module.bind_call(index, values, *schedule_args, entries)
                         continue
                     request = wire.encode_request(fn, inputs, request_id, dispatch_key=keys[callee])
                     answer_bytes, service_ns = call_service(fn, request)

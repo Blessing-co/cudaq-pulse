@@ -78,8 +78,10 @@ _BRANCHES = (JUMP_IF_FALSE, JUMP_IF_TRUE, JUMP_IF_NONE, JUMP_IF_NOT_NONE, FOR_IT
 # the n values the loop carries as it was there (-1: none yet), the loop's n
 # results].
 # OpCodes
+# BEGIN GENERATED packed-schema
 _LEAVE_POINT = 47
 _LEAVE_VALUES = 48
+# END
 
 
 # ── What an arm does ─────────────────────────────────────────────────
@@ -898,18 +900,19 @@ class _Left:
         exit_idx: int,
         hoisted: bool = False,
         unbound: Any = None,
+        entered: Any = None,
     ) -> bool:
         rounds = vars(self.b).get("left_rounds")
         frame = rounds[-1] if rounds else None
         if frame is None or frame.loop is not loop:
-            return super()._roll(loop, prog, for_idx, exit_idx, hoisted, unbound)  # type: ignore[misc, no-any-return]
+            return super()._roll(loop, prog, for_idx, exit_idx, hoisted, unbound, entered)  # type: ignore[misc, no-any-return]
         builder = self.b
         frame.begin(self, unbound)
         if frame.watching:
             # The tracer's own next trace of the round: with a result that
             # is held elsewhere too given a value of its own, with channels
             # acquired before the loop, with names unbound.
-            return super()._roll(loop, prog, for_idx, exit_idx, hoisted, unbound)  # type: ignore[misc, no-any-return]
+            return super()._roll(loop, prog, for_idx, exit_idx, hoisted, unbound, entered)  # type: ignore[misc, no-any-return]
         frame.watching = True
         emit = builder.emit
         had = "emit" in vars(builder)
@@ -937,7 +940,7 @@ class _Left:
 
         builder.emit = watched
         try:
-            return super()._roll(loop, prog, for_idx, exit_idx, hoisted, unbound)  # type: ignore[misc, no-any-return]
+            return super()._roll(loop, prog, for_idx, exit_idx, hoisted, unbound, entered)  # type: ignore[misc, no-any-return]
         finally:
             frame.watching = False
             if vars(builder).get("emit") is watched:

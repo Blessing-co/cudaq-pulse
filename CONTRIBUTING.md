@@ -5,6 +5,9 @@ Everyone taking part in the project follows the
 ask questions and report bugs; report security vulnerabilities as described
 in [SECURITY.md](SECURITY.md), not in an issue.
 
+If CUDA-Q Pulse is useful to you, a star on
+[GitHub](https://github.com/NVIDIA/cudaq-pulse) helps others find it.
+
 ## Taking an issue
 
 Issues ready for outside contributors come in three tiers:
@@ -347,6 +350,23 @@ deleted if it is not worth keeping, or marked `@pytest.mark.quarantine`
 until then: a quarantined test still runs, and its failure is listed in the
 run's output and the job summary, but never fails the job.
 
+### Test your installation
+
+The tests live in this repository, not in the wheel. They import whichever
+`cudaq_pulse` is installed, so they check exactly what you installed:
+
+```bash
+git clone https://github.com/NVIDIA/cudaq-pulse.git
+cd cudaq-pulse
+pip install --group test        # pytest, hypothesis, lit (pip 25.1+)
+
+pytest tests -m "not gpu"       # any installation
+pytest tests                    # GPU installations: also runs the GPU suite
+```
+
+Selecting the GPU tests on an installation that cannot run them stops pytest
+immediately with the reason, instead of skipping them.
+
 ### Tests of an installed wheel
 
 `wheels.yml` runs the suite against each built wheel and again against the
@@ -513,15 +533,14 @@ one parsed from text is lowered to qop and cudm; a pass, a parse and the
 verification of a loaded module fail with their errors; and a child interpreter imports the package,
 compiles, lowers and exits.
 
-The Python suite runs under address and undefined behavior in a job of its
-own, `sanitizers (python sweep, advisory)`, on a push to `main` and on a
-manual run of the workflow (`gh workflow run sanitizers.yml --ref <branch>`),
-not on a pull request. It and the thread build are informational until the
-MLIR toolchain is built with the sanitizers too: a failure there fails
-neither the workflow's run nor a required check. The sweep leaves out the
-tests marked `slow` and stops after 40 minutes, as a failure. A test of a
-raw time or memory limit skips itself under a sanitizer runtime, which
-multiplies both (`skip_raw_limit` and `under_sanitizers` in
+The Python sweep under address and undefined behavior shares one instrumented
+build across eight advisory shards on a push to `main` or a manual run
+(`gh workflow run sanitizers.yml --ref <branch>`). The sweep and the thread
+build are informational until the MLIR toolchain is built with the sanitizers
+too. Each shard uses `--shard` to select its share of the tests outside the
+`gpu` and `slow` markers, runs them with two workers and fails after 90
+minutes. A test of a raw time or memory limit skips itself under a sanitizer
+runtime, which multiplies both (`skip_raw_limit` and `under_sanitizers` in
 `tests/_tools.py`; the child limits of `tests/_child.py` and the timings of
 `tests/_work.py` call it); the unsanitized jobs check those limits. For the
 Python suite, preload the runtimes into the uninstrumented interpreter;
@@ -875,6 +894,13 @@ pip install ./packaging/cudaq-pulse-tools .
 # or: uv build --wheel packaging/cudaq-pulse-tools && uv build --wheel
 ```
 
+From a clone, this builds the two wheels, `cudaq-pulse-tools` and
+`cudaq-pulse`, locally against the pinned, checksum-verified MLIR toolchain,
+which configuring downloads on supported platforms (or set `MLIR_DIR` to your
+own MLIR 22 build; see [The MLIR toolchain](#the-mlir-toolchain)). Nothing
+else is built from source. Each GitHub release carries the wheels and the
+source distribution.
+
 There are two distributions. `cudaq-pulse-tools`
 (`packaging/cudaq-pulse-tools`) holds the command-line tools, for now the
 `cudaq-pulse-opt` MLIR driver alone, a `py3-none` wheel per platform that
@@ -990,8 +1016,12 @@ after its release. [zizmor](https://docs.zizmor.sh/) audits the workflows
   progress, so only the newest commit of `main` builds wheels; a tag's run
   and a manual run are never cancelled by another run.
 - `gpu-tests.yml`: the GPU tests, called by `ci.yml` and `wheels.yml`.
-- `docs.yml`: Sphinx with warnings as errors; deploys `main` to GitHub Pages
-  once Pages takes its source from GitHub Actions, and warns until then.
+- `docs.yml`: builds Sphinx with warnings as errors and tests the browser Lab.
+  The combined site deploys from `main` on the first merge of Pulse Lab, at
+  08:37 UTC nightly, and on manual dispatch. Maintainers can select **Actions →
+  docs → Run workflow** and choose `main` to publish on demand. A dispatch on a
+  topic branch uploads a preview artifact. Pages must use GitHub Actions as
+  its source for deployment.
 - `property-nightly.yml`: the property tests (every test file that imports
   hypothesis) with random examples, the slow physics checks (`nightly`),
   the perf guard, and check-pulse at every test level on the platforms and
@@ -1010,14 +1040,14 @@ after its release. [zizmor](https://docs.zizmor.sh/) audits the workflows
 
 ### Which jobs a change runs
 
-`ci.yml`, `docs.yml` and `sanitizers.yml` each start with a `changes` job
+`ci.yml` and `sanitizers.yml` each start with a `changes` job
 that classes the change by the paths it touches (`tools/ci-changes.py`):
 
 | The change touches | Class | What runs |
 | --- | --- | --- |
 | `core/mlir`, `core/runtime`, `cmake/`, `packaging/`, `test/`, `.github/workflows` or `.github/actions`; an input of the native build in any directory (a C or C++ source or header, a CMake file, `tools/mlir-toolchain.lock.json`, `tools/fetch-mlir-toolchain.py`, `tests/runtime/fake_cudensitymat/`, `pyproject.toml`, `uv.lock`); or a path the tool does not name | native | every job |
 | anything else in `core/frontend`, `tests/`, `examples/`, `challenges/`, `benchmarks/`, `tools/`; `pyrightconfig.json`, `.pre-commit-config.yaml` | python | every job but `old-compilers` |
-| `docs/`, `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, the license and notice files | docs | lint, the docs build and `test-docs`, one job with the tests that read these files |
+| `docs/`, `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, the license and notice files | docs | lint and `test-docs`, one job with the tests that read these files |
 | only files no test reads (`CITATION.cff`, `CODE_OF_CONDUCT.md`, `SUPPORT.md`, issue templates) | none | lint |
 
 A change takes the widest class of its paths. A path the tool does not name
@@ -1043,11 +1073,10 @@ a job the change does not need ran, and when the classifier did not succeed
 or its answers are not each `true` or `false`. A job's `if:` in `ci.yml` and
 its line in the tool's plan say the same condition, and
 `tests/test_ci_changes.py` fails when they differ: a new job, or a changed
-condition, is written in both. Require `ci-ok` on `main`, with `docs (build)`
-and `sanitizers (address+undefined)`, whose skipped runs count as passed:
-unless its run is cancelled, each is skipped only when the classifier
-succeeded and answered that the change cannot reach it, and otherwise runs,
-with a first step that fails unless the classifier succeeded and answered.
+condition, is written in both. Require `ci-ok` on `main`. The
+`sanitizers (address+undefined)` job is skipped when the classifier succeeds
+and shows the change cannot reach it. Otherwise its first check after
+checkout requires a successful classifier answer.
 
 ### GPU CI
 
@@ -1114,6 +1143,14 @@ To run the wheels' GPU tests on a machine with an NVIDIA GPU, put the wheels
 in `wheelhouse/` and run `bash tools/ci/install-test.sh gpu-cu12` (or
 `gpu-cu13`, or `gpu` for both).
 
+## Changelog
+
+`CHANGELOG.md` follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+A pull request does not edit it; give the pull request a title that says
+what changes for users. The release owner writes each version's section once,
+at release time, from the pull requests merged since the last release
+([Releases](#releases)).
+
 ## Versioning and stability
 
 Versions follow [PEP 440](https://peps.python.org/pep-0440/) in the shape of
@@ -1148,7 +1185,7 @@ Versions have no local segment (`+g<commit>`), which package indexes reject.
 - **Deprecation.** Where it is practical, a name or behavior that is going
   away warns with `DeprecationWarning` for at least one minor release before
   it is removed. Every break and deprecation is listed under **Changed**,
-  **Deprecated** or **Removed** in `CHANGELOG.md`.
+  **Deprecated** or **Removed** in the changelog ([Changelog](#changelog)).
 - **Python versions.** CPython 3.12 and newer. A new CPython is supported
   from its first release, and dropping one happens only in a minor release.
 - **Post releases** (`X.Y.Z.postN`) fix packaging or metadata only, never
@@ -1233,21 +1270,32 @@ twine upload dist/cudaq_pulse-*.whl
 
 Add `--repository testpypi` for TestPyPI.
 
-1. Tag a release candidate, for example `v0.1.0rc1`. `wheels.yml` builds and
+1. Write the version's section of `CHANGELOG.md`. `python tools/release-notes.py
+   draft` lists the pull requests merged into `main` since the last release
+   tag (it needs `gh`), grouped by label, with bots left out; edit the
+   draft into entries and commit it under `## [0.1.0] - Unreleased`.
+2. Tag a release candidate, for example `v0.1.0rc1`. `wheels.yml` builds and
    tests the wheels and the sdist, publishes them as a GitHub pre-release and,
    with index publishing enabled, uploads the wheels to TestPyPI.
-2. Date the version's section in `CHANGELOG.md` (`## [0.1.0] - YYYY-MM-DD`)
-   and update `version` and `date-released` in `CITATION.cff` in a pull request to `main`. The next release's section,
-   `## [X.Y.Z] - Unreleased`, starts with the first change after the tag.
-3. Tag `v0.1.0` on `main`; with index publishing enabled, its wheels go to
+3. Date the version's section, `## [0.1.0] - YYYY-MM-DD`, add the pull
+   requests merged since the release candidate to it (`python
+   tools/release-notes.py draft --since v0.1.0rc1`: without `--since`, the
+   draft starts from the last final release), and update `version`
+   and `date-released` in `CITATION.cff` in a pull request to `main`. After
+   the tag, a pull request adds the next release's section,
+   `## [X.Y.Z] - Unreleased`.
+4. Tag `v0.1.0` on `main`; with index publishing enabled, its wheels go to
    PyPI.
 
 Release notes come from `CHANGELOG.md`, not from the commit history:
 `tools/release-notes.py` prints the section for the version, and a
-pre-release uses the section of the release it precedes. Add user-visible
-changes to the top section, the next release's `## [X.Y.Z] - Unreleased`,
-in the pull request that makes them. It is the only undated section, so
-everything in it reaches the release notes.
+pre-release uses the section of the release it precedes. The section is
+written once per release (step 1 above), not by each pull request; the top
+section, `## [X.Y.Z] - Unreleased`, is the only undated one, so everything in
+it reaches the release notes. GitHub refuses a release body over 125,000
+characters: `wheels.yml` passes `--github`, which prints a longer section as
+the number of entries under each heading and a link to the section at the
+release's tag.
 
 Before anything is released, the `release-meta` job checks the tag with
 `tools/release-meta.py`: it must name a version `X.Y.Z`, `X.Y.Z.postN` or

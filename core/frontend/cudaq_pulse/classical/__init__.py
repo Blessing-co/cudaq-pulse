@@ -832,14 +832,16 @@ class ClassicalFunction[**P, R]:
             ("min_latency_ns", min_latency_ns),
             ("nominal_latency_ns", nominal),
         ):
-            if not (isinstance(value, (int, float)) and math.isfinite(value) and value >= 0):
-                raise InvalidValueError(
-                    f"{name}: {label} must be a finite number >= 0, got {value!r}"
-                )
+            # A latency is a number of ns, so a bool is a type error, not 0 or 1.
+            message = f"{name}: {label} must be a finite number >= 0, got {value!r}"
+            if isinstance(value, bool) or not isinstance(value, numbers.Real):
+                raise InvalidTypeError(message)
+            if not (math.isfinite(value) and float(value) >= 0):
+                raise InvalidValueError(message)
         if not min_latency_ns <= nominal <= max_latency_ns:
             raise InvalidValueError(
-                f"{name}: latencies must satisfy min <= nominal <= max, got "
-                f"{min_latency_ns}, {nominal}, {max_latency_ns}"
+                f"{name}: the latencies must satisfy min_latency_ns ({min_latency_ns!r}) "
+                f"<= nominal_latency_ns ({nominal!r}) <= max_latency_ns ({max_latency_ns!r})"
             )
         self.min_latency_ns = float(min_latency_ns)
         self.nominal_latency_ns = float(nominal)
@@ -1293,6 +1295,14 @@ def _enter_slow(builder: Any, template: ClassicalFunction[..., Any], key: Any) -
     return version
 
 
+def _handler_for(
+    function: ClassicalFunction[..., Any], handlers: Mapping[str, Callable[..., Any]]
+) -> Callable[..., Any] | None:
+    """Prefer the compiled name even when its handler tests false."""
+    handler = handlers.get(function.name)
+    return handlers.get(function.base_name) if handler is None else handler
+
+
 # What answers each function of a program, by name: a handler given
 # for its name, else one given for its template's name (serving every
 # version), else its body.
@@ -1304,9 +1314,7 @@ def _handlers_for(
         f.name: f.implementation for f in functions if f.implementation is not None
     }
     for f in functions:
-        handler = None
-        if handlers:
-            handler = handlers.get(f.name) or handlers.get(f.base_name)
+        handler = _handler_for(f, handlers) if handlers else None
         if handler is not None:
             chosen[f.name] = handler
     if handlers and functions:
@@ -1498,6 +1506,7 @@ def _declare(fn: Callable[..., Any], options: dict[str, Any]) -> ClassicalFuncti
 
 
 def external[**Q, T](
+    *args: typing.Never,
     **options: Unpack[_Options],
 ) -> Callable[[Callable[Q, T]], ClassicalFunction[Q, T]]:
     """Declare a classical function served elsewhere: a declaration whose
@@ -1524,6 +1533,16 @@ def external[**Q, T](
     that calls it needs a handler for it.
     """
 
+    # Bare @external passes the function positionally. Never keeps that call
+    # invalid for type checkers while we explain the mistake at runtime.
+    if args:
+        if len(args) == 1 and not options and isinstance(args[0], types.FunctionType):
+            raise InvalidTypeError(
+                "@pulse.classical.external needs its options: write"
+                ' @pulse.classical.external(max_latency_ns=500, link="feedback")'
+                f" above {args[0].__name__}"
+            )
+        raise InvalidTypeError("@pulse.classical.external takes only keyword options")
     _check_options("@pulse.classical.external", options)
 
     def decorate(stub: Callable[Q, T]) -> ClassicalFunction[Q, T]:

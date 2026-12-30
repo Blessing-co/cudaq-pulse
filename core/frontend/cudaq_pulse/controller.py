@@ -557,6 +557,35 @@ def evaluate_expression(
     or leaf not of ``ExpressionTerm``'s form (a term with the wrong number of
     operands, say), and ``InvalidTypeError`` for a value that is neither an
     expression nor a number.
+
+    Example::
+
+        import cudaq_pulse as pulse
+        from cudaq_pulse import controller
+
+        @pulse.classical(max_latency_ns=200)
+        def idle_steps(bits: pulse.Bits) -> int:
+            return 3 + 2 * bits[0]
+
+        @pulse.kernel
+        def wait_for_answer(q):
+            d = get_drive_line(q)
+            m = readout(get_readout_line(q), square(400 * pulse.ns, 0.05))
+            n = idle_steps.submit([m]).result()
+            wait(d, n * 4)
+            drive(d, gaussian(32 * pulse.ns, 0.1, 8 * pulse.ns))
+
+        qs = pulse.quantum_system("transmon_surface17")
+        events = wait_for_answer.lower(qs.qudits[0]).export_to_controller()["events"]
+        answer = next(e["index"] for e in events if e["kind"] == "answer")
+        length = next(e["length"] for e in events if "length" in e)
+        for steps in (3, 5):
+            print(controller.evaluate_expression(length, answers={answer: [steps]}))
+
+    prints::
+
+        12
+        20
     """
     value: float | int | bool = _evaluate(expression, readouts or {}, answers or {})
     return value
@@ -1436,8 +1465,8 @@ def _ties_of(
             by: dict[int, list[int]] = {}
             for qudit, detector in detectors.items():
                 by.setdefault(detector, []).extend(by_handle.get(("readout", qudit), ()))
-            for numbers in by.values():
-                tie(numbers)
+            for handles in by.values():
+                tie(handles)
         for processor in controller.processors:
             ids = sorted(
                 {
@@ -1924,6 +1953,13 @@ def _check_at_export(
             raise _limit_error(lowered, violations)
 
 
+def _write_structured(lowered: ScheduledKernel) -> tuple[dict[str, Any], Any]:
+    """Write format /2 and report the first unknown tones to controller checks."""
+    from .classical.wire import _export as emulation
+
+    return _export_structured(lowered, None, emulation, lowered._role)
+
+
 def _export_structured(
     lowered: ScheduledKernel, sample_rate_ghz: float | None, emulation: Any, role: Any = None
 ) -> tuple[dict[str, Any], Any]:
@@ -2125,6 +2161,30 @@ def unroll(program: Mapping[str, Any]) -> dict[str, Any]:
     the ends of the range the two can list pi and the double nearest -pi
     for one phase); branches are
     numbered in the order they first appear.
+
+    Example::
+
+        import cudaq_pulse as pulse
+        from cudaq_pulse import controller
+
+        @pulse.kernel(unroll_threshold=0)
+        def three_rounds(q):
+            d = get_drive_line(q)
+            for _ in range(3):
+                drive(d, gaussian(32 * pulse.ns, 0.1, 8 * pulse.ns))
+                wait(d, 16 * pulse.ns)
+
+        qs = pulse.quantum_system("transmon_surface17")
+        program = three_rounds.lower(qs.qudits[0]).export_to_controller(version=2)
+        (loop,) = program["events"]
+        flat = controller.unroll(program)
+        print(loop["kind"], loop["trips"])
+        print(len(flat["events"]) == 3 * len(loop["body"]))
+
+    prints::
+
+        loop 3
+        True
     """
     what = 'unroll() takes an exported program (a mapping with a "format")'
     if not isinstance(program, Mapping):
@@ -4338,6 +4398,27 @@ def check(lowered: ScheduledKernel, limits: Controller | None = None) -> Sequenc
     A program split into programs its controller runs one after another
     (``ScheduledKernel.programs``) is each of them checked, each violation
     naming its program.
+
+    Example::
+
+        import cudaq_pulse as pulse
+        from cudaq_pulse import controller
+
+        @pulse.kernel
+        def two_drives(q):
+            d = get_drive_line(q)
+            drive(d, gaussian(32 * pulse.ns, 0.1, 8 * pulse.ns))
+            drive(d, gaussian(32 * pulse.ns, 0.2, 8 * pulse.ns))
+
+        qs = pulse.quantum_system("transmon_surface17")
+        lowered = two_drives.lower(qs.qudits[0])
+        print(controller.check(lowered))
+        print(controller.check(lowered, pulse.Controller(max_pulses=1)))
+
+    prints::
+
+        []
+        ["2 drives and readouts, a rolled loop's body counted once; the controller holds at most 1"]
     """
     try:
         machine = lowered.options.machine
@@ -4712,6 +4793,21 @@ def _flattened(
             weights.append((times, first and not any(item.get("iteration", ())), outer))
 
 
+def _holds_coupling_line(lowered: ScheduledKernel, system: ControlSystem) -> bool:
+    """Whether *lowered* may hold a coupling line, which the walk of its
+    check refuses and its own check then refuses by name: its module holds
+    one, whatever the controllers declare, or a controller of *system*
+    declares one (``coupling_pulses`` reads None of a module with a move
+    line)."""
+    if any(c.coupling_lines for c in system.controllers):
+        return True
+    try:
+        return lowered._module.coupling_pulses() is not None
+    except Exception:
+        # Its own walk raises what this one does.
+        return True
+
+
 def _compile_check(
     lowered: ScheduledKernel, limits: Controller | None, system: ControlSystem | None = None
 ) -> tuple[Sequence[str], bool]:
@@ -4739,6 +4835,16 @@ def _compile_check(
 
         clocks = _clocks.plan(limits, lowered.quantum_system.clock_ghz, machine.reference_clock_ghz)
     slots = lowered._role is not None and lowered._role.slots > 0
+    if (
+        system is not None
+        and slots
+        and not system._plays_everything
+        and not _holds_coupling_line(lowered, system)
+    ):
+        # Which controller plays a line depends on the qudits a call binds:
+        # each call is checked when it binds them (``_call_violations``). A
+        # walk here would play every iteration of every loop for nothing.
+        return [], False
     if system is None and not slots:
         assert limits is not None
         maybe: list[str] = []

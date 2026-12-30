@@ -249,33 +249,43 @@ leafCallback(Operation *waveform, const DriveTiming &timing, double clockGHz,
 }
 
 /// The complex envelope of `waveform` at `time` ns after it starts, before
-/// the carrier and the drive scale are applied. Sampled waveforms take
-/// constant parameters only.
+/// the carrier and the drive scale are applied; with `derivative`, its time
+/// derivative per cycle (pulse.derivative). Sampled waveforms take constant
+/// parameters only.
 static std::optional<std::complex<double>>
-envelopeAt(Value waveform, double time, double durationNs, double clockGHz) {
+envelopeAt(Value waveform, double time, double durationNs, double clockGHz,
+           bool derivative = false) {
   Operation *op = waveform.getDefiningOp();
   if (!op)
     return std::nullopt;
   auto binary = [&](Value lhs, Value rhs,
                     auto combine) -> std::optional<std::complex<double>> {
-    auto left = envelopeAt(lhs, time, durationNs, clockGHz);
-    auto right = envelopeAt(rhs, time, durationNs, clockGHz);
+    auto left = envelopeAt(lhs, time, durationNs, clockGHz, derivative);
+    auto right = envelopeAt(rhs, time, durationNs, clockGHz, derivative);
     if (!left || !right)
       return std::nullopt;
     return combine(*left, *right);
   };
+  // The derivative of a sum, difference, multiple or negation is that of
+  // its parts, as collectTerms takes it.
   if (auto add = dyn_cast<pulse::PulseAddOp>(op))
     return binary(add.getLhs(), add.getRhs(), std::plus<>());
   if (auto sub = dyn_cast<pulse::PulseSubOp>(op))
     return binary(sub.getLhs(), sub.getRhs(), std::minus<>());
-  if (auto mul = dyn_cast<pulse::PulseMulOp>(op))
+  if (auto mul = dyn_cast<pulse::PulseMulOp>(op)) {
+    // A product's derivative is not exact.
+    if (derivative)
+      return std::nullopt;
     return binary(mul.getLhs(), mul.getRhs(), std::multiplies<>());
+  }
   if (auto neg = dyn_cast<pulse::PulseNegOp>(op)) {
-    auto value = envelopeAt(neg.getPulse(), time, durationNs, clockGHz);
+    auto value =
+        envelopeAt(neg.getPulse(), time, durationNs, clockGHz, derivative);
     return value ? std::optional(-*value) : std::nullopt;
   }
   if (auto scaled = dyn_cast<pulse::PulseScaleOp>(op)) {
-    auto value = envelopeAt(scaled.getPulse(), time, durationNs, clockGHz);
+    auto value =
+        envelopeAt(scaled.getPulse(), time, durationNs, clockGHz, derivative);
     if (!value)
       return std::nullopt;
     if (auto parts = pulse::affineComplex(scaled.getScale())) {
@@ -290,17 +300,16 @@ envelopeAt(Value waveform, double time, double durationNs, double clockGHz) {
       return std::nullopt;
     return *factor * *value;
   }
+  if (auto taken = dyn_cast<pulse::PulseDerivativeOp>(op)) {
+    if (derivative)
+      return std::nullopt;
+    return envelopeAt(taken.getPulse(), time, durationNs, clockGHz, true);
+  }
+  // The derivative of a constant is 0.
+  if (derivative && isa<pulse::SquarePulseOp>(op))
+    return std::complex<double>(0.0, 0.0);
   // With no carrier, the X and Y callbacks are half the envelope's real and
   // imaginary parts. A derivative is read from its waveform's callback.
-  bool derivative = false;
-  if (auto taken = dyn_cast<pulse::PulseDerivativeOp>(op)) {
-    op = taken.getPulse().getDefiningOp();
-    if (!op || isa<pulse::PulseDerivativeOp>(op))
-      return std::nullopt;
-    if (isa<pulse::SquarePulseOp>(op))
-      return std::complex<double>(0.0, 0.0);
-    derivative = true;
-  }
   const DriveTiming local{0.0, durationNs, 0.0, 0.0};
   double parts[2];
   for (int32_t quadrature : {0, 1}) {
@@ -1427,15 +1436,18 @@ struct PulseToQOpPass
           << " is not supported by the simulator yet; only iq is";
       return signalPassFailure();
     }
+    const bool boundedClassical =
+        module->hasAttr("pulse.bounded_classical_window");
     Operation *unanswered = nullptr;
-    module.walk([&](Operation *op) {
-      if (op->getName().getStringRef() == "classical.wait" &&
-          !op->hasAttr("classical.answers")) {
-        unanswered = op;
-        return WalkResult::interrupt();
-      }
-      return WalkResult::advance();
-    });
+    if (!boundedClassical)
+      module.walk([&](Operation *op) {
+        if (op->getName().getStringRef() == "classical.wait" &&
+            !op->hasAttr("classical.answers")) {
+          unanswered = op;
+          return WalkResult::interrupt();
+        }
+        return WalkResult::advance();
+      });
     if (unanswered) {
       unanswered->emitError(
           "a program with classical calls evolves in intervals between their "
@@ -1526,6 +1538,15 @@ struct PulseToQOpPass
         driveOrder.push_back(occurrence.op);
       list.push_back(occurrence);
     };
+    if (boundedClassical)
+      walker.onSubmit = [&](const pulse::Occurrence &occurrence) {
+        if (!occurrence.op->hasAttr("classical.bound") &&
+            (!windowEnd || occurrence.startCycles / clockGHz < *windowEnd)) {
+          unanswered = occurrence.op;
+          return true;
+        }
+        return false;
+      };
     walker.onReadout = [&](const pulse::Occurrence &occurrence,
                            const pulse::MeasurementKey &key) {
       measurementEndNs[key] =
@@ -1540,6 +1561,14 @@ struct PulseToQOpPass
       module->setAttr(
           pulse::kWalkFailureAttr,
           b.getStringAttr(pulse::walkFailure(walker.error, walker.errorOp)));
+      return signalPassFailure();
+    }
+    if (unanswered) {
+      unanswered->emitError("a classical call inside the CPU window needs "
+                            "its answer bound");
+      module->setAttr(pulse::kInvalidValueAttr,
+                      b.getStringAttr("a classical call inside the CPU window "
+                                      "needs its answer bound"));
       return signalPassFailure();
     }
     // The pulses on coupling lines of this path, from the walk that reports
@@ -1723,10 +1752,6 @@ struct PulseToQOpPass
           continue;
         append(first, second, strength * 2.0 * M_PI * 1.0e-9);
       }
-      // Couplings that state their own operator, beside the exchange.
-      if (auto terms =
-              module->getAttrOfType<DenseF64ArrayAttr>("pulse.operator_terms"))
-        return appendOperatorTerms(module, terms, ops, allProducts);
       return success();
     };
     // An exchange coupling g (a^dagger b + a b^dagger) between qudits whose
@@ -1769,6 +1794,12 @@ struct PulseToQOpPass
     if (failed(appendInteractions("pulse.coupling_pairs",
                                   "pulse.coupling_strength_hz", exchange)))
       return signalPassFailure();
+
+    // Custom coupling operators are independent of the model's exchange.
+    if (auto terms =
+            module->getAttrOfType<DenseF64ArrayAttr>("pulse.operator_terms"))
+      if (failed(appendOperatorTerms(module, terms, ops, allProducts)))
+        return signalPassFailure();
 
     // The static terms of the quantum system, each between simulated
     // qudits. A zz term of rate zeta, E11 - E10 - E01 + E00 = zeta, is

@@ -5,6 +5,9 @@
 Everything by Use Case
 ======================
 
+.. meta::
+   :description: Every CUDA-Q Pulse tutorial, guide, reference page and example, grouped by use case: control electronics, calibration, feedback, QEC and simulation.
+
 This is the complete list for each of the seven use cases on
 :doc:`the landing page <index>`: tutorials, guide pages, reference pages
 and examples, in reading order.
@@ -49,7 +52,7 @@ follow a drifting device. Today "a device" is the simulated model: the
 tutorials calibrate the model of the built-in system, and on hardware the
 same kernels run through a backend.
 
-Read first: :doc:`targets/transmons/tutorials/coherence`.
+Read first: :doc:`tutorials/coherence`.
 
 - Tutorials: :doc:`targets/transmons/tutorials/adaptive_calibration` (track a drifting T1
   during the run); "Follow a recalibration" in

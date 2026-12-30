@@ -6,6 +6,9 @@
 Errors
 ======
 
+.. meta::
+   :description: API reference for CUDA-Q Pulse errors: PulseError and its subclasses for compilation, controller limits, backends and unknown quantum systems.
+
 Every error CUDA-Q Pulse raises on purpose derives from ``PulseError``, so
 ``except cudaq_pulse.PulseError`` catches them all. Each also has the
 built-in base of its kind of error, so ``except ValueError`` or ``except
@@ -18,7 +21,9 @@ is a ``ValueError``, ``NotFoundError`` and ``UnknownQuantumSystemError`` are
    :members: problems, location
 
 An error that finds several problems at once, such as
-``QuantumSystemDefinitionError``, lists each as a ``Problem`` in ``problems``:
+``QuantumSystemDefinitionError`` or a kernel's
+``CompilationError``,
+lists each as a ``Problem`` in ``problems``:
 
 .. autoclass:: cudaq_pulse.Problem
 

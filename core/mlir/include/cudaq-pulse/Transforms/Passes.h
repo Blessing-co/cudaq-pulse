@@ -45,6 +45,13 @@ void populateMergeWaitsPatterns(mlir::RewritePatternSet &patterns);
 void populateSimplifyControlFlowPatterns(mlir::RewritePatternSet &patterns);
 void populateVirtualZPatterns(mlir::RewritePatternSet &patterns);
 void populateFusionPatterns(mlir::RewritePatternSet &patterns);
+/// Replace in `patterns`, from its pattern `from` on, MLIR's
+/// RemoveDuplicateSuccessorInputUses, which compares every pair of a region
+/// branch op's inputs, with the same pattern behind a test of all inputs in
+/// one pass (transforms/Canonicalize.cpp): what it rewrites is unchanged.
+/// Only scf's ops take the pattern.
+void linearRegionBranchPatterns(mlir::RewritePatternSet &patterns,
+                                size_t from = 0);
 
 /// A pass that is one greedy rewrite of a function with its patterns.
 struct RewriteStage {
@@ -86,6 +93,9 @@ std::unique_ptr<mlir::Pass> createPulseHoistLoopInvariantsPass();
 /// schedule looks for none.
 bool resultWaitsNoted();
 void noteResultWaits();
+
+/// Longest program duration that scheduling counts, in program cycles.
+inline constexpr int64_t kScheduleCycleLimit = int64_t(1) << 60;
 
 /// asap and alap: every readout's outcome is usable `readoutLatency` cycles
 /// after the readout ends (on several controllers, the module's table).
@@ -201,8 +211,10 @@ namespace pulse {
 /// not thread-safe: call it once, before any pipeline is parsed.
 inline void registerPulsePasses() {
   mlir::registerPass(createPulseToQOpPass);
+#ifndef __EMSCRIPTEN__
   mlir::registerPass(qop::createQOpToCuDensityMatPass);
   mlir::registerPass(cudm::createCuDensityMatToLLVMPass);
+#endif
 
   mlir::registerPass(createPulseVerifyPass);
   for (const RewriteStage &stage : rewriteStages())

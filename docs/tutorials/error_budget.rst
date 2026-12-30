@@ -5,6 +5,9 @@
 Budgeting a Round's Errors from Coherence and Readout
 =====================================================
 
+.. meta::
+   :description: Budget a QEC round's errors before it runs: T1 relaxation, T2* dephasing, readout error and pulse time, per qubit and per round, checked by simulation.
+
 A round of error correction loses some of its qubits' state while they
 wait: an excited qubit relaxes at its T1, and a superposition dephases at
 its T2 star. Its readouts misreport some outcomes, and its pulses take time
@@ -582,7 +585,7 @@ so the kernel gives the idle error of the time it waits.
 Where to go next
 ----------------
 
-- :doc:`../targets/transmons/tutorials/coherence` measures T1, Ramsey
+- :doc:`coherence` measures T1, Ramsey
   fringes and an echo on a simulated qubit: the times this budget reads.
 - :doc:`../targets/transmons/tutorials/idle_replacement` fills a qudit's
   idle window with echo pulses during a neighbour's readout.
