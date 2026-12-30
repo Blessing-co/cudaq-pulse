@@ -15,10 +15,14 @@ interface JobRequest {
   points: unknown[];
   shots?: number;
   point_offset?: number;
-  options?: PopulationProjection & { shared_drive_lines?: OutputGroup[]; shared_readout_lines?: OutputGroup[] };
+  options?: PopulationProjection & {
+    max_duration_cycles?: number;
+    shared_drive_lines?: OutputGroup[];
+    shared_readout_lines?: OutputGroup[];
+  };
 }
 interface PointResponse {
-  schedule?: { motion_events?: unknown[] };
+  schedule?: { duration_cycles?: number; motion_events?: unknown[] };
   populations?: number[];
   metrics?: Record<string, unknown>;
   diagnostics?: Array<{ message: string }>;
@@ -32,14 +36,36 @@ interface JobResponse extends PointResponse {
 
 let engine: ReturnType<typeof openPulseRuntime> | undefined;
 
-async function execute(runtime: EmscriptenModule, request: JobRequest, base: string): Promise<JobResponse> {
+function callRuntime(runtime: EmscriptenModule, request: JobRequest): JobResponse {
   const address = runtime.ccall("pulse_engine_run_json", "number", ["string"], [JSON.stringify(request)]);
   if (!address) throw new Error("The Pulse runtime returned no result.");
-  let response: JobResponse;
   try {
-    response = JSON.parse(runtime.UTF8ToString(address));
+    return JSON.parse(runtime.UTF8ToString(address));
   } finally {
     runtime.ccall("pulse_engine_free_json", null, ["number"], [address]);
+  }
+}
+
+async function execute(runtime: EmscriptenModule, request: JobRequest, base: string): Promise<JobResponse> {
+  const maximum = request.options?.max_duration_cycles;
+  if (maximum !== undefined && (!Number.isSafeInteger(maximum) || maximum < 1)) {
+    throw new Error("max_duration_cycles must be a positive integer.");
+  }
+  const checkBeforeRun = maximum !== undefined && request.action === "run";
+  let response = callRuntime(runtime, checkBeforeRun ? { ...request, action: "compile" } : request);
+  if (maximum !== undefined && response.ok) {
+    const points = response.results ?? [response];
+    for (const [index, point] of points.entries()) {
+      const cycles = point.schedule?.duration_cycles;
+      if (typeof cycles !== "number" || !Number.isSafeInteger(cycles) || cycles < 0) {
+        throw new Error("The compiled program has no fixed duration to check against max_duration_cycles.");
+      }
+      if (cycles > maximum) {
+        const number = (request.point_offset ?? 0) + index + 1;
+        throw new Error(`Point ${number} takes ${cycles} cycles, more than max_duration_cycles=${maximum}.`);
+      }
+    }
+    if (checkBeforeRun) response = callRuntime(runtime, request);
   }
   // Older engines can schedule moves but do not guard their stationary
   // simulator. New engines report motion_events even when no move executes.
