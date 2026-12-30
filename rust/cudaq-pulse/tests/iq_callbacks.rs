@@ -436,8 +436,10 @@ fn history_aware_callback_keeps_iq_draws_with_identical_replies_distinct() {
         let [ClassicalAnswer::Number(value)] = reply.answers.as_slice() else {
             unreachable!("one numeric reply")
         };
-        let mut request =
-            submit_classical(&recall, &[ClassicalArgument::Numbers(&[value.clone()])])?;
+        let mut request = submit_classical(
+            &recall,
+            &[ClassicalArgument::Numbers(std::slice::from_ref(value))],
+        )?;
         wait_classical(&mut request, None)?;
         Ok(())
     }

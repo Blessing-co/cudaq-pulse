@@ -617,34 +617,6 @@ fn count_events(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn compact_named_output_places_do_not_change_coupling_members() {
-        let limits = serde_json::json!({
-            "drive_lines": [{"qudit": 0, "name": "named", "max_instructions": 1}],
-            "coupling_lines": [
-                {"qudits": [0], "max_instructions": 1},
-                {"qudits": [0, 2], "max_instructions": 5}
-            ]
-        });
-        let line = ControllerLine {
-            line: 1,
-            role: LineRole::Coupling,
-            qudits: vec![2, 0],
-            native_frequencies_hz: Vec::new(),
-            max_concurrent_tones: None,
-        };
-        let placements = [(0, 0)];
-        let limit = compact_line_limit(&line, "coupling", &limits, Some(&placements))
-            .unwrap()
-            .unwrap();
-        assert_eq!((limit.index, limit.limit), (1, 5));
-    }
-}
-
 fn refusal(reason: impl Into<String>) -> Error {
     Error::InvalidShotTiming(reason.into())
 }
@@ -979,5 +951,33 @@ impl CutSearch<'_> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_named_output_places_do_not_change_coupling_members() {
+        let limits = serde_json::json!({
+            "drive_lines": [{"qudit": 0, "name": "named", "max_instructions": 1}],
+            "coupling_lines": [
+                {"qudits": [0], "max_instructions": 1},
+                {"qudits": [0, 2], "max_instructions": 5}
+            ]
+        });
+        let line = ControllerLine {
+            line: 1,
+            role: LineRole::Coupling,
+            qudits: vec![2, 0],
+            native_frequencies_hz: Vec::new(),
+            max_concurrent_tones: None,
+        };
+        let placements = [(0, 0)];
+        let limit = compact_line_limit(&line, "coupling", &limits, Some(&placements))
+            .unwrap()
+            .unwrap();
+        assert_eq!((limit.index, limit.limit), (1, 5));
     }
 }

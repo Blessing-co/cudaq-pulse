@@ -770,7 +770,10 @@ fn stateful_simulation_callback_sees_only_its_measurement_branch()
         let [ClassicalAnswer::Number(value)] = reply.answers.as_slice() else {
             return Err(BuildError::InvalidInput("expected a numeric reply"));
         };
-        let mut call = submit_classical(recall, &[ClassicalArgument::Numbers(&[value.clone()])])?;
+        let mut call = submit_classical(
+            recall,
+            &[ClassicalArgument::Numbers(std::slice::from_ref(value))],
+        )?;
         wait_classical(&mut call, None)?;
         Ok(())
     }
