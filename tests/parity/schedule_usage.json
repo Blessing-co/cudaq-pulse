@@ -304,5 +304,648 @@
       }
     ],
     "violation_count": 2
+  },
+  "nested": {
+    "duration_cycles": 8000,
+    "clock_ghz": 2.0,
+    "exact": true,
+    "pulses": 1100,
+    "min_feedback_cycles": null,
+    "lanes": {
+      "drive": {
+        "peak": 2,
+        "most": null
+      },
+      "readout": {
+        "peak": 0,
+        "most": null
+      }
+    },
+    "lines": [
+      {
+        "line": 0,
+        "role": "drive",
+        "qudit": 0,
+        "controller": null,
+        "pulses": 100,
+        "busy_cycles": 1600,
+        "idle_cycles": 6400,
+        "tones": 1,
+        "waveform_samples": 16
+      },
+      {
+        "line": 1,
+        "role": "drive",
+        "qudit": 1,
+        "controller": null,
+        "pulses": 1000,
+        "busy_cycles": 8000,
+        "idle_cycles": 0,
+        "tones": 1,
+        "waveform_samples": 8
+      }
+    ],
+    "detectors": [],
+    "links": [],
+    "loops": [
+      {
+        "trips": 100,
+        "parent": null,
+        "start_cycles": 0,
+        "period_cycles": 80,
+        "line_period_cycles": [
+          80,
+          80
+        ],
+        "line_busy_cycles": [
+          16,
+          80
+        ],
+        "line_ends_round": [
+          false,
+          true
+        ]
+      },
+      {
+        "trips": 10,
+        "parent": 0,
+        "start_cycles": 0,
+        "period_cycles": 8,
+        "line_period_cycles": [
+          null,
+          8
+        ],
+        "line_busy_cycles": [
+          0,
+          8
+        ],
+        "line_ends_round": [
+          false,
+          true
+        ]
+      }
+    ],
+    "exceeded": [],
+    "violation_count": 0
+  },
+  "long_rounds": {
+    "duration_cycles": 8000000000000,
+    "clock_ghz": 2.0,
+    "exact": true,
+    "pulses": 2000000000000,
+    "min_feedback_cycles": null,
+    "lanes": {
+      "drive": {
+        "peak": 2,
+        "most": null
+      },
+      "readout": {
+        "peak": 0,
+        "most": null
+      }
+    },
+    "lines": [
+      {
+        "line": 0,
+        "role": "drive",
+        "qudit": 0,
+        "controller": null,
+        "pulses": 1000000000000,
+        "busy_cycles": 4000000000000,
+        "idle_cycles": 4000000000000,
+        "tones": 1,
+        "waveform_samples": 4
+      },
+      {
+        "line": 1,
+        "role": "drive",
+        "qudit": 1,
+        "controller": null,
+        "pulses": 1000000000000,
+        "busy_cycles": 8000000000000,
+        "idle_cycles": 0,
+        "tones": 1,
+        "waveform_samples": 8
+      }
+    ],
+    "detectors": [],
+    "links": [],
+    "loops": [
+      {
+        "trips": 1000000000000,
+        "parent": null,
+        "start_cycles": 0,
+        "period_cycles": 8,
+        "line_period_cycles": [
+          8,
+          8
+        ],
+        "line_busy_cycles": [
+          4,
+          8
+        ],
+        "line_ends_round": [
+          false,
+          true
+        ]
+      }
+    ],
+    "exceeded": [],
+    "violation_count": 0
+  },
+  "long_rounds_with_waits": {
+    "duration_cycles": 8000000000010,
+    "clock_ghz": 2.0,
+    "exact": true,
+    "pulses": 2000000000000,
+    "min_feedback_cycles": null,
+    "lanes": {
+      "drive": {
+        "peak": 2,
+        "most": null
+      },
+      "readout": {
+        "peak": 0,
+        "most": null
+      }
+    },
+    "lines": [
+      {
+        "line": 0,
+        "role": "drive",
+        "qudit": 0,
+        "controller": null,
+        "pulses": 1000000000000,
+        "busy_cycles": 4000000000000,
+        "idle_cycles": 4000000000010,
+        "tones": 1,
+        "waveform_samples": 4
+      },
+      {
+        "line": 1,
+        "role": "drive",
+        "qudit": 1,
+        "controller": null,
+        "pulses": 1000000000000,
+        "busy_cycles": 8000000000000,
+        "idle_cycles": 10,
+        "tones": 1,
+        "waveform_samples": 8
+      }
+    ],
+    "detectors": [],
+    "links": [],
+    "loops": [
+      {
+        "trips": 1000000000000,
+        "parent": null,
+        "start_cycles": 6,
+        "period_cycles": 8,
+        "line_period_cycles": [
+          8,
+          8
+        ],
+        "line_busy_cycles": [
+          4,
+          8
+        ],
+        "line_ends_round": [
+          false,
+          true
+        ]
+      }
+    ],
+    "exceeded": [],
+    "violation_count": 0
+  },
+  "feedback_rounds": {
+    "duration_cycles": 320,
+    "clock_ghz": 2.0,
+    "exact": true,
+    "pulses": 15,
+    "min_feedback_cycles": 0,
+    "lanes": {
+      "drive": {
+        "peak": 1,
+        "most": null
+      },
+      "readout": {
+        "peak": 1,
+        "most": null
+      }
+    },
+    "lines": [
+      {
+        "line": 1,
+        "role": "drive",
+        "qudit": 0,
+        "controller": 0,
+        "pulses": 5,
+        "busy_cycles": 120,
+        "idle_cycles": 200,
+        "tones": 1,
+        "waveform_samples": 24
+      },
+      {
+        "line": 0,
+        "role": "readout",
+        "qudit": 0,
+        "controller": 0,
+        "pulses": 5,
+        "busy_cycles": 200,
+        "idle_cycles": 120,
+        "tones": 1,
+        "waveform_samples": 40
+      },
+      {
+        "line": 2,
+        "role": "drive",
+        "qudit": 1,
+        "controller": 0,
+        "pulses": 5,
+        "busy_cycles": 120,
+        "idle_cycles": 200,
+        "tones": 1,
+        "waveform_samples": 24
+      }
+    ],
+    "detectors": [
+      {
+        "detector": 4,
+        "controller": 0,
+        "readouts": 5,
+        "busy_cycles": 200,
+        "held_cycles": 235
+      }
+    ],
+    "links": [],
+    "loops": [
+      {
+        "trips": 5,
+        "parent": null,
+        "start_cycles": 0,
+        "period_cycles": 64,
+        "line_period_cycles": [
+          64,
+          64,
+          64
+        ],
+        "line_busy_cycles": [
+          24,
+          40,
+          24
+        ],
+        "line_ends_round": [
+          true,
+          false,
+          true
+        ]
+      }
+    ],
+    "exceeded": [],
+    "violation_count": 0
+  },
+  "probe_with_readout": {
+    "duration_cycles": 80,
+    "clock_ghz": 2.0,
+    "exact": true,
+    "pulses": 2,
+    "min_feedback_cycles": null,
+    "lanes": {
+      "drive": {
+        "peak": 0,
+        "most": null
+      },
+      "readout": {
+        "peak": 1,
+        "most": null
+      }
+    },
+    "lines": [
+      {
+        "line": 0,
+        "role": "readout",
+        "qudit": 0,
+        "controller": 0,
+        "pulses": 2,
+        "busy_cycles": 80,
+        "idle_cycles": 0,
+        "tones": 1,
+        "waveform_samples": 80
+      }
+    ],
+    "detectors": [
+      {
+        "detector": 4,
+        "controller": 0,
+        "readouts": 1,
+        "busy_cycles": 32,
+        "held_cycles": 39
+      }
+    ],
+    "links": [],
+    "loops": [],
+    "exceeded": [],
+    "violation_count": 0
+  },
+  "short_rounds": {
+    "duration_cycles": 800,
+    "clock_ghz": 2.0,
+    "exact": true,
+    "pulses": 100,
+    "min_feedback_cycles": null,
+    "lanes": {
+      "drive": {
+        "peak": 1,
+        "most": null
+      },
+      "readout": {
+        "peak": 0,
+        "most": null
+      }
+    },
+    "lines": [
+      {
+        "line": 0,
+        "role": "drive",
+        "qudit": 0,
+        "controller": 0,
+        "pulses": 100,
+        "busy_cycles": 400,
+        "idle_cycles": 400,
+        "tones": 1,
+        "waveform_samples": 4
+      }
+    ],
+    "detectors": [],
+    "links": [],
+    "loops": [
+      {
+        "trips": 100,
+        "parent": null,
+        "start_cycles": 0,
+        "period_cycles": 8,
+        "line_period_cycles": [
+          8
+        ],
+        "line_busy_cycles": [
+          4
+        ],
+        "line_ends_round": [
+          true
+        ]
+      }
+    ],
+    "exceeded": [
+      {
+        "where": "controllers[0]",
+        "limit": "min_pulse_cycles",
+        "line": 0,
+        "count": 100,
+        "value": 4,
+        "bound": 8,
+        "unit": "cycles",
+        "cycle": 0
+      }
+    ],
+    "violation_count": 100
+  },
+  "pulse_length_check": {
+    "eager_violations": [
+      "line 0 (drive of qudit 0): the drive at 0 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 8 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 16 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 24 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 32 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 40 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 48 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 56 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 64 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 72 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 80 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 88 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 96 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 104 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 112 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 120 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 128 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 136 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 144 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 152 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 160 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 168 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 176 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 184 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 192 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 200 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 208 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 216 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 224 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 232 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 240 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 248 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 256 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 264 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 272 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 280 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 288 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 296 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 304 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 312 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 320 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 328 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 336 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 344 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 352 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 360 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 368 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 376 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 384 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 392 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 400 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 408 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 416 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 424 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 432 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 440 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 448 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 456 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 464 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 472 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 480 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 488 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 496 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 504 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 512 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 520 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 528 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 536 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 544 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 552 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 560 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 568 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 576 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 584 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 592 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 600 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 608 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 616 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 624 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 632 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 640 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 648 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 656 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 664 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 672 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 680 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 688 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 696 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 704 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 712 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 720 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 728 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 736 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 744 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 752 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 760 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 768 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 776 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 784 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "line 0 (drive of qudit 0): the drive at 792 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)"
+    ],
+    "boundary": {
+      "10000": {
+        "count": 10000,
+        "eager": true,
+        "first": "line 0 (drive of qudit 0): the drive at 0 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+        "middle": "line 0 (drive of qudit 0): the drive at 40000 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+        "last": "line 0 (drive of qudit 0): the drive at 79992 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)"
+      },
+      "10001": {
+        "count": 10001,
+        "eager": false,
+        "first": "line 0 (drive of qudit 0): the drive at 0 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+        "middle": "line 0 (drive of qudit 0): the drive at 40000 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+        "last": "line 0 (drive of qudit 0): the drive at 80000 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)"
+      }
+    },
+    "nested": {
+      "count": 4000000000000,
+      "first": "line 0 (drive of qudit 0): the drive at 0 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "middle": "line 0 (drive of qudit 0): the drive at 34000000000000 lasts 4 cycles; the controller plays none shorter than 8 (Controller.min_pulse_cycles)",
+      "last": "line 0 (drive of qudit 0): the drive at 67999999999980 lasts 16 cycles; the controller plays none longer than 12 (Controller.max_pulse_cycles)"
+    }
+  },
+  "variable_sliding": {
+    "duration_cycles": 416,
+    "clock_ghz": 2.0,
+    "exact": false,
+    "pulses": 3,
+    "min_feedback_cycles": null,
+    "lanes": {
+      "drive": {
+        "peak": null,
+        "most": null
+      },
+      "readout": {
+        "peak": null,
+        "most": null
+      }
+    },
+    "lines": [
+      {
+        "line": 0,
+        "role": "drive",
+        "qudit": 0,
+        "controller": null,
+        "pulses": 1,
+        "busy_cycles": 40,
+        "idle_cycles": 376,
+        "tones": 1,
+        "waveform_samples": 40
+      },
+      {
+        "line": 1,
+        "role": "drive",
+        "qudit": 1,
+        "controller": null,
+        "pulses": 2,
+        "busy_cycles": 416,
+        "idle_cycles": 0,
+        "tones": 1,
+        "waveform_samples": 416
+      }
+    ],
+    "detectors": [],
+    "links": [
+      {
+        "link": 0,
+        "controller": null,
+        "calls": 1,
+        "busy_cycles": 1,
+        "peak_slots": 1,
+        "slots": 64,
+        "min_slack_cycles": 0
+      }
+    ],
+    "loops": [],
+    "exceeded": [],
+    "violation_count": 0
+  },
+  "variable_tied": {
+    "duration_cycles": 448,
+    "clock_ghz": 2.0,
+    "exact": false,
+    "pulses": 3,
+    "min_feedback_cycles": null,
+    "lanes": {
+      "drive": {
+        "peak": 2,
+        "most": null
+      },
+      "readout": {
+        "peak": 0,
+        "most": null
+      }
+    },
+    "lines": [
+      {
+        "line": 0,
+        "role": "drive",
+        "qudit": 0,
+        "controller": null,
+        "pulses": 1,
+        "busy_cycles": 40,
+        "idle_cycles": 408,
+        "tones": 1,
+        "waveform_samples": 40
+      },
+      {
+        "line": 1,
+        "role": "drive",
+        "qudit": 1,
+        "controller": null,
+        "pulses": 2,
+        "busy_cycles": 416,
+        "idle_cycles": 32,
+        "tones": 1,
+        "waveform_samples": 416
+      }
+    ],
+    "detectors": [],
+    "links": [
+      {
+        "link": 0,
+        "controller": null,
+        "calls": 1,
+        "busy_cycles": 1,
+        "peak_slots": 1,
+        "slots": 64,
+        "min_slack_cycles": 299
+      }
+    ],
+    "loops": [],
+    "exceeded": [],
+    "violation_count": 0
   }
 }

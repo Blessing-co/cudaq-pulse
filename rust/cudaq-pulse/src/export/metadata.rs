@@ -39,12 +39,11 @@ pub(crate) fn qualify(options: &ExportOptions<'_>) -> Result<(), Error> {
         if let (Some(rate), Some(requested)) = (
             own["limits"]["sample_rate_ghz"].as_f64(),
             options.sample_rate_ghz,
-        ) {
-            if rate != requested {
-                return Err(Error::InvalidExport(
-                    "the requested sample rate differs from the controller's rate",
-                ));
-            }
+        ) && rate != requested
+        {
+            return Err(Error::InvalidExport(
+                "the requested sample rate differs from the controller's rate",
+            ));
         }
         for key in ["drive_lines", "readout_lines"] {
             if items(&own["limits"][key])

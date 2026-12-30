@@ -155,7 +155,7 @@ fn classical_iq_stop_identifies_each_wire_pair_and_binds_iq_results() {
 }
 
 #[test]
-fn abi_019_classical_stop_prefix_keeps_its_timeout_behavior() {
+fn classical_stop_prefix_keeps_its_timeout_behavior() {
     use cudaq_pulse_sys as sys;
 
     struct NativeModule(sys::cqp_module);
@@ -183,8 +183,9 @@ fn abi_019_classical_stop_prefix_keeps_its_timeout_behavior() {
     let module = NativeModule(module);
     let entry = [0, 1];
     let path = sys::cqp_span_i64 {
+        size: std::mem::size_of::<sys::cqp_span_i64>(),
         data: entry.as_ptr(),
-        size: entry.len(),
+        count: entry.len(),
     };
     // SAFETY: All fields have a valid zero value, including the empty spans.
     let mut stop: sys::cqp_classical_call_iq_stop = unsafe { std::mem::zeroed() };
@@ -197,7 +198,7 @@ fn abi_019_classical_stop_prefix_keeps_its_timeout_behavior() {
     assert!(stop.call.storage.data.is_null());
 
     stop.size = std::mem::size_of::<sys::cqp_classical_call_iq_stop>();
-    // SAFETY: This call supplies the complete ABI 0.20 record.
+    // SAFETY: This call supplies the complete record with the timing fields.
     let status = unsafe { sys::cqp_module_next_classical_call_iq(module.0, &path, 1, &mut stop) };
     assert_eq!(status, sys::CQP_OK);
     assert_eq!(

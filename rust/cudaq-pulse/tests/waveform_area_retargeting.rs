@@ -228,7 +228,7 @@ fn area_envelope_family_uses_the_selected_transition_tone() -> Result<(), Box<dy
     assert_eq!(fixture.retargeted_shapes.len(), shapes.len() * 2);
     for (shape, expected) in shapes
         .into_iter()
-        .zip(fixture.retargeted_shapes.chunks_exact(2))
+        .zip(fixture.retargeted_shapes.as_chunks::<2>().0)
     {
         let kernel = retarget_shape(&target, shape)?;
         let program = compile(&kernel, &CompileOptions::default())?.lower(&[])?;

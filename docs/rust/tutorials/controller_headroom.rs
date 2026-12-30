@@ -285,7 +285,7 @@ fn main() -> ExampleResult<()> {
     println!("{instructions} instructions of {instruction_limit}");
     let (drives, cycle) = drives_at_once(&export);
     assert!(drives > lanes);
-    println!("{drives} drives play at once from cycle {cycle}");
+    println!("{drives} drives overlap from cycle {cycle}");
     // [/docs:many_rounds]
 
     // [docs:duration]

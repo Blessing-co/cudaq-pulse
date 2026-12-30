@@ -65,6 +65,11 @@
       "gpu": false,
       "output": "10 levels: evolved\n20 levels: evolved\n40 levels: evolved\n80 levels: evolved"
     },
+    "cat_trajectories": {
+      "abridged": false,
+      "gpu": false,
+      "output": "16 trajectories, 20 levels"
+    },
     "cat_vector": {
       "abridged": false,
       "gpu": false,

@@ -5,8 +5,8 @@
 //!
 //! `Timeline::from_schedule` reads a concrete program in clock cycles.
 //! `Timeline::from_events` can also lay out an already expanded event table.
-//! Physical line roles and carriers come from schedule detail. Supply custom
-//! labels when a controller's names or multi-carrier line labels are needed.
+//! Scheduled programs supply physical line roles, carriers, and controller
+//! names. Use custom labels to override the displayed names.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -15,7 +15,7 @@ use std::{
     path::Path,
 };
 
-use crate::{DetailLine, Error, Event, EventKind, Scheduled};
+use crate::{Error, Event, EventKind, Scheduled};
 
 const TIME_LABEL: &str = "Time (clock cycles)";
 
@@ -33,6 +33,7 @@ pub enum TimelineLane {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TimelineRow {
     /// The source of the events on this row.
+    /// Each controller instance of a link shares the same lane ID.
     pub lane: TimelineLane,
     /// Visible text for the row.
     pub label: String,
@@ -92,6 +93,8 @@ pub enum TimelineError {
     UnscheduledEvent,
     /// An event has a negative duration or its end overflows.
     InvalidSpan,
+    /// A requested figure dimension is zero, negative, or non-finite.
+    InvalidFigureSize,
     /// The underlying schedule could not be read.
     Schedule(Error),
     /// The SVG could not be written.
@@ -110,6 +113,9 @@ impl fmt::Display for TimelineError {
             }
             Self::UnscheduledEvent => f.write_str("the program has an unscheduled event"),
             Self::InvalidSpan => f.write_str("the program has an invalid event span"),
+            Self::InvalidFigureSize => {
+                f.write_str("figure width and height must be positive finite numbers of inches")
+            }
             Self::Schedule(error) => error.fmt(f),
             Self::Io(error) => error.fmt(f),
         }
@@ -137,13 +143,14 @@ pub struct Timeline {
 impl Timeline {
     /// Lay out a list of concrete events using numbered line and link labels.
     pub fn from_events(events: &[Event]) -> Result<Self, TimelineError> {
-        Self::layout(events)
+        Self::layout(events, None, usize::MAX)
     }
 
     /// Lay out a concrete schedule with line roles and qudits.
     ///
     /// `max_events` bounds loop expansion, including loops without timed
     /// events. Retained calls require an already expanded schedule.
+    /// Each active instance of a per-controller link gets its own row.
     #[doc = include_str!("python_links/viz/Timeline/from_schedule.md")]
     pub fn from_schedule(schedule: &Scheduled, max_events: usize) -> Result<Self, TimelineError> {
         let retained = schedule.events(-1).map_err(TimelineError::Schedule)?;
@@ -157,29 +164,25 @@ impl Timeline {
         }
 
         // Only walk all occurrences after checking the retained schedule.
-        let mut timeline = if root
+        let concrete;
+        let events = if root
             .iter()
             .any(|event| matches!(event.kind, EventKind::Loop { .. }))
         {
             let limit = i64::try_from(max_events).unwrap_or(i64::MAX);
-            let concrete = schedule.events(limit).map_err(TimelineError::Schedule)?;
-            Self::from_events(concrete.root_events())?
+            concrete = schedule.events(limit).map_err(TimelineError::Schedule)?;
+            concrete.root_events()
         } else {
-            Self::from_events(root)?
+            root
         };
-        if !timeline.rows.is_empty() {
-            let detail = schedule.detail().map_err(TimelineError::Schedule)?;
-            for row in &mut timeline.rows {
-                row.label = row_label(row.lane, &detail.lines);
-            }
-        }
-        Ok(timeline)
+        Self::layout(events, Some(schedule), max_events)
     }
 
     /// Use the labels supplied by the caller for known line or link IDs.
     ///
-    /// This can add names or multiple carrier IDs where the event table
-    /// supplies only a numeric identifier.
+    /// This can name rows in a standalone event table or override the labels
+    /// taken from a compiled schedule. An override applies to every row
+    /// with that lane ID.
     pub fn with_labels(mut self, labels: &BTreeMap<TimelineLane, String>) -> Self {
         for row in &mut self.rows {
             if let Some(label) = labels.get(&row.lane) {
@@ -194,7 +197,8 @@ impl Timeline {
         &self.rows
     }
 
-    /// The marks, in the order supplied by the schedule.
+    /// The marks in layout order. Per-controller link marks follow the
+    /// order of the concrete classical call report.
     pub fn marks(&self) -> &[TimelineMark] {
         &self.marks
     }
@@ -205,10 +209,42 @@ impl Timeline {
         [-0.02 * end, 1.05 * end]
     }
 
-    fn layout(events: &[Event]) -> Result<Self, TimelineError> {
+    fn layout(
+        events: &[Event],
+        schedule: Option<&Scheduled>,
+        max_events: usize,
+    ) -> Result<Self, TimelineError> {
+        let per_controller: BTreeSet<_> = schedule
+            .into_iter()
+            .flat_map(|schedule| schedule.target().native_control().per_controller_links())
+            .collect();
         let mut lanes = BTreeSet::new();
         let mut marks = Vec::new();
         let mut last_end = None;
+        let mut span_count = 0;
+        let mut add_span = |key, kind: &str, start: i64, width: i64| {
+            if span_count == max_events {
+                return Err(TimelineError::ExpansionLimit { limit: max_events });
+            }
+            span_count += 1;
+            let end = start
+                .checked_add(width)
+                .filter(|_| width >= 0)
+                .ok_or(TimelineError::InvalidSpan)?;
+            last_end = Some(last_end.map_or(end, |last: i64| last.max(end)));
+            lanes.insert(key);
+
+            let (style, width) = match kind {
+                "drive" => (TimelineMarkKind::Drive, width),
+                "readout" | "probe" => (TimelineMarkKind::Readout, width),
+                "wait" if width > 0 => (TimelineMarkKind::Wait, width),
+                "submit" => (TimelineMarkKind::Submit, width.max(1)),
+                "answer" => (TimelineMarkKind::Answer, 0),
+                _ => return Ok(()),
+            };
+            marks.push((key, start, width, style));
+            Ok(())
+        };
         for event in events {
             let EventKind::Timed {
                 kind,
@@ -221,34 +257,66 @@ impl Timeline {
             };
             let start = event.start_cycles.ok_or(TimelineError::UnscheduledEvent)?;
             let width = duration_cycles.ok_or(TimelineError::UnscheduledEvent)?;
-            let end = start
-                .checked_add(width)
-                .filter(|_| width >= 0)
-                .ok_or(TimelineError::InvalidSpan)?;
-            last_end = Some(last_end.map_or(end, |last: i64| last.max(end)));
             let lane = match kind.as_str() {
+                "submit" | "answer" if per_controller.contains(line) => continue,
                 "submit" | "answer" => TimelineLane::Link(*line),
                 _ => TimelineLane::Line(*line),
             };
-            lanes.insert(lane);
-
-            let (style, width) = match kind.as_str() {
-                "drive" => (TimelineMarkKind::Drive, width),
-                "readout" | "probe" => (TimelineMarkKind::Readout, width),
-                "wait" if width > 0 => (TimelineMarkKind::Wait, width),
-                "submit" => (TimelineMarkKind::Submit, width.max(1)),
-                "answer" => (TimelineMarkKind::Answer, 0),
-                _ => continue,
-            };
-            marks.push((lane, start, width, style));
+            add_span((lane, None), kind, start, width)?;
+        }
+        if let Some(schedule) = schedule
+            && !per_controller.is_empty()
+        {
+            // Only the concrete report associates submits and takes with a controller.
+            for entry in schedule
+                .classical_report()
+                .map_err(TimelineError::Schedule)?
+            {
+                let call = entry.call;
+                if !per_controller.contains(&call.link) {
+                    continue;
+                }
+                let key = (TimelineLane::Link(call.link), call.controller);
+                let start = call.submit_cycles.ok_or(TimelineError::UnscheduledEvent)?;
+                let width = call
+                    .submit_duration_cycles
+                    .ok_or(TimelineError::UnscheduledEvent)?;
+                add_span(key, "submit", start, width)?;
+                if let Some(taken) = call.taken_cycles {
+                    add_span(key, "answer", taken, 0)?;
+                }
+            }
         }
 
+        let lines = match schedule {
+            Some(schedule) if !lanes.is_empty() => schedule
+                .timeline_line_labels()
+                .map_err(TimelineError::Schedule)?,
+            _ => Vec::new(),
+        };
         let row_by_lane: BTreeMap<_, _> = lanes.iter().copied().zip(0..).collect();
         let rows = lanes
             .into_iter()
-            .map(|lane| TimelineRow {
+            .map(|(lane, controller)| TimelineRow {
                 lane,
-                label: row_label(lane, &[]),
+                label: match lane {
+                    TimelineLane::Line(index) => usize::try_from(index)
+                        .ok()
+                        .and_then(|index| lines.get(index))
+                        .cloned()
+                        .unwrap_or_else(|| format!("line {index}")),
+                    TimelineLane::Link(index) => {
+                        let name = schedule.and_then(|schedule| schedule.link_names().get(&index));
+                        let mut label = match name {
+                            Some(name) => format!("link {name}"),
+                            None => format!("link {index}"),
+                        };
+                        if let Some(controller) = controller {
+                            write!(label, "@{controller}").unwrap();
+                        }
+                        label
+                    }
+                },
             })
             .collect();
         let marks = marks
@@ -269,11 +337,27 @@ impl Timeline {
 
     /// Render the layout as a standalone SVG with a title and cycle axis.
     pub fn to_svg(&self, title: &str) -> String {
+        self.render_svg(title, None)
+    }
+
+    /// Render a standalone SVG with the given width and height in inches.
+    ///
+    /// Both dimensions must be positive and finite. The SVG view box scales
+    /// to fit the requested figure size.
+    pub fn to_svg_with_size(&self, title: &str, size: [f64; 2]) -> Result<String, TimelineError> {
+        check_figure_size(size)?;
+        Ok(self.render_svg(title, Some(size)))
+    }
+
+    fn render_svg(&self, title: &str, size: Option<[f64; 2]>) -> String {
         let plot = SvgPlot::new(self);
         let title = xml_text(title);
         let height = plot.bottom + 62;
+        let size = size
+            .map(|[width, height]| format!(r#" width="{width}in" height="{height}in""#))
+            .unwrap_or_default();
         let mut svg = format!(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 {height}" role="img" aria-labelledby="title">
+            r#"<svg xmlns="http://www.w3.org/2000/svg"{size} viewBox="0 0 960 {height}" role="img" aria-labelledby="title">
 <title id="title">{title}</title>
 "#
         );
@@ -311,20 +395,59 @@ impl Timeline {
         svg
     }
 
-    /// Write SVG text to the named file.
+    /// Write SVG text to the named file. The parent folder must already exist.
     pub fn save_schedule(&self, path: impl AsRef<Path>, title: &str) -> Result<(), TimelineError> {
-        fs::write(path, self.to_svg(title)).map_err(TimelineError::Io)
+        self.save_svg(path.as_ref(), title, None)
+    }
+
+    /// Write SVG text with the given figure size in inches to the named file.
+    /// The parent folder must already exist.
+    #[doc = include_str!("python_links/viz/Timeline/save_schedule_with_size.md")]
+    pub fn save_schedule_with_size(
+        &self,
+        path: impl AsRef<Path>,
+        title: &str,
+        size: [f64; 2],
+    ) -> Result<(), TimelineError> {
+        check_figure_size(size)?;
+        self.save_svg(path.as_ref(), title, Some(size))
+    }
+
+    fn save_svg(
+        &self,
+        path: &Path,
+        title: &str,
+        size: Option<[f64; 2]>,
+    ) -> Result<(), TimelineError> {
+        check_schedule_parent(path)?;
+        fs::write(path, self.render_svg(title, size)).map_err(TimelineError::Io)
     }
 }
 
-fn row_label(lane: TimelineLane, lines: &[DetailLine]) -> String {
-    match lane {
-        TimelineLane::Line(line) => usize::try_from(line)
-            .ok()
-            .and_then(|index| lines.get(index))
-            .and_then(|line| line.qudit.map(|qudit| format!("{} q{qudit}", line.role)))
-            .unwrap_or_else(|| format!("line {line}")),
-        TimelineLane::Link(link) => format!("link {link}"),
+fn check_figure_size(size: [f64; 2]) -> Result<(), TimelineError> {
+    if size.iter().any(|value| !value.is_finite() || *value <= 0.0) {
+        return Err(TimelineError::InvalidFigureSize);
+    }
+    Ok(())
+}
+
+fn check_schedule_parent(path: &Path) -> Result<(), TimelineError> {
+    let Some(folder) = path
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+    else {
+        return Ok(());
+    };
+    match fs::metadata(folder) {
+        // For an existing file parent, let the write return the native error.
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Err(TimelineError::Io(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("save_schedule(): folder {folder:?} does not exist; create it first"),
+            )))
+        }
+        Err(error) => Err(TimelineError::Io(error)),
     }
 }
 

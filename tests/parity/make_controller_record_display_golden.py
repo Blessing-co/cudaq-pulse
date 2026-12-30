@@ -60,10 +60,13 @@ def cases():
     }
 
 
+def display_fixture():
+    return {name: str(value) for name, value in cases().items()}
+
+
 def main():
-    rendered = {name: str(value) for name, value in cases().items()}
     Path(__file__).with_name("controller_record_display.json").write_text(
-        json.dumps(rendered, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+        json.dumps(display_fixture(), indent=2, sort_keys=True, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
 

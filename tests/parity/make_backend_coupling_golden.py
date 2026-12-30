@@ -17,6 +17,7 @@ from cudaq_pulse._target import export
 from tests import test_load_coupling_definitions as cz
 
 ROOT = Path(__file__).resolve().parents[2]
+GOLDEN = ROOT / "docs/rust/targets/writing_backends_coupling.json"
 
 
 class FluxBackend:
@@ -24,7 +25,7 @@ class FluxBackend:
     coupling_lines = True
 
 
-def run():
+def fixture():
     page = ROOT / "docs/user_guide/writing_backends.rst"
     blocks = runpy.run_path(str(ROOT / "tests/test_tutorials.py"))["code_blocks"]
     source = next(code for _, code, _ in blocks(page) if "def flux_cz" in code)
@@ -36,16 +37,13 @@ def run():
     with contextlib.redirect_stdout(io.StringIO()) as captured:
         exec(compile(source, str(page), "exec", dont_inherit=True), scope)
     pulses, events = (ast.literal_eval(line) for line in captured.getvalue().splitlines())
-    fixture = {
+    return {
         "pulses": pulses,
         "events": events,
         "rest": scope["rest"],
         "target": export(base, base.control_system),
     }
-    (ROOT / "docs/rust/targets/writing_backends_coupling.json").write_text(
-        json.dumps(fixture, separators=(",", ":"), sort_keys=True) + "\n",
-    )
 
 
 if __name__ == "__main__":
-    run()
+    GOLDEN.write_text(json.dumps(fixture(), separators=(",", ":"), sort_keys=True) + "\n")

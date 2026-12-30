@@ -15,6 +15,10 @@
 #include <map>
 #include <string>
 
+namespace mlir::scf {
+class ForOp;
+} // namespace mlir::scf
+
 namespace pulse {
 
 /// On a tone's allocation (`pulse.get_drive_line`, `pulse.get_readout_line`
@@ -23,6 +27,18 @@ namespace pulse {
 /// starts. pulse-program-window writes it as a `pulse.set_frequency` and a
 /// `pulse.set_phase` at the window's start, then removes the attribute.
 inline constexpr llvm::StringLiteral kWindowToneAttr = "pulse.window_tone";
+
+/// Add a value to a loop's carried state. The body yields the new argument
+/// unchanged, and the returned loop has its corresponding result last.
+mlir::scf::ForOp carryLoopValue(mlir::scf::ForOp loop, mlir::Value value);
+
+/// Write the first round of a fixed, top-level scheduled loop before the loop
+/// that keeps its remaining rounds. Preserve the authored locations, starts,
+/// induction values, and readout iterations. Return the remaining loop. If
+/// the split cannot be made, set `error` and return an empty loop without
+/// modifying the function.
+mlir::scf::ForOp peelScheduledFirstRound(mlir::scf::ForOp loop,
+                                         std::string &error);
 
 /// The window [start, end) of the scheduled function `main`, in place: the
 /// operations that start in it, moved `start` cycles earlier, every other

@@ -4,13 +4,16 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use cudaq_pulse::{
-    ClassicalFunction, ClassicalType, IrLevel,
+    Argument, BuildResult, ClassicalFunction, ClassicalType, CompileOptions, IrLevel, Param,
     classical::emulation::{
         CallTrace, EmulationResult, InProcess, LinkSelector, Transport, UdpChannel,
     },
+    compile,
     controller::LinkUsage,
-    export::{ControllerCall, EventKind},
+    export::{ClassicalReportEntry, ControllerCall, EventKind},
+    kernel,
     simulation::ClassicalHandler,
+    system::QuantumSystem,
 };
 use serde_json::{Value, json};
 
@@ -19,6 +22,70 @@ fn golden() -> Value {
         "../../../tests/parity/export_emulation_display.json"
     ))
     .unwrap()
+}
+
+#[test]
+fn shaped_call_traces_display_like_python() {
+    use cudaq_pulse::wire::Value as WireValue;
+
+    let mut decode = ClassicalFunction::new("decode", 3.0);
+    decode.results = vec![ClassicalType::I64];
+    let late = CallTrace {
+        function: "decode".into(),
+        submit_ns: -0.0,
+        latency_ns: 4.0,
+        budget_ns: 3.0,
+        in_time: false,
+        inputs: Vec::new(),
+        answer: Vec::new(),
+        waited: true,
+    };
+    let late_answer = CallTrace {
+        answer: vec![WireValue::I64(vec![7])],
+        ..late.clone()
+    };
+    let mut compound = ClassicalFunction::new("decode__7", 3.0);
+    compound.args = vec![
+        ClassicalType::I64,
+        ClassicalType::I32Array(1),
+        ClassicalType::Bits(2),
+        ClassicalType::Iq(2),
+        ClassicalType::F32,
+    ];
+    compound.results = vec![ClassicalType::F64Array(1), ClassicalType::F64];
+    let ready = CallTrace {
+        function: compound.name.clone(),
+        submit_ns: 6.0,
+        latency_ns: 1.0,
+        in_time: true,
+        inputs: vec![
+            WireValue::I64(vec![3]),
+            WireValue::I32(vec![-7]),
+            WireValue::U8(vec![1, 0]),
+            WireValue::F32(vec![-0.0, -2.0, 0.0, 3.5]),
+            WireValue::F32(vec![0.125]),
+        ],
+        answer: vec![WireValue::F64(vec![1e-5]), WireValue::F64(vec![-0.0])],
+        ..late.clone()
+    };
+    let expected = golden();
+    for (case, trace, signature) in [
+        ("no answer", &late, &decode),
+        ("late scalar answer", &late_answer, &decode),
+        ("compound answer", &ready, &compound),
+    ] {
+        assert_eq!(
+            trace.display_with_signature(signature).unwrap().to_string(),
+            expected["call traces"][case],
+            "{case}",
+        );
+    }
+
+    compound.args[1] = ClassicalType::I32Array(2);
+    assert!(matches!(
+        ready.display_with_signature(&compound),
+        Err(cudaq_pulse::Error::InvalidWireInput(_))
+    ));
 }
 
 #[test]
@@ -40,7 +107,53 @@ fn exported_classical_call_timing_matches_python() {
             row["deadline_slack_cycles"],
             "{name}"
         );
+        let mut call = call;
+        call.function = row["call"]["compiled_name"].as_str().unwrap().to_owned();
+        let entry = ClassicalReportEntry {
+            call,
+            dispatch_key: u32::try_from(row["call"]["dispatch_key"].as_u64().unwrap()).unwrap(),
+        };
+        assert_eq!(
+            entry.to_string(),
+            row["display"].as_str().unwrap(),
+            "{name}"
+        );
     }
+}
+
+#[test]
+fn scheduled_kernel_display_matches_python() -> Result<(), Box<dyn std::error::Error>> {
+    #[kernel]
+    fn fixed() -> BuildResult<()> {
+        let q = qudit(0)?;
+        let mut line = drive_line(&q)?;
+        drive(&mut line, square(40, 0.125)?)
+    }
+
+    #[kernel]
+    fn variable() -> BuildResult<()> {
+        let q = qudit(0)?;
+        let mut line = drive_line(&q)?;
+        let amplitude = Param::<f64>::new(0, "amplitude");
+        drive(&mut line, square(40, &amplitude)?)
+    }
+
+    let target = QuantumSystem::from_spec("transmon_surface17")?.target()?;
+    let options = CompileOptions::default();
+    let fixed = compile(&fixed(&target)?, &options)?.lower(&[])?;
+    let bound = compile(&variable(&target)?, &options)?.lower(&[Argument::Float(0.125)])?;
+    let expected = golden();
+    for (name, actual) in [
+        ("fixed", fixed.to_string()),
+        ("bound", bound.to_string()),
+        ("generic", bound.generic().to_string()),
+    ] {
+        assert_eq!(
+            actual,
+            expected["scheduled kernels"][name].as_str().unwrap()
+        );
+    }
+    Ok(())
 }
 
 #[test]

@@ -44,7 +44,7 @@ pub struct IqTransitionRelaxation<'a> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum Changes {
+enum Changes {
     None,
     One((i64, usize)),
     Cascade(Arc<[(i64, usize)]>),

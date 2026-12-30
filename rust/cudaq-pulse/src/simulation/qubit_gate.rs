@@ -5,7 +5,7 @@ use std::f64::consts::FRAC_1_SQRT_2;
 
 use super::{
     BranchCoverage, Complex64, DensityResult, MAX_PROGRAM_DIMENSION, SimOptions, SimulationBackend,
-    ensemble::dimensions, simulate,
+    ensemble::{dimensions, simulate_with_grid},
 };
 use crate::{Error, Scheduled};
 
@@ -36,7 +36,7 @@ pub(super) fn simulate_gate_state(
     options: &SimOptions<'_>,
     initial: &[Complex64],
 ) -> Result<DensityResult, Error> {
-    Ok(simulate(
+    Ok(simulate_with_grid(
         program,
         &SimOptions {
             program: super::CpuProgramOptions {
@@ -46,8 +46,10 @@ pub(super) fn simulate_gate_state(
             initial_state_vector: Some(initial),
             branches: BranchCoverage::All,
             shots_count: None,
+            accuracy: None,
             ..*options
         },
+        false,
     )?
     .density)
 }

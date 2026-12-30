@@ -7,6 +7,7 @@
 #include "Errors.h"
 #include "cudaq-pulse/Dialect/Pulse/CouplingLineType.h"
 
+#include "cudaq-pulse/Analysis/DiagnosticCode.h"
 #include "cudaq-pulse/Analysis/Variant.h"
 #include "llvm/Support/raw_ostream.h"
 #include "mlir/IR/Diagnostics.h"
@@ -24,8 +25,9 @@ public:
   explicit DiagnosticCollector(mlir::MLIRContext *ctx)
       : owner_(std::this_thread::get_id()),
         handler_(ctx, [this](mlir::Diagnostic &diagnostic) {
-          // Modules from specialize() share a context; another thread's
-          // pipeline may be running on it too.
+          // MLIR's parallel pass handlers replay their worker diagnostics on
+          // the selecting thread. Other threads may run independent pipelines
+          // on this context and keep their own diagnostics.
           if (diagnostic.getSeverity() != mlir::DiagnosticSeverity::Error ||
               std::this_thread::get_id() != owner_)
             return mlir::failure();
@@ -33,9 +35,25 @@ public:
           // An op numbered for idle replacement reads as one with no
           // location, as the same op compiled without the rule does.
           mlir::Location where = diagnostic.getLocation();
-          if (auto site = mlir::dyn_cast<mlir::FileLineColLoc>(where);
-              site && site.getFilename().getValue() == "pulse.site")
-            where = mlir::UnknownLoc::get(where.getContext());
+          int64_t word = -1;
+          if (auto site = mlir::dyn_cast<mlir::FileLineColLoc>(where)) {
+            const auto name = site.getFilename().getValue();
+            if (name == kPackedTimingOrigin) {
+              word = static_cast<int64_t>(
+                  (static_cast<uint64_t>(site.getLine()) << 32) |
+                  site.getColumn());
+              where = mlir::UnknownLoc::get(where.getContext());
+            } else if (name == "pulse.site") {
+              where = mlir::UnknownLoc::get(where.getContext());
+            }
+          }
+          // A coded refusal and its location come from the same diagnostic,
+          // even when an earlier uncoded failure has an authored location.
+          if (failure_ == PassFailure::Other) {
+            failure_ = failureCode(diagnostic);
+            if (failure_ != PassFailure::Other || packedTimingWord_ < 0)
+              packedTimingWord_ = word;
+          }
           os << "\n  " << where << ": " << diagnostic;
           for (mlir::Diagnostic &note : diagnostic.getNotes())
             os << "\n    note: " << note;
@@ -53,11 +71,15 @@ public:
     case pulse::Refusal::NotSimulated:
       throw Unsupported(pulse::kNoOperatorProgram);
     }
+    if (failure_ != PassFailure::Other || packedTimingWord_ >= 0)
+      throw PassError(what + messages_, failure_, packedTimingWord_);
     throw std::runtime_error(what + messages_);
   }
 
 private:
   std::string messages_;
+  PassFailure failure_ = PassFailure::Other;
+  int64_t packedTimingWord_ = -1;
   std::thread::id owner_;
   mlir::ScopedDiagnosticHandler handler_;
 };

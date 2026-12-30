@@ -247,6 +247,20 @@ fn kernel_returns_follow_authored_readouts_with_out_of_order_measurements() -> B
 }
 
 #[test]
+fn returning_recorded_loop_refuses_an_overflowing_trip_count() {
+    let mut builder = KernelBuilder::new(2.0).unwrap();
+    let result = builder.repeat_named_measurement(i64::MIN, i64::MAX, 1, "", |_| {
+        panic!("the loop body ran before validating its trip count")
+    });
+    assert!(matches!(
+        result,
+        Err(pulse::BuildError::LimitExceeded(
+            "a pulse loop may have at most i64::MAX trips"
+        ))
+    ));
+}
+
+#[test]
 fn a_recorded_loop_readout_cannot_escape_in_a_kernel_return() {
     #[pulse::kernel]
     fn nested_readout() -> BuildResult<pulse::Measurement> {
@@ -1088,12 +1102,19 @@ fn explicit_specialization_warning_matches_python_text_and_reports_its_rust_loca
         &format!("at line {python_line},"),
         &format!("at line {expected_line},"),
     );
-    assert_eq!(warning.to_string(), expected_text);
     assert!(recorded.unit_warnings().is_empty());
     let with_units = warned_amplitude(&target, -0.25, true)?;
     assert_eq!(with_units.packed_words(), recorded.packed_words());
     assert_eq!(with_units.warnings(), recorded.warnings());
     assert_eq!(with_units.unit_warnings().len(), 1);
+    let warnings: [&dyn pulse::PulseWarning; 2] =
+        [&with_units.warnings()[0], &with_units.unit_warnings()[0]];
+    assert_eq!(warnings[0].to_string(), expected_text);
+    assert!(
+        warnings[1]
+            .to_string()
+            .starts_with("square(): duration 40 has no units")
+    );
     let compiled = pulse::compile(&recorded, &pulse::CompileOptions::default()).unwrap();
     assert_eq!(compiled.warnings(), recorded.warnings());
     assert!(compiled.parameters().is_empty());
@@ -1751,6 +1772,127 @@ fn loop_exit_and_saved_condition_records_match_python() -> BuildResult<()> {
     Ok(())
 }
 
+fn tracer_diagnostics_oracle() -> serde_json::Value {
+    serde_json::from_str(include_str!(
+        "../../../tests/parity/fixtures/kernel_tracer_diagnostics.json"
+    ))
+    .unwrap()
+}
+
+#[pulse::kernel]
+fn crossed_line_slots() -> BuildResult<()> {
+    let mut lines = [drive_line(&qudit(0)?)?, drive_line(&qudit(1)?)?];
+    let mut slots = [0, 1];
+    for _ in 0..3 {
+        drive(&mut lines[slots[0]], square(20, 0.125)?)?;
+        wait(&mut lines[slots[0]], 12)?;
+        let [first, second] = &mut lines;
+        sync(first, second)?;
+        slots[0] = slots[1];
+    }
+    drive(&mut lines[slots[0]], square(28, 0.25)?)
+}
+
+#[test]
+fn crossed_line_slots_preserve_python_channels_and_durations()
+-> Result<(), Box<dyn std::error::Error>> {
+    let target = surface_target();
+    let kernel = crossed_line_slots(&target)?;
+    let options = pulse::CompileOptions {
+        schedule: pulse::Schedule::Asap,
+        ..Default::default()
+    };
+    let scheduled = pulse::compile(&kernel, &options)?.lower(&[])?;
+    let expected: Vec<(i64, i64)> =
+        serde_json::from_value(tracer_diagnostics_oracle()["crossed_line_slots"].clone())?;
+    let mut observed: Vec<_> = scheduled
+        .detail()?
+        .pulses
+        .iter()
+        .filter(|event| event.kind == pulse::PulseKind::Drive)
+        .map(|event| (event.qudit.unwrap(), event.duration_cycles.unwrap()))
+        .collect();
+    observed.sort_unstable();
+    assert_eq!(observed, expected);
+    Ok(())
+}
+
+#[pulse::kernel]
+fn settled_rebound_aliases() -> BuildResult<()> {
+    let mut readout_line = readout_line(&qudit(4)?)?;
+    let mut settled = drive_line(&qudit(0)?)?;
+    let mut round = drive_line(&qudit(1)?)?;
+    let mut last_alias = drive_line(&qudit(2)?)?;
+    let mut last_carried = drive_line(&qudit(3)?)?;
+    let readout_waveform = square(40, 0.05)?;
+    let marker = square(40, 0.125)?;
+    let m0 = readout(&mut readout_line, readout_waveform)?;
+    let m1 = readout(&mut readout_line, readout_waveform)?;
+    let m2 = readout(&mut readout_line, readout_waveform)?;
+    let mut alias = m1;
+    let mut carried = m1;
+    if m2 {
+        if m2 {
+            drive(&mut settled, marker)?;
+        }
+    }
+    for _ in 0..2 {
+        if alias {
+            drive(&mut round, marker)?;
+            wait(&mut round, 12)?;
+        }
+        carried = m0;
+        alias = m2;
+    }
+    if alias {
+        drive(&mut last_alias, marker)?;
+    }
+    if carried {
+        drive(&mut last_carried, marker)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn settled_rebound_aliases_match_python_for_every_readout_outcome()
+-> Result<(), Box<dyn std::error::Error>> {
+    let target = surface_target();
+    let kernel = settled_rebound_aliases(&target)?;
+    let schedule = pulse::compile(&kernel, &pulse::CompileOptions::default())?.lower(&[])?;
+    let detail = schedule.detail()?;
+    let readouts = detail
+        .pulses
+        .iter()
+        .filter(|event| event.kind == pulse::PulseKind::Readout)
+        .map(|event| i64::try_from(event.index))
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(readouts.len(), 3);
+    let expected: Vec<Vec<i64>> =
+        serde_json::from_value(tracer_diagnostics_oracle()["settled_rebound_aliases"].clone())?;
+    assert_eq!(expected.len(), 1 << readouts.len());
+    for (mask, expected) in expected.into_iter().enumerate() {
+        let mut observed: Vec<_> = detail
+            .pulses
+            .iter()
+            .filter(|event| event.kind == pulse::PulseKind::Drive)
+            .filter(|event| {
+                event.conditions.iter().all(|condition| {
+                    let [readout] = condition.readouts.as_slice() else {
+                        panic!("expected a condition on one readout: {condition:?}");
+                    };
+                    let bit = readouts.iter().position(|index| index == readout).unwrap();
+                    let measured = (mask >> (readouts.len() - bit - 1)) & 1 == 1;
+                    measured == condition.arm
+                })
+            })
+            .map(|event| event.qudit.unwrap())
+            .collect();
+        observed.sort_unstable();
+        assert_eq!(observed, expected, "readout outcomes {mask:03b}");
+    }
+    Ok(())
+}
+
 #[test]
 fn empty_condition_repeat_retains_its_initial_value() -> BuildResult<()> {
     #[pulse::kernel]
@@ -1949,6 +2091,75 @@ fn counted_loops_follow_the_python_trace_threshold() -> BuildResult<()> {
     assert_eq!(observed, expected);
     packed_opcodes::report("cpmg", observed);
     Ok(())
+}
+
+#[pulse::kernel(helper)]
+fn refocus_rounds(line: &mut pulse::DriveLine, waveform: pulse::Waveform, rounds: usize) {
+    for _ in 0..rounds {
+        drive(line, waveform)?;
+        wait(&mut *line, 200)?;
+    }
+}
+
+#[test]
+fn explicit_kernel_unroll_threshold_matches_python_and_applies_in_helpers() -> BuildResult<()> {
+    #[pulse::kernel(unroll_threshold = 0, max_traced_operations = 12)]
+    fn recorded(rounds: usize) {
+        let mut line = drive_line(&qudit(0)?)?;
+        let waveform = square(40, 0.047)?;
+        wait(&mut line, 100)?;
+        inline(refocus_rounds(&mut line, waveform, rounds))?;
+    }
+
+    #[pulse::kernel(unroll_threshold = 16)]
+    fn expanded(rounds: usize) {
+        let mut line = drive_line(&qudit(0)?)?;
+        let waveform = square(40, 0.047)?;
+        wait(&mut line, 100)?;
+        inline(refocus_rounds(&mut line, waveform, rounds))?;
+    }
+
+    let target = surface_target();
+    assert_eq!(
+        recorded(&target, 4)?.packed_words(),
+        python_words("threshold_refocus_recorded")
+    );
+    assert_eq!(
+        expanded(&target, 8)?.packed_words(),
+        python_words("threshold_refocus_expanded")
+    );
+    Ok(())
+}
+
+#[test]
+fn trace_budget_refuses_expansion_before_recording_an_extra_operation() {
+    #[pulse::kernel(unroll_threshold = 16, max_traced_operations = 11)]
+    fn limited(rounds: usize) {
+        let mut line = drive_line(&qudit(0)?)?;
+        let waveform = square(40, 0.047)?;
+        wait(&mut line, 100)?;
+        inline(refocus_rounds(&mut line, waveform, rounds))?;
+    }
+
+    let target = surface_target();
+    let Err(error) = limited(&target, 8) else {
+        panic!("an expanded kernel exceeded its trace budget");
+    };
+    assert!(matches!(
+        error,
+        pulse::BuildError::TraceLimitExceeded { limit: 11, .. }
+    ));
+    assert_eq!(error.error_code(), Some(pulse::ErrorCode::LimitExceeded));
+    let location = error.location().unwrap();
+    assert!(location.file().ends_with("kernel_macro_corpus.rs"));
+    assert!(
+        include_str!("kernel_macro_corpus.rs")
+            .lines()
+            .nth(location.line() as usize - 1)
+            .unwrap()
+            .contains("drive(line, waveform)")
+    );
+    assert!(limited(&target, 4).is_ok());
 }
 
 #[pulse::kernel]

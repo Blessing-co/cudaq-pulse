@@ -48,6 +48,66 @@ struct InvalidSystemCase {
 }
 
 #[derive(Deserialize)]
+struct ChargeCouplingOracle {
+    definition: Value,
+    serialized: Value,
+    failures: Vec<ChargeCouplingFailure>,
+}
+
+#[derive(Deserialize)]
+struct ChargeCouplingFailure {
+    name: String,
+    overrides: serde_json::Map<String, Value>,
+    problems: Vec<(String, String)>,
+}
+
+#[test]
+fn explicit_charge_coupling_matches_python() -> Result<(), Box<dyn std::error::Error>> {
+    let corpus: ChargeCouplingOracle =
+        serde_json::from_str(include_str!("../../../tests/parity/charge_coupling.json"))?;
+    let charged = QuantumSystem::from_dict(&corpus.definition)?;
+    let mut definition = corpus.definition.clone();
+    definition["interactions"][0]["charge_coupling_hz"] = Value::Null;
+    let bare = QuantumSystem::from_dict(&definition)?;
+    let charge_hz = corpus.serialized[0]["charge_coupling_hz"].as_f64().unwrap();
+    assert_eq!(charged.charge_coupling_hz(0, 2), Some(charge_hz));
+    assert_eq!(charged.charge_coupling_hz(2, 0), Some(charge_hz));
+    assert_eq!(charged.charge_coupling_hz(0, 1), None);
+    assert_eq!(charged.measured_charge_coupling_hz(0, 2), None);
+    assert_eq!(bare.charge_coupling_hz(0, 2), None);
+    assert_eq!(
+        charged.coupling(0, 2).unwrap().strength_hz,
+        corpus.definition["couplings"][0]["strength_hz"].as_f64(),
+    );
+    assert!(bare.as_dict().get("interactions").is_none());
+    assert_eq!(charged.as_dict()["interactions"], corpus.serialized);
+    let updated = bare.with_charge_coupling_hz([2, 0], charge_hz)?;
+    assert_eq!(updated.as_dict(), charged.as_dict());
+    assert_eq!(
+        QuantumSystem::from_dict(&updated.as_dict())?.as_dict(),
+        updated.as_dict()
+    );
+    assert_eq!(
+        updated.target()?.canonical_json(),
+        bare.target()?.canonical_json(),
+    );
+    assert!(bare.with_charge_coupling_hz([2, 0], f64::NAN).is_err());
+
+    for case in corpus.failures {
+        let mut invalid = corpus.definition.clone();
+        invalid.as_object_mut().unwrap().extend(case.overrides);
+        let SystemError::Definition(problems) =
+            QuantumSystem::from_dict(&invalid).err().expect(&case.name)
+        else {
+            panic!("{} must be a definition error", case.name);
+        };
+        let observed: Vec<_> = problems.into_iter().map(|p| (p.path, p.message)).collect();
+        assert_eq!(observed, case.problems, "{}", case.name);
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
 struct FluxOracle {
     fields: FluxFields,
     display: String,

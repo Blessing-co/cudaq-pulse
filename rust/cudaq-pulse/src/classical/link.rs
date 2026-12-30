@@ -4,9 +4,14 @@
 use std::fmt;
 
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Number, Value, json};
 
-use crate::formatting::PythonFloat;
+use crate::{
+    formatting::{PythonArguments, PythonFloat, PythonTuple, write_python_tuple},
+    system::ControllerConfiguration,
+};
+
+const TIMING_FIELDS: [&str; 3] = ["fixed_ns", "bytes_per_ns", "feedback_ns"];
 
 /// Configuration for a link to a classical service.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -55,9 +60,78 @@ impl fmt::Display for LinkError {
 impl std::error::Error for LinkError {}
 
 /// The validated timing, capacity, and reach of a classical service link.
-#[derive(Clone, Debug, PartialEq)]
+///
+/// Links read from a [`ControlSystem`](crate::system::ControlSystem) display
+/// their reached controller configurations. Links created with options alone
+/// display the supplied controller indices.
+#[derive(Clone)]
 #[doc = include_str!("../python_links/classical/Link.md")]
-pub struct Link(LinkOptions);
+pub struct Link {
+    options: LinkOptions,
+    display: Option<Box<LinkDisplay>>,
+}
+
+#[derive(Clone, Default)]
+struct LinkDisplay {
+    integer_timings: [Option<Number>; 3],
+    controllers: Option<Vec<Value>>,
+}
+
+impl PartialEq for Link {
+    fn eq(&self, other: &Self) -> bool {
+        self.options == other.options
+    }
+}
+
+impl fmt::Debug for Link {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Link").field(&self.options).finish()
+    }
+}
+
+impl fmt::Display for Link {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Link(")?;
+        let mut args = PythonArguments::default();
+        let timings = [self.fixed_ns(), self.bytes_per_ns(), self.feedback_ns()];
+        for (index, (name, value)) in TIMING_FIELDS.into_iter().zip(timings).enumerate() {
+            if value != 0.0 {
+                match self
+                    .display
+                    .as_ref()
+                    .and_then(|data| data.integer_timings[index].as_ref())
+                {
+                    Some(number) => args.write(f, name, number)?,
+                    _ => args.write(f, name, PythonFloat(value))?,
+                }
+            }
+        }
+        let defaults = LinkOptions::default();
+        if self.slots() != defaults.slots {
+            args.write(f, "slots", self.slots())?;
+        }
+        if self.slot_bytes() != defaults.slot_bytes {
+            args.write(f, "slot_bytes", self.slot_bytes())?;
+        }
+        if let Some(indices) = self.controllers() {
+            args.write_with(f, "controllers", |f| {
+                if let Some(records) = self
+                    .display
+                    .as_ref()
+                    .and_then(|data| data.controllers.as_ref())
+                {
+                    write_python_tuple(f, records.iter().map(ControllerConfiguration::from_record))
+                } else {
+                    fmt::Display::fmt(&PythonTuple(indices), f)
+                }
+            })?;
+        }
+        if self.per_controller() {
+            args.write(f, "per_controller", "True")?;
+        }
+        f.write_str(")")
+    }
+}
 
 impl Link {
     /// Validate timing, bandwidth, and request storage bounds.
@@ -86,69 +160,89 @@ impl Link {
                 options.slot_bytes
             )));
         }
-        Ok(Self(options))
+        Ok(Self {
+            options,
+            display: None,
+        })
     }
 
     /// Decode a link record in the system-file format.
     pub fn from_dict(value: &Value) -> Result<Self, LinkError> {
         let options =
             LinkOptions::deserialize(value).map_err(|error| LinkError(error.to_string()))?;
-        Self::new(options)
+        let mut link = Self::new(options)?;
+        let integer_timings = TIMING_FIELDS.map(|name| {
+            value[name]
+                .as_number()
+                .filter(|number| !number.is_f64() && number.as_f64() != Some(0.0))
+                .cloned()
+        });
+        if integer_timings.iter().any(Option::is_some) {
+            link.display = Some(Box::new(LinkDisplay {
+                integer_timings,
+                controllers: None,
+            }));
+        }
+        Ok(link)
+    }
+
+    pub(crate) fn set_display_controllers(&mut self, controllers: Vec<Value>) {
+        self.display.get_or_insert_with(Box::default).controllers = Some(controllers);
     }
 
     /// Fixed send cost in nanoseconds.
     #[doc = include_str!("../python_links/classical/Link/fixed_ns.md")]
     pub fn fixed_ns(&self) -> f64 {
-        self.0.fixed_ns
+        self.options.fixed_ns
     }
 
     /// Transfer bandwidth in bytes per nanosecond.
     #[doc = include_str!("../python_links/classical/Link/bytes_per_ns.md")]
     pub fn bytes_per_ns(&self) -> f64 {
-        self.0.bytes_per_ns
+        self.options.bytes_per_ns
     }
 
     /// Delay added after each answer, in nanoseconds.
     #[doc = include_str!("../python_links/classical/Link/feedback_ns.md")]
     pub fn feedback_ns(&self) -> f64 {
-        self.0.feedback_ns
+        self.options.feedback_ns
     }
 
     /// The number of concurrently issued requests the link can hold.
     #[doc = include_str!("../python_links/classical/Link/slots.md")]
     pub fn slots(&self) -> i64 {
-        self.0.slots
+        self.options.slots
     }
 
     /// The maximum number of message bytes, including the header.
     #[doc = include_str!("../python_links/classical/Link/slot_bytes.md")]
     pub fn slot_bytes(&self) -> i64 {
-        self.0.slot_bytes
+        self.options.slot_bytes
     }
 
     /// The reached controller indices, or all controllers if unspecified.
     #[doc = include_str!("../python_links/classical/Link/controllers.md")]
     pub fn controllers(&self) -> Option<&[usize]> {
-        self.0.controllers.as_deref()
+        self.options.controllers.as_deref()
     }
 
     /// Whether each reached controller has its own link instance and storage.
     #[doc = include_str!("../python_links/classical/Link/per_controller.md")]
     pub fn per_controller(&self) -> bool {
-        self.0.per_controller
+        self.options.per_controller
     }
 
     /// The transfer and storage costs in the format used by the system reader.
     #[doc = include_str!("../python_links/classical/Link/cost.md")]
     pub fn cost(&self) -> Value {
         let mut data = json!({
-            "fixed_ns": self.0.fixed_ns,
-            "bytes_per_ns": self.0.bytes_per_ns,
-            "feedback_ns": self.0.feedback_ns,
-            "slots": self.0.slots,
-            "slot_bytes": self.0.slot_bytes,
+            "fixed_ns": self.options.fixed_ns,
+            "bytes_per_ns": self.options.bytes_per_ns,
+            "feedback_ns": self.options.feedback_ns,
+            "slots": self.options.slots,
+            "slot_bytes": self.options.slot_bytes,
         });
-        if self.0.per_controller {
+        if self.options.per_controller {
             data["per_controller"] = Value::Bool(true);
         }
         data
@@ -165,7 +259,7 @@ impl Link {
                 PythonFloat(uncertainty_ns)
             )
         };
-        let instance = if self.0.per_controller {
+        let instance = if self.options.per_controller {
             format!(", per_controller, name = \"{}\"", name.unwrap_or_default())
         } else {
             String::new()
@@ -173,11 +267,11 @@ impl Link {
         format!(
             "{{fixed_ns = {} : f64, bytes_per_ns = {} : f64, feedback_ns = {} : f64, \
               {uncertainty}slots = {} : i64, slot_bytes = {} : i64{instance}}}",
-            PythonFloat(self.0.fixed_ns),
-            PythonFloat(self.0.bytes_per_ns),
-            PythonFloat(self.0.feedback_ns),
-            self.0.slots,
-            self.0.slot_bytes,
+            PythonFloat(self.options.fixed_ns),
+            PythonFloat(self.options.bytes_per_ns),
+            PythonFloat(self.options.feedback_ns),
+            self.options.slots,
+            self.options.slot_bytes,
         )
     }
 }

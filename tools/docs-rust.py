@@ -109,7 +109,7 @@ def rust_region(root: Path, path: str, region: str, directory: str = "docs/rust"
     ]
 
 
-def page_pairs(root: Path, page: Path, *, include_standalone: bool = False) -> list[dict]:
+def page_pairs(root: Path, page: Path) -> list[dict]:
     lines = page.read_text(encoding="utf-8").expandtabs(8).splitlines()
     blocks = literals(lines)
     if any(b.name == "rust-page" and b.argument != "python-only" for b in blocks):
@@ -141,19 +141,18 @@ def page_pairs(root: Path, page: Path, *, include_standalone: bool = False) -> l
                 rust_region(root, source, region, "examples/rust")
             else:
                 rust_region(root, block.argument, region)
-            if include_standalone:
-                pair = {
-                    "status": "done",
-                    "file": block.argument,
-                    "region": region,
-                    "gpu": False,
-                    "standalone": True,
-                }
-                output = next_sibling(i)
-                if output and output[1].shared_output:
-                    pair["output"] = output[1].body
-                    pair["abridged"] = "abridged" in output[1].classes
-                pairs.append(pair)
+            pair = {
+                "status": "done",
+                "file": block.argument,
+                "region": region,
+                "gpu": False,
+                "standalone": True,
+            }
+            output = next_sibling(i)
+            if output and output[1].shared_output:
+                pair["output"] = output[1].body
+                pair["abridged"] = "abridged" in output[1].classes
+            pairs.append(pair)
             continue
         if not block.python:
             continue
@@ -169,10 +168,10 @@ def page_pairs(root: Path, page: Path, *, include_standalone: bool = False) -> l
             consumed.add(j)
             if rust.argument in {"pending", "waived"}:
                 pair["status"] = rust.argument
-                if rust.argument == "waived" and not rust.options.get("reason"):
-                    raise ValueError(f"{prefix}: the Rust waiver needs a reason")
                 if rust.argument == "waived":
-                    pair["reason"] = rust.options["reason"]
+                    if not (reason := rust.options.get("reason")):
+                        raise ValueError(f"{prefix}: the Rust waiver needs a reason")
+                    pair["reason"] = reason
                     if "waiver" in rust.options:
                         pair["waiver"] = rust.options["waiver"]
             else:
@@ -186,12 +185,9 @@ def page_pairs(root: Path, page: Path, *, include_standalone: bool = False) -> l
                 )
                 output = next_sibling(j)
                 if output and output[1].shared_output:
-                    shared = output
                     alternate = next_sibling(output[0])
                     if alternate and alternate[1].name == "rust-output":
                         output = alternate
-                    else:
-                        output = shared
                 if output and (output[1].shared_output or output[1].name == "rust-output"):
                     output_index, shown = output
                     if shown.name == "rust-output":
@@ -210,6 +206,16 @@ def page_pairs(root: Path, page: Path, *, include_standalone: bool = False) -> l
     for i, block in enumerate(blocks):
         if block.name in {"rust-code", "rust-output"} and i not in consumed:
             raise ValueError(f"{page.relative_to(root)}:{block.line + 1}: dangling {block.name}")
+    return pairs
+
+
+def collect_pairs(root: Path) -> list[dict]:
+    docs = root / "docs"
+    pairs = []
+    for page in sorted(docs.rglob("*.rst")):
+        top = page.relative_to(docs).parts[0]
+        if top not in {"api", "rust"} and not top.startswith("_"):
+            pairs.extend(page_pairs(root, page))
     return pairs
 
 
@@ -267,19 +273,15 @@ def example_manifest(manifest: Path) -> str:
     return "\n".join([before + EXAMPLES_START, *examples, EXAMPLES_END + after])
 
 
-def report(pairs: list[dict], gates: dict[str, str]) -> None:
+def report(pairs: list[dict]) -> None:
     by_page: dict[str, Counter[str]] = defaultdict(Counter)
     for pair in pairs:
         by_page[pair["page"]][pair["status"]] += 1
     print("## Rust documentation parity\n")
-    print("| Page | Milestone | Done | Waived | Pending | Missing |")
-    print("| --- | --- | ---: | ---: | ---: | ---: |")
+    print("| Page | Done | Waived | Pending | Missing |")
+    print("| --- | ---: | ---: | ---: | ---: |")
     for page, row in sorted(by_page.items()):
-        gate = gates.get(page, gates.get(Path(page).name, "—"))
-        print(
-            f"| {page} | {gate} | {row['done']} | {row['waived']} | "
-            f"{row['pending']} | {row['missing']} |"
-        )
+        print(f"| {page} | {row['done']} | {row['waived']} | {row['pending']} | {row['missing']} |")
 
 
 def strict_gaps(pairs: list[dict], approved: dict) -> list[str]:
@@ -296,7 +298,7 @@ def strict_gaps(pairs: list[dict], approved: dict) -> list[str]:
     return problems
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, pairs: list[dict] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="check generated expected outputs")
     parser.add_argument("--report", action="store_true", help="print a Markdown parity report")
@@ -309,11 +311,8 @@ def main(argv: list[str] | None = None) -> int:
     root = args.root.resolve()
     try:
         docs = root / "docs"
-        pairs = []
-        for page in sorted(docs.rglob("*.rst")):
-            top = page.relative_to(docs).parts[0]
-            if top not in {"api", "rust"} and not top.startswith("_"):
-                pairs.extend(page_pairs(root, page, include_standalone=True))
+        if pairs is None:
+            pairs = collect_pairs(root)
         generated = expected_files(root, pairs)
         found = set((docs / "rust/expected").glob("*.json"))
         manifest = docs / "rust/Cargo.toml"
@@ -327,13 +326,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("unsupported Sphinx code_lang.json version")
             shown = content["entries"]
         if args.report:
-            coverage = docs / "rust/coverage.toml"
-            gates = (
-                tomllib.loads(coverage.read_text(encoding="utf-8")).get("pages", {})
-                if coverage.is_file()
-                else {}
-            )
-            report(shown, gates)
+            report(shown)
         version = tomllib.loads((root / "rust/Cargo.toml").read_text(encoding="utf-8"))[
             "workspace"
         ]["package"]["version"]

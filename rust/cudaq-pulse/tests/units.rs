@@ -51,6 +51,22 @@ fn exact_cycles_match_python_oracle() {
 }
 
 #[test]
+fn exact_nanoseconds_match_python_oracle() {
+    let table: Value = serde_json::from_str(ROUNDING).unwrap();
+    for case in table["nanoseconds"].as_array().unwrap() {
+        let duration = time(&case["input"]).exact_ns();
+        assert_eq!(
+            duration.numer().to_string(),
+            case["ratio"][0].as_str().unwrap()
+        );
+        assert_eq!(
+            duration.denom().to_string(),
+            case["ratio"][1].as_str().unwrap()
+        );
+    }
+}
+
+#[test]
 fn line_grid_rounding_matches_python_oracle() {
     let table: Value = serde_json::from_str(ROUNDING).unwrap();
     for case in table["rounded"].as_array().unwrap() {
@@ -129,6 +145,20 @@ fn time_display_matches_python() {
             Time::from_ratio(numerator.parse().unwrap(), denominator.parse().unwrap()).unwrap();
         assert_eq!(duration.to_string(), expected, "{numerator}/{denominator}");
     }
+}
+
+#[test]
+fn time_display_aligns_the_number_and_unit_together() {
+    let ns = Time::from(20);
+    let us = Time::from(1500);
+    assert_eq!(format!("{ns:>10}"), "     20 ns");
+    assert_eq!(format!("{ns:<10}"), "20 ns     ");
+    assert_eq!(format!("{ns:10}"), "20 ns     ");
+    assert_eq!(format!("{us:^10}"), "  1.5 us  ");
+    assert_eq!(format!("{ns:*^12}"), "***20 ns****");
+    assert_eq!(format!("{ns:>4}"), "20 ns");
+    assert_eq!(format!("{ns:.1}"), "20 ns");
+    assert_eq!(format!("{:.1}", us.as_nanoseconds()), "1500.0");
 }
 
 #[test]

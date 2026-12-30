@@ -3,8 +3,8 @@
 
 use cudaq_pulse::{
     Argument, BuildError, BuildResult, ClassicalAnswer, ClassicalArgument, ClassicalFunction,
-    ClassicalType, CompileError, CompileOptions, Error, ErrorKind, EventKind, Kernel, LoopMode,
-    Param, Scheduled, Target, compile,
+    ClassicalType, CompileError, CompileOptions, Error, ErrorCode, ErrorKind, EventKind, Kernel,
+    LoopMode, Param, Scheduled, Target, compile,
     export::{ControllerProgram, EventKind as ExportEventKind, ExportOptions, Scalar, shape_key},
     kernel,
 };
@@ -235,7 +235,11 @@ fn main() -> ExampleResult {
     let error = lower(&kernel).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::ControllerLimit);
     let CompileError::Native {
-        error: Error::Native(native),
+        error:
+            Error::Compilation {
+                error: native,
+                code: ErrorCode::ControllerLimit,
+            },
         ..
     } = error
     else {
@@ -255,13 +259,13 @@ fn main() -> ExampleResult {
     let error = lower(&joint(&unclocked)?).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::ControllerLimit);
     let CompileError::Native {
-        error: Error::Native(native),
+        error: Error::UnclockedAlignment { violations, .. },
         ..
     } = error
     else {
         return Err(error.into());
     };
-    show(native.message.as_deref().unwrap());
+    show(&violations[0]);
     // [/docs:unclocked]
 
     // [docs:aligned]
@@ -284,17 +288,24 @@ fn main() -> ExampleResult {
     // [docs:train_refused]
     docs_snippets::region("train_refused"); // docs:hide
     let error = lower(&train(&qpu)?).unwrap_err();
-    show(&error.to_string());
+    let CompileError::Native {
+        error: Error::ControlSystemLimit { violations },
+        ..
+    } = &error
+    else {
+        return Err(error.into());
+    };
+    show(&violations[0]);
     // [/docs:train_refused]
     assert_eq!(error.kind(), ErrorKind::ControllerLimit);
     assert_eq!(
-        error.to_string(),
-        concat!(
+        violations.as_slice(),
+        [concat!(
             "controllers[0] (toy.sequencer): 1000 drives and readouts; ",
             "the controller plays at most 256. It does not support 'loop', ",
             "so rolled loops are unrolled for it: the loop of 1000 iterations ",
             "from cycle 0 plays 999 more"
-        )
+        )]
     );
 
     // [docs:train_kept]
@@ -446,7 +457,7 @@ fn main() -> ExampleResult {
         let error = lower(&kernel).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::ControllerLimit);
         let CompileError::Native {
-            error: Error::ControllerLimit { violations },
+            error: Error::ControlSystemLimit { violations },
             ..
         } = error
         else {

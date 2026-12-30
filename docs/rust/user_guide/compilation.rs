@@ -32,6 +32,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // [/docs:lower]
     assert_eq!(scheduled.duration_cycles()?, 40);
 
+    // [docs:runtime_arguments]
+    docs_snippets::region("runtime_arguments"); // docs:hide
+    #[kernel(signature = STATIC, runtime_signature = RUNTIME)]
+    fn drive_register(
+        #[runtime] amplitudes: [f64; 3],
+        #[runtime] head: Qudit,
+        width: i64,
+        #[runtime] neighbors: [Qudit; 2],
+    ) {
+        for (carrier, amplitude) in std::iter::once(head).chain(neighbors).zip(amplitudes) {
+            let mut line = drive_line(&carrier)?;
+            drive(&mut line, square(width, amplitude)?)?;
+        }
+    }
+    assert_eq!(STATIC, ["width"]);
+    assert_eq!(RUNTIME, ["amplitudes", "head", "neighbors"]);
+    let kernel = drive_register(&target, 40)?;
+    let register = compile(&kernel, &CompileOptions::default())?;
+    let amplitudes = [0.125, 0.25, 0.5].map(Argument::Float);
+    let _first = register.lower_placed(&amplitudes, &[0, 1, 2])?;
+    let _second = register.lower_placed(&amplitudes, &[3, 4, 5])?;
+    // [/docs:runtime_arguments]
+
     // [docs:cache]
     docs_snippets::region("cache"); // docs:hide
     for amplitude in [0.1, 0.2, 0.3] {

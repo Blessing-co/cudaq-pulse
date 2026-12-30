@@ -7,8 +7,8 @@ use serde_json::Value;
 
 use super::{
     Amplifier, Calibration, Coupling, DispersiveReadout, Drive, Frequency, MeasurementCalibration,
-    ModelKind, PhysicalQudit, Problem, QuantumSystem, QuditHandle, ReadoutChi, ReadoutCrosstalk,
-    Register, ResidualZZ, SystemModel,
+    ModelKind, PhysicalQudit, QuantumSystem, QuditHandle, ReadoutChi, ReadoutCrosstalk, Register,
+    ResidualZZ, SystemModel, reader::READOUT_FIELDS,
 };
 use crate::formatting::{PythonFloat, PythonOption, PythonString, PythonTuple};
 
@@ -171,19 +171,6 @@ fn write_json(f: &mut fmt::Formatter<'_>, value: &Value) -> fmt::Result {
     }
 }
 
-impl Display for Problem {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if !self.path.is_empty() {
-            write!(f, "{}: ", self.path)?;
-        }
-        f.write_str(&self.message)?;
-        if let Some(fix) = self.fix.as_deref().filter(|fix| !fix.is_empty()) {
-            write!(f, "; {fix}")?;
-        }
-        Ok(())
-    }
-}
-
 impl Display for Drive {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let kind = if self.microwave {
@@ -222,18 +209,10 @@ impl Display for DispersiveReadout {
             separator = ", ";
         }
         let fields = self.fields();
-        for name in [
-            "dispersive_shift_hz",
-            "linewidth_hz",
-            "efficiency",
-            "confusion",
-            "depletion_ns",
-            "phase_rad",
-            "delay_ns",
-            "loss_db",
-            "amplifiers",
-            "photons_at_unit_amplitude",
-        ] {
+        for &name in READOUT_FIELDS {
+            if matches!(name, "kind" | "frequency_hz") {
+                continue;
+            }
             let Some(value) = fields.get(name).filter(|value| !value.is_null()) else {
                 continue;
             };

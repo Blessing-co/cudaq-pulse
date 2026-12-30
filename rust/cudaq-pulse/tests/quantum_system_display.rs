@@ -14,6 +14,7 @@ fn system_definition_diagnostic_display_matches_python() {
         path: "controllers[0].drives".into(),
         kind: ProblemKind::Invalid,
         message: "no drives are assigned".into(),
+        value: None,
         fix: Some("assign a drive line".into()),
     };
     let many = (0..13)
@@ -25,6 +26,7 @@ fn system_definition_diagnostic_display_matches_python() {
             },
             kind: ProblemKind::Invalid,
             message: format!("invalid line Ω{index}"),
+            value: None,
             fix: None,
         })
         .collect();
@@ -66,6 +68,61 @@ fn unknown_system_diagnostic_display_matches_python() {
             expected[case].as_str().unwrap(),
             "{case}"
         );
+    }
+}
+
+#[test]
+fn unknown_system_suggestions_keep_the_argument() {
+    for (spec, suggestion) in [
+        ("transmon_latice:4:ring", "transmon_lattice:4:ring"),
+        ("Transmon_Lattice:4", "transmon_lattice:4"),
+        ("atom_aray:16:grid", "atom_array:16:grid"),
+        ("cat_chian:3", "cat_chain:3"),
+    ] {
+        let Err(error) = QuantumSystem::from_spec(spec) else {
+            panic!("{spec} unexpectedly resolved to a registered quantum system");
+        };
+        assert!(matches!(&error, SystemError::UnknownSystem(found) if found == spec));
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("did you mean '{suggestion}'?")),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn atom_array_topology_diagnostic_matches_python() {
+    for (topology, hint) in [
+        ("Grid", "; did you mean 'grid'?"),
+        ("gird", "; did you mean 'grid'?"), // codespell:ignore gird
+        ("ring", ""),
+    ] {
+        let spec = format!("atom_array:16:{topology}");
+        let Err(SystemError::Definition(problems)) = QuantumSystem::from_spec(&spec) else {
+            panic!("expected a definition error for {spec}");
+        };
+        let [problem] = problems.as_slice() else {
+            panic!("expected one topology problem for {spec}");
+        };
+        assert_eq!(problem.path, "name");
+        assert_eq!(problem.kind, ProblemKind::Invalid);
+        assert_eq!(
+            problem.message,
+            format!(
+                "quantum system 'atom_array' is a row or a grid ('atom_array:16' or \
+                 'atom_array:16:grid'); got '{topology}'{hint}"
+            ),
+        );
+    }
+
+    for (spec, name) in [
+        ("atom_array:5", "atom_array:5"),
+        ("atom_array:5:linear", "atom_array:5"),
+        ("atom_array:5:grid", "atom_array:5:grid"),
+    ] {
+        assert_eq!(QuantumSystem::from_spec(spec).unwrap().name(), name);
     }
 }
 

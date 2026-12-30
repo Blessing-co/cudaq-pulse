@@ -89,6 +89,10 @@ def measurement_circuit_data():
     pair = calibration.pair("X2-D4", level_count=4)
     auxiliary_hz = calibration.circuit("X2").f01_hz(0.1)
     data_hz = calibration.circuit("D4").f01_hz(0.15)
+    calibrated = quantum_system("transmon_surface17")
+    carriers = {qudit.label: qudit.index for qudit in calibrated.physical_qudits.values()}
+    physical_pair = [carriers[label] for label in ("X2", "D4")]
+    coupling = next(item for item in calibrated.couplings if set(item.qudits) == set(physical_pair))
     return {
         "configuration": {
             "name": calibration.name,
@@ -100,6 +104,11 @@ def measurement_circuit_data():
             "pair": [pair.a.label, pair.b.label, pair.g_c_hz, pair.level_count],
             "idle_flux": [calibration.idle_flux(name) for name in ("D4", "X2")],
             "default_pair_level_count": calibration.pair("X2-D4").level_count,
+            "identity": calibration_identity_data(calibration),
+            "measured_charge_coupling": {
+                "carriers": physical_pair,
+                "coupling_hz": coupling.charge_coupling_hz,
+            },
         },
         "auxiliary_hz": auxiliary_hz,
         "data_hz": data_hz,
@@ -115,6 +124,26 @@ def measurement_circuit_data():
         "x2_d4_idle_zz_hz": calibration.idle_zz_hz("X2-D4"),
         "x2_detuning_at_quarter_flux_hz": calibration.detuning_for_flux("X2", 0.25),
         "physical_responses": physical_response_data(),
+    }
+
+
+def calibration_identity_data(shipped):
+    inline = {
+        "metadata": {
+            "β": ['quote " slash \\ tab \t del \x7f rocket 🚀', None, True],
+            "large_integer": 2**90,
+            "floats": [-0.0, 5e-324, 1e-7, 1e-4, 1e16],
+        },
+        "measurement_runs": {"summer 🌞": "First", "winter": "Second"},
+        "_schema": {"default_measurement_run": "summer 🌞"},
+    }
+    return {
+        "shipped": shipped.fingerprint,
+        "inline": inline,
+        "runs": {
+            run: Calibration(inline, name="inline", measurement_run=run).fingerprint
+            for run in inline["measurement_runs"]
+        },
     }
 
 

@@ -3,17 +3,19 @@
 
 use super::{
     BACKEND_FORMAT, CALIBRATION_FORMAT, Calibration, CatBuffer, CatModel, CompileData, Coupling,
-    DispersiveReadout, Drive, FluorescenceReadout, Frequency, MeasurementCalibration, ModelKind,
-    NeutralAtomModel, PhysicalQudit, Problem, ProblemKind, QuantumSystem, ReadoutChi,
-    ReadoutCrosstalk, RegisteredMeasurement, ResidualZZ, SYSTEM_FORMAT, SiteGeometry,
-    SourceCalibration, SystemError, SystemModel, derive_spectrum, frequency_value, registry,
+    DispersiveReadout, Drive, FluorescenceReadout, Frequency, InlineSpectrum,
+    MeasurementCalibration, ModelKind, NeutralAtomModel, PhysicalQudit, Problem, ProblemKind,
+    QuantumSystem, ReadoutChi, ReadoutCrosstalk, RegisteredMeasurement, ResidualZZ, SYSTEM_FORMAT,
+    SiteGeometry, SourceCalibration, SystemError, SystemModel, derive_spectrum, frequency_value,
+    registry,
 };
 use crate::{
     controller::{
-        Capability,
+        Capability, CouplingLine, DriveLine, ReadoutLine,
         acquisition::{return_delay_file_value, return_delays_ns},
+        readout_drive_field_default,
     },
-    formatting::closest,
+    formatting::{PythonString, closest},
     target::line_carriers,
 };
 use cudaq_pulse_sys as sys;
@@ -21,6 +23,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    path::Path,
     sync::Arc,
 };
 
@@ -54,7 +57,6 @@ const TOP: &[&str] = &[
     "interactions",
     "calibrated",
 ];
-const REFUSED: &[&str] = &["interactions", "calibrated"];
 const QUDIT: &[&str] = &[
     "index",
     "frequency_hz",
@@ -85,7 +87,7 @@ const QUDIT_REQUIRED: &[(&str, &str)] = &[
         "give T2* in microseconds, 0 or more (0 is no decay)",
     ),
 ];
-const READOUT: &[&str] = &[
+pub(super) const READOUT_FIELDS: &[&str] = &[
     "kind",
     "frequency_hz",
     "dispersive_shift_hz",
@@ -116,6 +118,53 @@ struct Reader {
     rejected_qudits: BTreeSet<i64>,
 }
 
+pub(super) fn replace_coupling_lines(
+    system: &mut QuantumSystem,
+    controller: usize,
+    lines: impl IntoIterator<Item = CouplingLine>,
+) -> Result<(), SystemError> {
+    let path = format!("control_system.controllers[{controller}]");
+    let mut reader = Reader::default();
+    if !matches!(&system.compile_data, CompileData::Inline(_)) {
+        reader.unsupported(&path, "coupling outputs can be replaced on inline systems");
+        return Err(SystemError::Definition(reader.problems));
+    }
+    let Some(controllers) = system
+        .control_system
+        .as_mut()
+        .and_then(|control| control.get_mut("controllers"))
+        .and_then(Value::as_array_mut)
+        .filter(|rows| controller < rows.len())
+    else {
+        reader.invalid(&path, "controller is outside the system");
+        return Err(SystemError::Definition(reader.problems));
+    };
+    let mut assigned = controllers
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != controller)
+        .flat_map(|(_, row)| row["coupling_lines"].as_array().into_iter().flatten())
+        .map(|line| line_carriers(line).collect::<Vec<_>>())
+        .collect();
+    let path = format!("{path}.coupling_lines");
+    let entries = Value::Array(lines.into_iter().map(|line| line.as_dict()).collect());
+    let mut lines = reader.coupling_lines(&entries, &path, Some(&system.qudits));
+    reader.check_coupling_line_owners(&lines, &path, &mut assigned);
+    if !reader.problems.is_empty() {
+        return Err(SystemError::Definition(reader.problems));
+    }
+    let record = controllers[controller]
+        .as_object_mut()
+        .expect("system controllers are mappings");
+    if lines.is_empty() {
+        record.remove("coupling_lines");
+    } else {
+        lines.sort_by(|left, right| line_carriers(left).cmp(line_carriers(right)));
+        record.insert("coupling_lines".into(), Value::Array(lines));
+    }
+    Ok(())
+}
+
 pub(super) fn read_calibration(value: Value, coupling: bool) -> Result<Calibration, SystemError> {
     let mut reader = Reader::default();
     let rows = reader.calibrations(Some(&Value::Array(vec![value])), "calibrations", coupling);
@@ -130,19 +179,47 @@ pub(super) fn read_calibration(value: Value, coupling: bool) -> Result<Calibrati
 }
 
 impl Reader {
-    fn supported_capabilities(&mut self, input: &Value, path: &str) -> Value {
+    fn supported_capabilities(&mut self, input: &Value, path: &str, locate_items: bool) -> Value {
         let mut capabilities = Vec::new();
         let mut include = |capability| {
             if !capabilities.contains(&capability) {
                 capabilities.push(capability);
             }
         };
-        for value in self.list(input, path) {
+        for (index, value) in self.list(input, path).iter().enumerate() {
             if value.as_str() == Some("runtime_frame_update") {
                 include(Capability::RuntimeFrequency);
                 include(Capability::RuntimePhase);
             } else if let Ok(capability) = Capability::deserialize(value) {
                 include(capability);
+            } else if locate_items {
+                let path = format!("{path}[{index}]");
+                let supported = [
+                    "play",
+                    "readout",
+                    "wait",
+                    "sync",
+                    "call",
+                    "answer",
+                    "branch",
+                    "runtime_frequency",
+                    "runtime_phase",
+                    "forward_outcome",
+                    "loop",
+                ];
+                let message = if let Some(name) = value.as_str() {
+                    let suggestion = closest(name, &supported).map_or_else(String::new, |hint| {
+                        format!(" (did you mean {}?)", PythonString(hint))
+                    });
+                    format!(
+                        "has an unknown capability {}{suggestion}; the capabilities are {}",
+                        PythonString(name),
+                        supported.join(", ")
+                    )
+                } else {
+                    format!("must be a capability string, got {value}")
+                };
+                self.invalid_value(&path, &message, value, None);
             } else {
                 self.invalid(path, &format!("unknown controller capability {value}"));
             }
@@ -197,13 +274,13 @@ impl Reader {
         &mut self,
         input: &Value,
         path: &str,
-        qudits: &BTreeMap<i64, PhysicalQudit>,
-    ) -> Value {
+        qudits: Option<&BTreeMap<i64, PhysicalQudit>>,
+    ) -> Vec<Value> {
         let mut normalized = Vec::new();
         let mut reached = BTreeSet::new();
         for (index, item) in self.list(input, path).iter().enumerate() {
             let path = format!("{path}[{index}]");
-            let line = match crate::controller::CouplingLine::from_dict(item) {
+            let line = match CouplingLine::from_dict(item) {
                 Ok(line) => line,
                 Err(error) => {
                     self.invalid(&path, &error.to_string());
@@ -216,11 +293,11 @@ impl Reader {
                     "a coupling line must reach a qudit or a coupled pair",
                 );
             }
-            if line
-                .qudits()
-                .iter()
-                .any(|id| !qudits.contains_key(id) && !self.rejected_qudits.contains(id))
-            {
+            if qudits.is_some_and(|qudits| {
+                line.qudits()
+                    .iter()
+                    .any(|id| !qudits.contains_key(id) && !self.rejected_qudits.contains(id))
+            }) {
                 self.invalid(&path, "a coupling line reaches a qudit outside the system");
             }
             if !reached.insert(line.qudits().to_vec()) {
@@ -228,11 +305,35 @@ impl Reader {
             }
             normalized.push(line.as_dict());
         }
-        Value::Array(normalized)
+        normalized
+    }
+
+    fn check_coupling_line_owners(
+        &mut self,
+        lines: &[Value],
+        path: &str,
+        assigned: &mut BTreeSet<Vec<i64>>,
+    ) {
+        for line in lines {
+            let carriers = line_carriers(line).collect::<Vec<_>>();
+            if !assigned.insert(carriers) {
+                self.invalid(path, "a coupling line is assigned to more than one output");
+            }
+        }
     }
 
     fn invalid(&mut self, path: &str, message: &str) {
         self.record(path, ProblemKind::Invalid, message, None);
+    }
+
+    fn invalid_value(&mut self, path: &str, message: &str, value: &Value, fix: Option<&str>) {
+        self.problems.push(Problem {
+            path: path.into(),
+            kind: ProblemKind::Invalid,
+            message: message.into(),
+            value: Some(value.clone()),
+            fix: fix.map(str::to_owned),
+        });
     }
 
     fn unsupported(&mut self, path: &str, message: &str) {
@@ -258,6 +359,7 @@ impl Reader {
             path: path.into(),
             kind,
             message: message.into(),
+            value: None,
             fix: fix.map(str::to_owned),
         });
     }
@@ -581,10 +683,10 @@ impl Reader {
         if data.is_null() {
             return Some(Frequency::OwnCarrier);
         }
-        if let Some(offset) = data.as_object().filter(|rows| rows.len() == 1) {
-            if let Some(hz) = offset.get("offset_hz").and_then(finite) {
-                return Some(Frequency::Offset(hz));
-            }
+        if let Some(offset) = data.as_object().filter(|rows| rows.len() == 1)
+            && let Some(hz) = offset.get("offset_hz").and_then(finite)
+        {
+            return Some(Frequency::Offset(hz));
         }
         if let Some(hz) = finite(data).filter(|&hz| hz > 0.0) {
             return Some(Frequency::Absolute(hz));
@@ -650,6 +752,10 @@ impl Reader {
 
     fn fluorescence_readout(&mut self, data: &Value, path: &str) -> Option<FluorescenceReadout> {
         let fields = self.object(data, path)?;
+        if fields.get("kind").and_then(Value::as_str) != Some("fluorescence") {
+            self.invalid(&format!("{path}.kind"), "expected a fluorescence readout");
+            return None;
+        }
         self.keys(fields, path, &["kind", "error_1to0", "error_0to1"]);
         let mut probability = |name: &str| {
             let Some(value) = fields.get(name) else {
@@ -692,12 +798,12 @@ impl Reader {
             self.legacy(path);
             return None;
         }
-        self.keys(fields, path, READOUT);
+        self.keys(fields, path, READOUT_FIELDS);
         let before = self.problems.len();
-        if let Some(value) = fields.get("depletion_ns").filter(|v| !v.is_null()) {
-            if !finite(value).is_some_and(|ns| ns >= 0.0) {
-                self.invalid(&format!("{path}.depletion_ns"), "invalid depletion time");
-            }
+        if let Some(value) = fields.get("depletion_ns").filter(|v| !v.is_null())
+            && !finite(value).is_some_and(|ns| ns >= 0.0)
+        {
+            self.invalid(&format!("{path}.depletion_ns"), "invalid depletion time");
         }
         let mut matrix = None;
         if let Some(value) = fields.get("confusion").filter(|v| !v.is_null()) {
@@ -731,20 +837,20 @@ impl Reader {
             "loss_db",
             "photons_at_unit_amplitude",
         ] {
-            if let Some(value) = fields.get(key).filter(|v| !v.is_null()) {
-                if let Some(number) = self.number(value, &format!("{path}.{key}")) {
-                    let valid = match key {
-                        "linewidth_hz" | "photons_at_unit_amplitude" => number > 0.0,
-                        "depletion_ns" | "delay_ns" | "loss_db" => number >= 0.0,
-                        "efficiency" => number > 0.0 && number <= 1.0,
-                        _ => true,
-                    };
-                    if !valid {
-                        self.invalid(&format!("{path}.{key}"), "is outside its allowed range");
-                    }
-                    if !matches!(key, "phase_rad" | "delay_ns" | "loss_db") || number != 0.0 {
-                        normalized[key] = value.clone();
-                    }
+            if let Some(value) = fields.get(key).filter(|v| !v.is_null())
+                && let Some(number) = self.number(value, &format!("{path}.{key}"))
+            {
+                let valid = match key {
+                    "linewidth_hz" | "photons_at_unit_amplitude" => number > 0.0,
+                    "depletion_ns" | "delay_ns" | "loss_db" => number >= 0.0,
+                    "efficiency" => number > 0.0 && number <= 1.0,
+                    _ => true,
+                };
+                if !valid {
+                    self.invalid(&format!("{path}.{key}"), "is outside its allowed range");
+                }
+                if !matches!(key, "phase_rad" | "delay_ns" | "loss_db") || number != 0.0 {
+                    normalized[key] = value.clone();
                 }
             }
         }
@@ -1079,25 +1185,25 @@ impl Reader {
         if model.kind != Some(ModelKind::Cat) {
             self.keys(fields, "model", &["kind", "levels"]);
         }
-        if let Some(value) = fields.get("levels").filter(|v| !v.is_null()) {
-            if let Some(levels) = self.object(value, "model.levels") {
-                for (key, value) in levels {
-                    let id = if model.kind == Some(ModelKind::Cat) {
-                        model_index(key)
-                    } else {
-                        key.parse::<i64>().ok().filter(|&q| q >= 0)
-                    };
-                    let count = value
-                        .as_u64()
-                        .and_then(|n| usize::try_from(n).ok())
-                        .filter(|&n| n >= 2);
-                    match (id, count) {
-                        (Some(id), Some(count)) => {
-                            model.levels.insert(id, count);
-                        }
-                        (None, _) => self.invalid("model.levels", "keys must be qudit indices"),
-                        (_, None) => self.invalid("model", "qudits need at least two levels"),
+        if let Some(value) = fields.get("levels").filter(|v| !v.is_null())
+            && let Some(levels) = self.object(value, "model.levels")
+        {
+            for (key, value) in levels {
+                let id = if model.kind == Some(ModelKind::Cat) {
+                    model_index(key)
+                } else {
+                    key.parse::<i64>().ok().filter(|&q| q >= 0)
+                };
+                let count = value
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|&n| n >= 2);
+                match (id, count) {
+                    (Some(id), Some(count)) => {
+                        model.levels.insert(id, count);
                     }
+                    (None, _) => self.invalid("model.levels", "keys must be qudit indices"),
+                    (_, None) => self.invalid("model", "qudits need at least two levels"),
                 }
             }
         }
@@ -1305,7 +1411,7 @@ fn pair(value: &Value) -> Option<[i64; 2]> {
     Some([a.as_i64()?, b.as_i64()?])
 }
 
-fn pair_text(value: &str) -> Option<[i64; 2]> {
+pub(crate) fn pair_text(value: &str) -> Option<[i64; 2]> {
     let value = value.strip_prefix('(')?.strip_suffix(')')?;
     let (a, b) = value.split_once(',')?;
     let [a, b] = [a.trim().parse().ok()?, b.trim().parse().ok()?];
@@ -1347,7 +1453,7 @@ const LINK: &[&str] = &[
     "controllers",
     "per_controller",
 ];
-const CONTROLLER: &[&str] = &[
+pub(crate) const CONTROLLER_FIELDS: &[&str] = &[
     "clock_ghz",
     "cycles_per_timestep",
     "instruction_cycles",
@@ -1392,6 +1498,28 @@ const CONTROLLER: &[&str] = &[
     "shot",
 ];
 
+pub(crate) fn normalize_controller_record(input: &Value) -> Result<Value, Vec<Problem>> {
+    const PREFIX: &str = "control_system.controllers[0]";
+    let mut reader = Reader::default();
+    let (control, _) = reader.control(
+        Some(&json!({"controllers": [input]})),
+        None,
+        None,
+        None,
+        &|_, _| true,
+    );
+    if reader.problems.is_empty() {
+        let mut control = control.expect("given controller record");
+        return Ok(control["controllers"][0].take());
+    }
+    for problem in &mut reader.problems {
+        if let Some(path) = problem.path.strip_prefix(PREFIX) {
+            problem.path = path.strip_prefix('.').unwrap_or(path).into();
+        }
+    }
+    Err(reader.problems)
+}
+
 impl Reader {
     fn check_reference(&mut self, capture: f64, reference: f64, path: &str) {
         let ratio = capture / reference;
@@ -1407,7 +1535,7 @@ impl Reader {
         &mut self,
         input: &Value,
         path: &str,
-        qudits: &BTreeMap<i64, PhysicalQudit>,
+        qudits: Option<&BTreeMap<i64, PhysicalQudit>>,
         readout: bool,
     ) -> Vec<Value> {
         let mut unnamed_carriers = BTreeSet::new();
@@ -1415,6 +1543,36 @@ impl Reader {
         let mut lines = self.list(input, path).to_vec();
         for (index, item) in lines.iter_mut().enumerate() {
             let location = format!("{path}[{index}]");
+            if qudits.is_none() {
+                let parsed = if readout {
+                    ReadoutLine::from_dict(item).map(|line| line.as_dict())
+                } else {
+                    DriveLine::from_dict(item).map(|line| line.as_dict())
+                };
+                match parsed {
+                    Ok(line) => *item = line,
+                    Err(error) => {
+                        self.invalid(&location, &error.to_string());
+                        continue;
+                    }
+                }
+            }
+            if readout
+                && item.as_object().is_some_and(|record| {
+                    let shared = record.contains_key("qudits");
+                    record.iter().any(|(key, value)| {
+                        readout_drive_field_default(key, value, shared).is_some()
+                    })
+                })
+            {
+                match ReadoutLine::from_dict(item) {
+                    Ok(line) => *item = line.as_dict(),
+                    Err(error) => {
+                        self.invalid(&location, &error.to_string());
+                        continue;
+                    }
+                }
+            }
             let carriers = line_carriers(item).collect::<Vec<_>>();
             if carriers.is_empty() {
                 self.invalid(&location, "invalid line record");
@@ -1453,10 +1611,10 @@ impl Reader {
                                 if line.get("delay_ns").and_then(finite) == Some(0.0) {
                                     line.remove("delay_ns");
                                 }
-                                if line.len() == 1 {
-                                    if let Some(id) = line.get("qudit").and_then(Value::as_i64) {
-                                        *item = json!(id);
-                                    }
+                                if line.len() == 1
+                                    && let Some(id) = line.get("qudit").and_then(Value::as_i64)
+                                {
+                                    *item = json!(id);
                                 }
                             }
                             Err((field, message)) => {
@@ -1467,7 +1625,9 @@ impl Reader {
                 }
             }
             for (position, &id) in carriers.iter().enumerate() {
-                if !qudits.contains_key(&id) && !self.rejected_qudits.contains(&id) {
+                if qudits.is_some_and(|qudits| !qudits.contains_key(&id))
+                    && !self.rejected_qudits.contains(&id)
+                {
                     self.invalid(&location, "line reaches a qudit outside the system");
                 }
                 if (!named && !unnamed_carriers.insert(id))
@@ -1484,10 +1644,11 @@ impl Reader {
         &mut self,
         input: Option<&Value>,
         declared: Option<f64>,
-        qudits: &BTreeMap<i64, PhysicalQudit>,
+        variant_clock: Option<f64>,
+        qudits: Option<&BTreeMap<i64, PhysicalQudit>>,
         backend_given: &dyn Fn(&str, &str) -> bool,
     ) -> (Option<Value>, f64) {
-        let default_clock = declared.unwrap_or(2.0);
+        let default_clock = declared.or(variant_clock).unwrap_or(2.0);
         let Some(input) = input.filter(|value| !value.is_null()) else {
             return (None, default_clock);
         };
@@ -1513,25 +1674,18 @@ impl Reader {
         for (index, value) in controllers.iter().enumerate() {
             let base = format!("control_system.controllers[{index}]");
             if let Some(controller) = self.object(value, &base) {
-                self.keys(controller, &base, CONTROLLER);
+                self.keys(controller, &base, CONTROLLER_FIELDS);
                 let output = &mut normalized["controllers"][index];
-                if let Some(shot) = controller.get("shot").filter(|shot| !shot.is_null()) {
-                    if let Err(error) = crate::controller::Shot::from_dict(shot) {
-                        self.invalid(&format!("{base}.shot"), &error.to_string());
-                    }
+                if let Some(shot) = controller.get("shot").filter(|shot| !shot.is_null())
+                    && let Err(error) = crate::controller::Shot::from_dict(shot)
+                {
+                    self.invalid(&format!("{base}.shot"), &error.to_string());
                 }
                 if let Some(lines) = controller.get("coupling_lines") {
-                    output["coupling_lines"] =
-                        self.coupling_lines(lines, &format!("{base}.coupling_lines"), qudits);
-                    for line in output["coupling_lines"].as_array().unwrap() {
-                        let carriers = crate::target::line_carriers(line).collect::<Vec<_>>();
-                        if !coupling_owners.insert(carriers) {
-                            self.invalid(
-                                &format!("{base}.coupling_lines"),
-                                "a coupling line is assigned to more than one output",
-                            );
-                        }
-                    }
+                    let path = format!("{base}.coupling_lines");
+                    let lines = self.coupling_lines(lines, &path, qudits);
+                    self.check_coupling_line_owners(&lines, &path, &mut coupling_owners);
+                    output["coupling_lines"] = Value::Array(lines);
                 }
                 if let Some(lines) = controller.get("move_lines") {
                     let path = format!("{base}.move_lines");
@@ -1547,9 +1701,24 @@ impl Reader {
                             .invalid(&path, "a system file can only give an empty move-line list"),
                     }
                 }
-                if let Some(backend) = controller
-                    .get("backend")
-                    .filter(|value| !value.is_null() && !value.is_string())
+                let backend = controller.get("backend");
+                if let Some(value @ Value::String(name)) = backend
+                    && name.chars().all(|character| {
+                        // Python also strips the ASCII information separators.
+                        character.is_whitespace() || matches!(character, '\x1c'..='\x1f')
+                    })
+                {
+                    self.invalid_value(
+                        &format!("{base}.backend"),
+                        &format!(
+                            "Controller.backend names an installed backend, or is None for none, got {}",
+                            PythonString(name),
+                        ),
+                        value,
+                        None,
+                    );
+                } else if let Some(backend) =
+                    backend.filter(|value| !value.is_null() && !value.is_string())
                 {
                     let path = format!("{base}.backend");
                     let identity = backend
@@ -1560,11 +1729,16 @@ impl Reader {
                         });
                     if let Some((name, id)) = identity {
                         if !backend_given(name, id) {
+                            let fix = if variant_clock.is_some() {
+                                "supply that backend to replace_with_backends"
+                            } else {
+                                "supply that backend to from_dict_with_backends or load_with_backends"
+                            };
                             self.record(
                                 &path,
                                 ProblemKind::Invalid,
                                 &format!("backend {name:?} of {id} is not given"),
-                                Some("supply that backend to from_dict_with_backends or load_with_backends"),
+                                Some(fix),
                             );
                         }
                     } else {
@@ -1592,8 +1766,8 @@ impl Reader {
                     );
                 }
                 if let Some(value) = controller.get("waveform_memory") {
-                    use crate::controller::WaveformMemoryScope;
-                    match WaveformMemoryScope::from_value(value) {
+                    use crate::controller::{WaveformMemoryScope, waveform_memory_scope};
+                    match waveform_memory_scope(value) {
                         Some(WaveformMemoryScope::PerLine) => {
                             if let Some(fields) = output.as_object_mut() {
                                 fields.remove("waveform_memory");
@@ -1677,8 +1851,11 @@ impl Reader {
                 }
                 if let Some(supports) = controller.get("supports").filter(|value| !value.is_null())
                 {
-                    output["supports"] =
-                        self.supported_capabilities(supports, &format!("{base}.supports"));
+                    output["supports"] = self.supported_capabilities(
+                        supports,
+                        &format!("{base}.supports"),
+                        qudits.is_none(),
+                    );
                 }
                 if let Some(detectors) = controller.get("detectors") {
                     output["detectors"] =
@@ -1696,7 +1873,7 @@ impl Reader {
                 }
                 if let Some(value) = controller.get("processors") {
                     let links = fields.get("links").and_then(Value::as_object);
-                    match crate::controller::file::processors(value, links) {
+                    match crate::controller::file::processors(value, links, qudits.is_some()) {
                         Ok(processors) => output["processors"] = processors,
                         Err((field, message)) => self.invalid(&format!("{base}.{field}"), message),
                     }
@@ -1754,10 +1931,19 @@ impl Reader {
                             0
                         };
                         if !value.as_i64().is_some_and(|n| n >= min) {
-                            self.invalid(
-                                &format!("{base}.{field}"),
-                                "invalid controller cycle count",
-                            );
+                            let path = format!("{base}.{field}");
+                            if qudits.is_none() {
+                                let message = if value.as_i64().is_some_and(|cycles| cycles < 0) {
+                                    format!("cannot be negative, got {value}")
+                                } else {
+                                    format!(
+                                        "must be a whole number of at least {min} cycles, got {value}"
+                                    )
+                                };
+                                self.invalid_value(&path, &message, value, None);
+                            } else {
+                                self.invalid(&path, "invalid controller cycle count");
+                            }
                         }
                     }
                 }
@@ -1768,9 +1954,9 @@ impl Reader {
                     let valid = peers.as_u64().is_some()
                         || peers.as_object().is_some_and(|peers| {
                             peers.iter().all(|(key, value)| {
-                                key.parse::<usize>()
-                                    .is_ok_and(|peer| peer < controllers.len() && peer != index)
-                                    && value.as_u64().is_some()
+                                key.parse::<usize>().is_ok_and(|peer| {
+                                    qudits.is_none() || (peer < controllers.len() && peer != index)
+                                }) && value.as_u64().is_some()
                             })
                         });
                     if !valid {
@@ -1779,45 +1965,45 @@ impl Reader {
                 }
             }
         }
-        if let Some(links) = fields.get("links") {
-            if let Some(links) = self.object(links, "control_system.links") {
-                for (name, link) in links {
-                    let path = format!("control_system.links.{name}");
-                    let Some(row) = self.object(link, &path) else {
-                        continue;
-                    };
-                    self.keys(row, &path, LINK);
-                    if let Some(ids) = row.get("controllers").filter(|value| !value.is_null())
-                        && !ids.as_array().is_some_and(|ids| {
-                            let mut seen = BTreeSet::new();
-                            ids.iter().all(|value| {
-                                value
-                                    .as_u64()
-                                    .and_then(|id| usize::try_from(id).ok())
-                                    .is_some_and(|id| id < controllers.len() && seen.insert(id))
-                            })
+        if let Some(links) = fields.get("links")
+            && let Some(links) = self.object(links, "control_system.links")
+        {
+            for (name, link) in links {
+                let path = format!("control_system.links.{name}");
+                let Some(row) = self.object(link, &path) else {
+                    continue;
+                };
+                self.keys(row, &path, LINK);
+                if let Some(ids) = row.get("controllers").filter(|value| !value.is_null())
+                    && !ids.as_array().is_some_and(|ids| {
+                        let mut seen = BTreeSet::new();
+                        ids.iter().all(|value| {
+                            value
+                                .as_u64()
+                                .and_then(|id| usize::try_from(id).ok())
+                                .is_some_and(|id| id < controllers.len() && seen.insert(id))
                         })
+                    })
+                {
+                    self.invalid(
+                        &format!("{path}.controllers"),
+                        "expected distinct indices of configured controllers",
+                    );
+                }
+                for field in ["fixed_ns", "bytes_per_ns", "feedback_ns"] {
+                    if row
+                        .get(field)
+                        .is_some_and(|v| !finite(v).is_some_and(|n| n >= 0.0))
                     {
-                        self.invalid(
-                            &format!("{path}.controllers"),
-                            "expected distinct indices of configured controllers",
-                        );
+                        self.invalid(&path, "link has a negative or invalid cost");
                     }
-                    for field in ["fixed_ns", "bytes_per_ns", "feedback_ns"] {
-                        if row
-                            .get(field)
-                            .is_some_and(|v| !finite(v).is_some_and(|n| n >= 0.0))
-                        {
-                            self.invalid(&path, "link has a negative or invalid cost");
-                        }
-                    }
-                    for (field, min) in [("slots", 1), ("slot_bytes", 25)] {
-                        if row
-                            .get(field)
-                            .is_some_and(|v| !v.as_u64().is_some_and(|n| n >= min))
-                        {
-                            self.invalid(&path, "link has an invalid slot count or size");
-                        }
+                }
+                for (field, min) in [("slots", 1), ("slot_bytes", 25)] {
+                    if row
+                        .get(field)
+                        .is_some_and(|v| !v.as_u64().is_some_and(|n| n >= min))
+                    {
+                        self.invalid(&path, "link has an invalid slot count or size");
                     }
                 }
             }
@@ -1829,30 +2015,47 @@ impl Reader {
         let Some(layout) = input.filter(|v| !v.is_null()) else {
             return qudits.keys().copied().collect();
         };
+        let Some(entries) = layout.as_array() else {
+            self.invalid_value("layout", "must be a list", layout, None);
+            return Vec::new();
+        };
         let mut ids = Vec::new();
         let mut seen = BTreeSet::new();
-        for (i, value) in self.list(layout, "layout").iter().enumerate() {
+        for (i, value) in entries.iter().enumerate() {
             let path = format!("layout[{i}]");
             if let Some(id) = value.as_i64() {
                 if !qudits.contains_key(&id) && !self.rejected_qudits.contains(&id) {
-                    self.invalid(&path, "carrier is not in the system");
+                    self.invalid_value(&path, "carrier is not in the system", value, None);
                 } else if !seen.insert(id) {
-                    self.record(
+                    self.invalid_value(
                         &path,
-                        ProblemKind::Invalid,
                         "duplicate carrier",
+                        value,
                         Some("each qudit names a different carrier"),
                     );
                 }
                 ids.push(id);
             } else {
-                self.invalid(&path, "must be a carrier index");
+                self.invalid_value(&path, "must be a carrier index", value, None);
             }
         }
-        if ids.is_empty() && layout.as_array().is_some_and(Vec::is_empty) {
-            self.invalid("layout", "layout needs a qudit");
+        if entries.is_empty() {
+            self.invalid_value("layout", "layout needs a qudit", layout, None);
         }
         ids
+    }
+}
+
+pub(super) fn replacement_layout(
+    layout: &[i64],
+    qudits: &BTreeMap<i64, PhysicalQudit>,
+) -> Result<Vec<i64>, SystemError> {
+    let mut reader = Reader::default();
+    let layout = reader.layout(Some(&json!(layout)), qudits);
+    if reader.problems.is_empty() {
+        Ok(layout)
+    } else {
+        Err(SystemError::Definition(reader.problems))
     }
 }
 
@@ -1973,14 +2176,7 @@ pub(super) fn check_definitions(
     }
     crate::check_abi().map_err(SystemError::Native)?;
     for (name, module) in definitions {
-        let slice = |text: &str| sys::cqp_load_text {
-            data: text.as_ptr().cast(),
-            size: text.len(),
-        };
-        let input = sys::cqp_load_definition {
-            name: slice(name),
-            module: slice(module),
-        };
+        let input = crate::module::load_definition(name, module);
         // SAFETY: Input and both byte slices are borrowed only for this call.
         let status = unsafe { sys::cqp_check_calibration_definition(&input, clock_ghz) };
         match crate::module::check_status(status) {
@@ -2084,6 +2280,52 @@ pub(super) fn read_drifted_qudit(
     }
 }
 
+pub(super) fn read_qudit_replacement(input: &Value) -> Result<PhysicalQudit, SystemError> {
+    let mut qudit = read_drifted_qudit(input, 0)?;
+    if let Some(site) = input.get("site").filter(|value| !value.is_null()) {
+        let Some(site) = site.as_i64().filter(|&id| id >= 0) else {
+            let mut reader = Reader::default();
+            reader.invalid("qudits[0].site", "site must be a nonnegative integer");
+            return Err(SystemError::Definition(reader.problems));
+        };
+        qudit.site = Some(site);
+    }
+    Ok(qudit)
+}
+
+pub(super) fn read_coupling_replacement(input: &Value) -> Result<Coupling, SystemError> {
+    let mut reader = Reader::default();
+    let Some(Connection {
+        path,
+        qudits,
+        strength: strength_hz,
+        fields,
+    }) = reader.connection(input, 0, false)
+    else {
+        return Err(SystemError::Definition(reader.problems));
+    };
+    if qudits[0] == qudits[1] || qudits.iter().any(|&id| id < 0) {
+        reader.invalid(
+            &format!("{path}.qudits"),
+            "connection requires distinct nonnegative qudits",
+        );
+    }
+    let calibrations = reader.calibrations(
+        fields.get("calibrations"),
+        &format!("{path}.calibrations"),
+        true,
+    );
+    if reader.problems.is_empty() {
+        Ok(Coupling {
+            qudits,
+            strength_hz,
+            calibrations,
+        })
+    } else {
+        Err(SystemError::Definition(reader.problems))
+    }
+}
+
 pub(super) fn read_dispersive(input: &Value) -> Result<DispersiveReadout, SystemError> {
     let mut reader = Reader::default();
     let readout = reader.readout(input, "readout");
@@ -2093,31 +2335,62 @@ pub(super) fn read_dispersive(input: &Value) -> Result<DispersiveReadout, System
     }
 }
 
-pub(super) fn read(input: &Value) -> Result<QuantumSystem, SystemError> {
-    read_with_backends(input, &|_, _| false)
+pub(super) fn read_fluorescence(input: &Value) -> Result<FluorescenceReadout, SystemError> {
+    let mut reader = Reader::default();
+    let readout = reader.fluorescence_readout(input, "readout");
+    match readout {
+        Some(readout) if reader.problems.is_empty() => Ok(readout),
+        _ => Err(SystemError::Definition(reader.problems)),
+    }
+}
+
+pub(super) fn read(input: &Value, file: Option<&Path>) -> Result<QuantumSystem, SystemError> {
+    read_with_backends(input, file, &|_, _| false)
 }
 
 pub(super) fn read_with_backends(
     input: &Value,
+    file: Option<&Path>,
     backend_given: &dyn Fn(&str, &str) -> bool,
 ) -> Result<QuantumSystem, SystemError> {
-    read_definition(input, None, backend_given)
+    let mut system = read_definition(input, None, None, backend_given, None)?;
+    system.source = file.map(|path| format!("file {}", path.display()).into());
+    super::upgrade_notice::collect(&mut system.upgrade_notices, input, file);
+    Ok(system)
+}
+
+pub(super) fn read_with_measurement(
+    input: &Value,
+    measurement: &MeasurementCalibration,
+) -> Result<QuantumSystem, SystemError> {
+    read_definition(input, None, Some(measurement), &|_, _| false, None)
+}
+
+pub(super) fn read_replacement(
+    input: &Value,
+    fallback_clock: f64,
+    backend_given: &dyn Fn(&str, &str) -> bool,
+) -> Result<QuantumSystem, SystemError> {
+    read_definition(input, None, None, backend_given, Some(fallback_clock))
 }
 
 fn read_definition(
     input: &Value,
     preset: Option<CompileData>,
+    measurement: Option<&MeasurementCalibration>,
     backend_given: &dyn Fn(&str, &str) -> bool,
+    variant_clock: Option<f64>,
 ) -> Result<QuantumSystem, SystemError> {
     let mut reader = Reader::default();
     let Some(fields) = reader.object(input, "") else {
         return Err(SystemError::Definition(reader.problems));
     };
     reader.keys(fields, "", TOP);
-    for field in REFUSED {
-        if fields.contains_key(*field) {
-            reader.unsupported(field, "system-file component uses Python target data");
-        }
+    if fields.contains_key("calibrated") {
+        reader.unsupported(
+            "calibrated",
+            "system-file component uses Python target data",
+        );
     }
     let format = fields
         .get("format")
@@ -2152,7 +2425,13 @@ fn read_definition(
         if fields.keys().all(|key| {
             matches!(
                 key.as_str(),
-                "name" | "format" | "written_by" | "layout" | "calibration" | "measurement_run"
+                "name"
+                    | "format"
+                    | "written_by"
+                    | "layout"
+                    | "calibration"
+                    | "measurement_run"
+                    | "calibrations"
             )
         }) {
             let runtime_factory = registry::resolve(&name, false);
@@ -2177,19 +2456,21 @@ fn read_definition(
                     system.written_by = Some(writer.to_owned());
                 }
                 for key in ["calibration", "measurement_run"] {
-                    if fields.get(key).is_some_and(|value| !value.is_null()) {
+                    if fields.get(key).is_some_and(|value| !value.is_null())
+                        || (key == "calibration" && measurement.is_some())
+                    {
                         reader.invalid(key, "set calibration overrides in the registered factory");
                     }
                 }
                 if !reader.problems.is_empty() {
                     return Err(SystemError::Definition(reader.problems));
                 }
-                return Ok(system);
+                return with_reference_definitions(system, fields, reader);
             }
             if let Some(preset) = embedded {
                 let mut target =
                     crate::Target::from_json(preset.target).map_err(SystemError::Target)?;
-                target.set_unit_warning_carriers(preset.frame_frequencies.iter().copied());
+                target.set_unit_warning_carriers(preset.carrier_frequencies.iter().copied());
                 let mut description = preset.description.clone();
                 let layout = fields.get("layout").filter(|layout| !layout.is_null());
                 if let Some(layout) = layout {
@@ -2221,15 +2502,19 @@ fn read_definition(
                             None
                         }
                     });
-                return read_definition(
+                let system = read_definition(
                     &description,
                     Some(CompileData::Registered {
                         target: Box::new(target),
+                        write_reference: true,
                         layout_explicit: layout.is_some(),
                         calibration,
                     }),
+                    measurement,
                     backend_given,
-                );
+                    variant_clock,
+                )?;
+                return with_reference_definitions(system, fields, reader);
             }
         }
         reader.unsupported(
@@ -2357,13 +2642,12 @@ fn read_definition(
             if let (Some(first), Some(readout)) = (
                 first_frequency,
                 row.readout.as_ref().and_then(|r| r.frequency),
-            ) {
-                if !same_frequency_kind(first, readout) {
-                    reader.invalid(
-                        &format!("qudits[{}].readout.frequency_hz", positions[&id]),
-                        "readout frequency has a different reference",
-                    );
-                }
+            ) && !same_frequency_kind(first, readout)
+            {
+                reader.invalid(
+                    &format!("qudits[{}].readout.frequency_hz", positions[&id]),
+                    "readout frequency has a different reference",
+                );
             }
         }
     }
@@ -2382,7 +2666,8 @@ fn read_definition(
     let (control_system, clock_ghz) = reader.control(
         fields.get("control_system"),
         declared,
-        &qudits,
+        variant_clock,
+        Some(&qudits),
         backend_given,
     );
     if legacy_peer_writer(fields.get("written_by"))
@@ -2400,26 +2685,36 @@ fn read_definition(
         return Err(SystemError::Definition(reader.problems));
     }
     check_definitions(&definitions, clock_ghz)?;
-    let source_calibration = MeasurementCalibration::for_system(fields)?
+    let measurement = match measurement {
+        Some(calibration) => Some(calibration.clone()),
+        None => MeasurementCalibration::for_system(fields)?,
+    };
+    let source_calibration = measurement
         .map(|calibration| SourceCalibration::apply(calibration, &mut qudits, &mut couplings))
         .transpose()?
         .map(Arc::new);
     let compile_data = match preset {
         Some(CompileData::Registered {
             mut target,
+            write_reference,
             layout_explicit,
             calibration,
         }) => {
+            target.set_system_name(&name);
             if target.layout() != layout {
                 target.replace_layout(&layout);
             }
             CompileData::Registered {
                 target,
+                write_reference,
                 layout_explicit,
                 calibration,
             }
         }
-        _ => CompileData::Inline(derive_spectrum(&model, &qudits, &couplings, dress)?),
+        _ if variant_clock.is_some() => {
+            CompileData::Inline(InlineSpectrum::Deferred(Arc::default()))
+        }
+        _ => CompileData::inline(derive_spectrum(&model, &qudits, &couplings, dress)?),
     };
     let link_order = control_system
         .as_ref()
@@ -2428,12 +2723,15 @@ fn read_definition(
         .unwrap_or_default();
     let mut system = QuantumSystem {
         name,
+        source: None,
         factory_reference: false,
         model,
-        qudits,
+        qudits: Arc::new(qudits),
         layout,
         geometry,
         couplings,
+        coupling_operators: Default::default(),
+        coupling_control_callbacks: Default::default(),
         tuning_curves,
         residual_zz,
         readout_crosstalk,
@@ -2449,12 +2747,19 @@ fn read_definition(
             .and_then(Value::as_str)
             .map(str::to_owned),
         control_system,
+        upgrade_notices: Vec::new(),
+        controller_move_rules: Default::default(),
         link_order,
         definitions,
+        reference_definitions: false,
         source_calibration,
         rabi_responses: Default::default(),
         compile_data,
     };
+    reader.charge_couplings(fields, &mut system);
+    if !reader.problems.is_empty() {
+        return Err(SystemError::Definition(reader.problems));
+    }
     let calibrated = match &system.compile_data {
         CompileData::Registered { target, .. } => {
             super::target::registered_measurements(&system, target)?
@@ -2465,6 +2770,22 @@ fn read_definition(
         (calibrated, &mut system.compile_data)
     {
         **target = calibrated;
+    }
+    Ok(system)
+}
+
+fn with_reference_definitions(
+    mut system: QuantumSystem,
+    fields: &Map<String, Value>,
+    mut reader: Reader,
+) -> Result<QuantumSystem, SystemError> {
+    if fields.contains_key("calibrations") {
+        let definitions = read_definitions(fields, &mut reader);
+        if !reader.problems.is_empty() {
+            return Err(SystemError::Definition(reader.problems));
+        }
+        system.replace_mlir_definitions(definitions)?;
+        system.reference_definitions = true;
     }
     Ok(system)
 }

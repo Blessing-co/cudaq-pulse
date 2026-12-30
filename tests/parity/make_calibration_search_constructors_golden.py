@@ -19,7 +19,7 @@ def floats(state):
     return [None if math.isnan(value) else value for value in state.as_floats()]
 
 
-def main():
+def fixture():
     result = {}
     nelder = NelderMead(
         ((1.0, 0.0), (2.0, 0.0), (1.0, 1.0)), (3.0, 2.0, 4.0), 1, 2, (2.0, -1.0), 1.25, 0.02
@@ -41,10 +41,10 @@ def main():
             "point": point,
             "done": done,
         }
-    Path(__file__).with_name("calibration_search_constructors.json").write_text(
-        json.dumps(result, allow_nan=False, indent=2) + "\n"
-    )
+    return result
 
 
 if __name__ == "__main__":
-    main()
+    Path(__file__).with_name("calibration_search_constructors.json").write_text(
+        json.dumps(fixture(), allow_nan=False, indent=2) + "\n", encoding="utf-8"
+    )

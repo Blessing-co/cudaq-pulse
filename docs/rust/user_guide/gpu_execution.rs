@@ -37,6 +37,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         docs_snippets::region("simulate");
     }
     // [docs:simulate]
+    use cudaq_pulse::system::QuantumSystem;
+    use serde_json::json;
+
+    let system = QuantumSystem::from_dict(&json!({
+        "format": "cudaq-pulse.system/1",
+        "name": "one-qubit-demo",
+        "clock_ghz": 2.0,
+        "model": {"kind": "transmon"},
+        "qudits": [{
+            "index": 0,
+            "frequency_hz": 5.0e9,
+            "anharmonicity_hz": -200.0e6,
+            "t1_us": 50.0,
+            "t2_star_us": 30.0,
+            "drive": {"kind": "microwave", "amplitude_scale_rad_per_ns": 1.0},
+        }],
+    }))?;
+    let target = system.target()?;
+
     #[kernel]
     fn x_gate() {
         let qudit = qudit(0)?;
@@ -66,6 +85,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // [/docs:simulate]
 
     let cpu = scheduled.propagate_cpu(&options)?;
-    assert!(cpu.probability(1).unwrap() > 0.98);
+    assert_eq!(cpu.dimension(), 3);
+    assert!((cpu.probability(1).unwrap() - 0.988_415_616_207_468_4).abs() < 1e-6);
     Ok(())
 }

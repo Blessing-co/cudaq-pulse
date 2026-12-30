@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, fs, path::Path};
 
 use cudaq_pulse::export::{
     ControllerProgram, ExportOptions, Expression, Scalar, evaluate_expression, sample_waveform,
-    shape_key, shape_known,
+    sample_waveform_at, shape_key, shape_known,
 };
 use cudaq_pulse::{
     BuildResult, CompileOptions, LoopMode, Module, ReadOptions, Target, compile, kernel,
@@ -159,6 +159,58 @@ fn native_sampling_matches_python_quadratures() {
 }
 
 #[test]
+fn waveform_sample_offsets_match_python() -> Result<(), Box<dyn std::error::Error>> {
+    use cudaq_pulse::{
+        ErrorKind,
+        export::{Waveform, WaveformError, WaveformSamples},
+    };
+
+    #[derive(Deserialize)]
+    struct Case {
+        name: String,
+        node: Waveform,
+        duration: i64,
+        rate: [i64; 2],
+        at: f64,
+        samples: WaveformSamples,
+    }
+
+    let cases: Vec<Case> = serde_json::from_str(include_str!(
+        "../../../tests/parity/waveform_sample_offsets.json"
+    ))?;
+    for case in cases {
+        let [num, den] = case.rate;
+        let sample = |at| sample_waveform_at(&case.node, case.duration, num, den, at);
+        let result = sample(case.at)?;
+        let leading = sample_waveform(&case.node, case.duration, num, den)?;
+        assert_eq!(sample(0.0)?, leading, "{}", case.name);
+        assert_ne!(result, leading, "{}", case.name);
+        for (actual, expected) in [
+            (&result.re, &case.samples.re),
+            (&result.im, &case.samples.im),
+        ] {
+            assert_eq!(actual.len(), expected.len(), "{}", case.name);
+            for (actual, expected) in actual.iter().zip(expected) {
+                assert!(
+                    (actual - expected).abs() <= 1e-15,
+                    "{}: {actual} versus {expected}",
+                    case.name
+                );
+            }
+        }
+        for invalid in [-0.1, 1.0, f64::NAN, f64::INFINITY] {
+            assert!(matches!(
+                sample(invalid),
+                Err(WaveformError::Native(error))
+                    if error.kind() == ErrorKind::InvalidValue
+                        && error.to_string().contains("at must be at least 0 and less than 1")
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn expression_reuses_terms_and_accepts_readouts_and_answers() {
     let expression: Expression = serde_json::from_str(
         r#"{"op":"add","type":"int","terms":[{"op":"mul","type":"int",
@@ -258,6 +310,52 @@ fn flat_parts_keep_global_indices_and_use_controller_clocks() {
             }
             assert_eq!(actual, expected, "{case}");
         }
+    }
+}
+
+#[test]
+fn scheduled_flat_exports_select_one_controller_at_its_clock() {
+    #[kernel]
+    fn two_drives() {
+        let a = qudit(0)?;
+        let b = qudit(1)?;
+        let mut first = drive_line(&a)?;
+        let mut second = drive_line(&b)?;
+        drive(&mut first, square(32, 0.1)?)?;
+        drive(&mut second, square(32, 0.1)?)?;
+    }
+
+    let index: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tests/parity/controller_v1_abi.json")).unwrap();
+    let source = &index["validation_programs"]["validation--mixed-clocks"];
+    let target = Target::from_json(source["target"].to_string()).unwrap();
+    let program = compile(&two_drives(&target).unwrap(), &CompileOptions::default())
+        .unwrap()
+        .lower(&[])
+        .unwrap();
+    let options = ExportOptions::new("validation", &target);
+    assert!(
+        program
+            .export_v1(&options, None)
+            .unwrap_err()
+            .to_string()
+            .contains("pass controller=")
+    );
+    for (controller, clock, duration) in [(0, 1.0, 32), (1, 0.5, 16)] {
+        let part: serde_json::Value =
+            serde_json::from_slice(&program.export_v1(&options, Some(controller)).unwrap())
+                .unwrap();
+        assert_eq!(part["controller"], controller);
+        assert_eq!(part["clock_ghz"], clock);
+        let events = part["events"].as_array().unwrap();
+        let [event] = events.as_slice() else {
+            panic!("expected one drive in a controller part")
+        };
+        assert_eq!(event["kind"], "drive");
+        assert_eq!(event["index"], controller);
+        assert_eq!(event["line"], controller);
+        assert_eq!(event["qudit"], controller);
+        assert_eq!(event["duration_cycles"], duration);
     }
 }
 

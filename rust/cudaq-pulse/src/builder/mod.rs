@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Rust kernel authoring with explicit host and recorded control flow.
+//! Internal recorder for the Rust kernel macro.
 //!
 //! Python's `compare_symbolic`, `compare_measurement`, and `bad_attribute`
 //! corpus cases name errors caught by Rust's type checker. Kernel parameters
@@ -24,10 +24,9 @@
 //! fn missing(line: DriveLine) { let _ = line.missing; }
 //! ```
 //!
-//! The Python tracer refuses the corpus's `while_loop` case. A Rust host
-//! `while` loop may emit a fixed number of operations as its body runs.
-//! Use a builder region for recorded loops, and use `if_` to branch on a
-//! measurement or a classical answer bit.
+//! The Python tracer and the Rust kernel macro both refuse the corpus's
+//! `while_loop` case. The macro lowers supported loops and branches into
+//! recorder regions.
 
 mod area_intent;
 mod chosen;
@@ -37,6 +36,8 @@ mod definitions;
 mod gates;
 mod motion;
 mod numeric;
+#[cfg(feature = "macros")]
+pub(crate) use numeric::float_array_element_name;
 mod pulse;
 mod regions;
 mod returns;
@@ -54,7 +55,9 @@ use std::{
 };
 
 use crate::{
-    LineRole, Target, packed_schema as packed,
+    LineRole, Target,
+    formatting::PythonString,
+    packed_schema as packed,
     units::{RoundDirection, Time, UnitError},
 };
 
@@ -65,7 +68,7 @@ pub use classical::{
 };
 use conditions::CompoundFact;
 pub use conditions::Cond;
-pub use definitions::{Definition, DefinitionLines};
+pub use definitions::{Definition, DefinitionLines, StoredGate};
 use motion::MotionState;
 pub use motion::{CouplingLine, CouplingPlacement, CouplingPump, MoveLine, SiteMove};
 use numeric::NumericKey;
@@ -97,6 +100,11 @@ pub type BuildResult<T> = Result<T, BuildError>;
 pub enum BuildError {
     /// An operation received an invalid argument.
     InvalidInput(&'static str),
+    /// The requested named line does not reach the carrier.
+    #[doc = include_str!("../python_links/BuildError/UnknownNamedLine.md")]
+    UnknownNamedLine(String),
+    /// A coupling line's target has no single resolved pump tone.
+    CouplingTone(String),
     /// A classical argument has a different element count than its declaration.
     ClassicalArgumentLength {
         /// Name of the compiled function.
@@ -114,6 +122,13 @@ pub enum BuildError {
     InvalidWaveform(&'static str),
     /// The kernel exceeds a supported recording or target limit.
     LimitExceeded(&'static str),
+    /// Recording attempted to write another operation after reaching its budget.
+    TraceLimitExceeded {
+        /// Maximum number of operations in the recording.
+        limit: usize,
+        /// Source location of the operation that would exceed the budget.
+        location: &'static SourceLocation<'static>,
+    },
     /// A requested calibration is unavailable or invalid.
     Calibration(&'static str),
     /// A fixed qudit's system differs from the kernel's compile target.
@@ -123,6 +138,10 @@ pub enum BuildError {
         system: String,
         /// The fixed physical carrier.
         carrier: i64,
+        /// The name of the kernel's compile target, when available.
+        target_system: Option<String>,
+        /// Source location of the handle binding.
+        location: &'static SourceLocation<'static>,
     },
     /// A handle belongs to a different kernel recording.
     WrongBuilder,
@@ -157,6 +176,13 @@ impl fmt::Display for BuildError {
             | Self::InvalidWaveform(reason)
             | Self::LimitExceeded(reason)
             | Self::Calibration(reason) => f.write_str(reason),
+            Self::TraceLimitExceeded { limit, .. } => write!(
+                f,
+                "the kernel traces more than {limit} operations. Increase max_traced_operations on #[kernel]"
+            ),
+            Self::UnknownNamedLine(diagnostic) | Self::CouplingTone(diagnostic) => {
+                f.write_str(diagnostic)
+            }
             Self::ClassicalArgumentLength {
                 function,
                 argument,
@@ -169,11 +195,20 @@ impl fmt::Display for BuildError {
                 expected.element_name(),
                 expected.descriptor(),
             ),
-            Self::QuantumSystemMismatch { system, carrier } => {
+            Self::QuantumSystemMismatch {
+                system,
+                carrier,
+                target_system,
+                ..
+            } => {
                 write!(
                     f,
-                    "qudit {carrier} of {system} differs from the kernel's compile target"
-                )
+                    "bound_qudit(): qudit {carrier} of {system} differs from the kernel's compile target"
+                )?;
+                if let Some(name) = target_system {
+                    write!(f, " {}", PythonString(name))?;
+                }
+                f.write_str(": take the handle from the quantum system the kernel was compiled for")
             }
             Self::WrongBuilder => f.write_str("this value comes from another kernel builder"),
             Self::OutOfScope => f.write_str("this value is outside its kernel region"),
@@ -196,10 +231,12 @@ impl fmt::Display for BuildError {
 impl std::error::Error for BuildError {}
 
 impl BuildError {
-    /// Location of the kernel assertion, when recording failed at one.
+    /// Source location of an assertion, incompatible handle binding, or exceeded trace budget.
     pub const fn location(&self) -> Option<&'static SourceLocation<'static>> {
         match self {
-            Self::AssertionFailed { location, .. } => Some(*location),
+            Self::AssertionFailed { location, .. }
+            | Self::QuantumSystemMismatch { location, .. }
+            | Self::TraceLimitExceeded { location, .. } => Some(*location),
             _ => None,
         }
     }
@@ -209,7 +246,10 @@ impl BuildError {
         match self {
             Self::InvalidDuration(_) => Some(crate::ErrorCode::InvalidDuration),
             Self::InvalidWaveform(_) => Some(crate::ErrorCode::InvalidWaveform),
-            Self::LimitExceeded(_) => Some(crate::ErrorCode::LimitExceeded),
+            Self::UnknownNamedLine(_) => Some(crate::ErrorCode::ControlSystem),
+            Self::LimitExceeded(_) | Self::TraceLimitExceeded { .. } => {
+                Some(crate::ErrorCode::LimitExceeded)
+            }
             Self::Calibration(_) => Some(crate::ErrorCode::Calibration),
             Self::AssertionFailed { .. } => Some(crate::ErrorCode::KernelRaised),
             Self::Native(error) => error.error_code(),
@@ -485,10 +525,14 @@ pub struct KernelBuilder<'a> {
     next_id: i64,
     qudit_count: i64,
     op_count: usize,
+    pub(crate) max_traced_operations: usize,
+    #[cfg(feature = "macros")]
+    pub(crate) unroll_threshold: usize,
     expectation_count: usize,
     has_definition_calls: bool,
     has_rolled_classical_calls: bool,
     uses_float_duration: bool,
+    uses_float_sigma: bool,
     qudits: BTreeMap<(usize, i64), Qudit>,
     compact_root_qudits: u64,
     lines: Vec<LineState>,
@@ -545,10 +589,14 @@ impl<'a> KernelBuilder<'a> {
             next_id: 0,
             qudit_count: 0,
             op_count: 0,
+            max_traced_operations: 100_000_000,
+            #[cfg(feature = "macros")]
+            unroll_threshold: 8,
             expectation_count: 0,
             has_definition_calls: false,
             has_rolled_classical_calls: false,
             uses_float_duration: false,
+            uses_float_sigma: false,
             qudits: BTreeMap::new(),
             compact_root_qudits: 0,
             lines: Vec::new(),
@@ -574,18 +622,15 @@ impl<'a> KernelBuilder<'a> {
         })
     }
 
-    /// Return the program clock frequency in GHz.
-    pub fn clock_ghz(&self) -> f64 {
-        self.clock_ghz
-    }
-
     /// Return the carrier count implied by the bound physical IDs.
-    pub fn qudit_count(&self) -> i64 {
+    #[cfg(test)]
+    pub(crate) fn qudit_count(&self) -> i64 {
         self.qudit_count
     }
 
     /// Return the number of operations recorded so far.
-    pub fn op_count(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn op_count(&self) -> usize {
         self.op_count
     }
 
@@ -593,8 +638,9 @@ impl<'a> KernelBuilder<'a> {
     ///
     /// Use an empty message for a bare assertion. Runtime conditions are
     /// recorded with [`Self::if_cond`].
+    #[cfg(any(test, feature = "macros"))]
     #[track_caller]
-    pub fn check(&self, condition: bool, message: impl Into<String>) -> BuildResult<()> {
+    pub(crate) fn check(&self, condition: bool, message: impl Into<String>) -> BuildResult<()> {
         self.ready()?;
         if condition {
             return Ok(());
@@ -606,18 +652,12 @@ impl<'a> KernelBuilder<'a> {
     }
 
     /// Borrow the completed recording as a packed word stream.
-    pub fn words(&self) -> BuildResult<&[i64]> {
+    pub(crate) fn words(&self) -> BuildResult<&[i64]> {
         self.ready()?;
         if self.scopes.len() != 1 || !self.stand_ins.is_empty() {
             return Err(BuildError::UnfinishedRegion);
         }
         Ok(&self.words)
-    }
-
-    /// Finish the recording and return its packed words.
-    pub fn into_words(self) -> BuildResult<Vec<i64>> {
-        self.words()?;
-        Ok(self.words)
     }
 
     /// Record a target's longest supported program duration. A later limit
@@ -686,9 +726,12 @@ impl<'a> KernelBuilder<'a> {
             BuildError::Calibration("the qudit's quantum system could not supply a compile target")
         })?;
         if !target.same_recording_document(&owner) {
+            let target_name = target.system_name();
             return Err(BuildError::QuantumSystemMismatch {
                 system: qudit.system().name().into(),
                 carrier: qudit.carrier(),
+                target_system: (!target_name.is_empty()).then(|| target_name.to_owned()),
+                location: SourceLocation::caller(),
             });
         }
         self.qudit(qudit.carrier())
@@ -812,7 +855,12 @@ impl<'a> KernelBuilder<'a> {
             }
             return self.record_broadcast_drive_line(members, placement, frequency_hz);
         }
-        Err(BuildError::InvalidInput(missing))
+        Err(target
+            .missing_named_line(qudit.index, LineRole::Drive, name)
+            .map_or(
+                BuildError::InvalidInput(missing),
+                BuildError::UnknownNamedLine,
+            ))
     }
 
     /// Acquire the named drive line's carrier handles in their declared order.
@@ -864,9 +912,18 @@ impl<'a> KernelBuilder<'a> {
                 target.readout_line_specification(qudit.index, Some(name))
             })
             .map_err(BuildError::InvalidInput)?
-            .ok_or(BuildError::InvalidInput(
-                "the target does not publish this named readout line for this carrier",
-            ))?;
+            .ok_or_else(|| {
+                self.target
+                    .and_then(|target| {
+                        target.missing_named_line(qudit.index, LineRole::Readout, name)
+                    })
+                    .map_or(
+                        BuildError::InvalidInput(
+                            "the target does not publish this named readout line for this carrier",
+                        ),
+                        BuildError::UnknownNamedLine,
+                    )
+            })?;
         let (key, tone) = self.allocate_line(qudit, LineRole::Readout, Some(specification))?;
         Ok(ReadoutLine(key, tone))
     }
@@ -1006,6 +1063,12 @@ impl<'a> KernelBuilder<'a> {
             self.lines.reserve(capacity - acquired);
             self.tones
                 .reserve(capacity.saturating_sub(self.tones.len()));
+            // The current allocation is already recorded. Reserve source
+            // rows for the remaining allocations and a first use of each
+            // line. Each allocation contributes at most eight packed words.
+            let remaining = capacity - acquired - 1;
+            self.sources.reserve(remaining.saturating_add(capacity));
+            self.words.reserve(remaining.saturating_mul(8));
         }
     }
 
@@ -1189,9 +1252,10 @@ impl<'a> KernelBuilder<'a> {
     fn reserve(&mut self, count: usize) -> BuildResult<i64> {
         self.ready()?;
         let first = self.next_id;
-        self.next_id = first
-            .checked_add(word(count)?)
-            .ok_or(BuildError::ValueOverflow)?;
+        let Some(next_id) = first.checked_add(word(count)?) else {
+            return Err(BuildError::ValueOverflow);
+        };
+        self.next_id = next_id;
         Ok(first)
     }
 
@@ -1214,6 +1278,14 @@ impl<'a> KernelBuilder<'a> {
 
     #[track_caller]
     fn op(&mut self, write: Writer, payload: &[i64], mask: u16) -> BuildResult<()> {
+        if self.op_count >= self.max_traced_operations {
+            self.ready()?;
+            self.aborted = true;
+            return Err(BuildError::TraceLimitExceeded {
+                limit: self.max_traced_operations,
+                location: SourceLocation::caller(),
+            });
+        }
         self.emit(write, payload, mask)?;
         self.op_count += 1;
         Ok(())
@@ -1226,6 +1298,7 @@ impl<'a> KernelBuilder<'a> {
 pub struct Kernel<'a> {
     pub(crate) target: &'a Target,
     pub(crate) name: Result<std::ffi::CString, std::ffi::NulError>,
+    pub(crate) signature: KernelSignature,
     pub(crate) words: Vec<i64>,
     pub(crate) parameters: Vec<ParameterInfo>,
     pub(crate) sources: Vec<(usize, &'static SourceLocation<'static>)>,
@@ -1242,10 +1315,31 @@ pub struct Kernel<'a> {
     pub(crate) op_count: usize,
     pub(crate) has_definition_calls: bool,
     pub(crate) has_rolled_classical_calls: bool,
+    pub(crate) has_classical_timing_limits: bool,
     pub(crate) uses_float_duration: bool,
+    pub(crate) uses_float_sigma: bool,
     pub(crate) reused_trace_for_line_delays: bool,
+    pub(crate) trace_duration: std::time::Duration,
     pub(crate) has_selects: bool,
     pub(crate) max_duration_cycles: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct KernelSignature {
+    pub(crate) name: &'static str,
+    pub(crate) arguments: &'static str,
+}
+
+impl fmt::Display for KernelSignature {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}({})", self.name, self.arguments)
+    }
+}
+
+impl fmt::Display for Kernel<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "<pulse kernel {}>", self.signature)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1259,13 +1353,15 @@ pub(crate) enum ProgramQudits {
 impl<'a> Kernel<'a> {
     /// Record a closure once using the target's carriers, calibrations, and clock.
     pub(crate) fn new(
-        name: impl Into<String>,
+        name: &'static str,
         target: &'a Target,
         record: impl FnOnce(&mut KernelBuilder<'a>) -> BuildResult<()>,
     ) -> BuildResult<Self> {
+        let recorded_at = std::time::Instant::now();
         let mut builder = KernelBuilder::for_target(target);
         record(&mut builder)?;
         builder.words()?;
+        let trace_duration = recorded_at.elapsed();
         let used_links = builder
             .classical_functions
             .iter()
@@ -1306,17 +1402,20 @@ impl<'a> Kernel<'a> {
         for (source, site) in builder.timing_break_sites {
             timing_break_sources[site] = source;
         }
-        let name = name.into();
         let (unit_warnings, warnings) =
             builder.diagnostics.map_or_else(Default::default, |state| {
                 (
                     state.unit.map_or_else(Vec::new, |unit| unit.warnings),
-                    specialization_warnings::warnings_for(&name, state.static_parameter_uses),
+                    specialization_warnings::warnings_for(name, state.static_parameter_uses),
                 )
             });
         Ok(Self {
             target,
             name: std::ffi::CString::new(name),
+            signature: KernelSignature {
+                name,
+                arguments: "",
+            },
             words: builder.words,
             parameters: builder
                 .parameters
@@ -1328,6 +1427,9 @@ impl<'a> Kernel<'a> {
             unit_warnings,
             warnings,
             used_links,
+            has_classical_timing_limits: builder.classical_functions.iter().any(|function| {
+                function.deadline_ns.is_some() || function.reaction_deadline_ns.is_some()
+            }),
             random_indices: builder
                 .classical_functions
                 .into_iter()
@@ -1342,7 +1444,9 @@ impl<'a> Kernel<'a> {
             has_definition_calls: builder.has_definition_calls,
             has_rolled_classical_calls: builder.has_rolled_classical_calls,
             uses_float_duration: builder.uses_float_duration,
+            uses_float_sigma: builder.uses_float_sigma,
             reused_trace_for_line_delays: false,
+            trace_duration,
             has_selects,
             max_duration_cycles: builder.cycle_limit.map(|limit| limit.max_cycles),
         })
@@ -1382,6 +1486,18 @@ impl<'a> Kernel<'a> {
     /// Numeric parameters in declaration order.
     pub fn parameters(&self) -> &[ParameterInfo] {
         &self.parameters
+    }
+
+    /// Borrow the flattened runtime numeric slot names in binding order.
+    pub fn runtime_parameter_names(&self) -> impl ExactSizeIterator<Item = &str> + '_ {
+        self.parameters
+            .iter()
+            .map(|parameter| parameter.name.as_ref())
+    }
+
+    /// Number of physical carrier bindings required by the recorded runtime slots.
+    pub const fn runtime_qudit_count(&self) -> i64 {
+        self.slot_count
     }
 
     /// Unit warnings captured while recording the kernel.

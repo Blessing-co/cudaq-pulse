@@ -48,11 +48,7 @@ pub struct Param<T> {
 impl<T> Param<T> {
     /// Make a recorded expression that reads this parameter.
     pub fn expr(&self) -> Expr {
-        Expr(Arc::new(Node::Parameter {
-            index: self.index,
-            name: self.name.clone(),
-            dtype: self.dtype,
-        }))
+        Expr::parameter(self.index, self.name.clone(), self.dtype)
     }
 }
 
@@ -87,7 +83,18 @@ impl<T> From<&Param<T>> for Expr {
 }
 
 /// Recorded numeric expression over constants, parameters, and runtime values.
+///
+/// An expression is evaluated by the program. Host code can compose it
+/// and supply it to a pulse operation.
+///
+/// ```compile_fail,E0277
+/// use cudaq_pulse::Param;
+///
+/// let theta = Param::<f64>::new(0, "theta").expr();
+/// let _concrete: f64 = theta.into();
+/// ```
 #[derive(Clone, Debug)]
+#[doc = include_str!("../python_links/Expr.md")]
 pub struct Expr(Arc<Node>);
 
 #[derive(Debug)]
@@ -132,6 +139,14 @@ impl Operator {
 }
 
 impl Expr {
+    fn parameter(index: usize, name: impl Into<Arc<str>>, dtype: NumericType) -> Self {
+        Self(Arc::new(Node::Parameter {
+            index,
+            name: name.into(),
+            dtype,
+        }))
+    }
+
     pub(crate) fn literal_integer(&self) -> Option<i64> {
         match self.0.as_ref() {
             Node::Integer(value) => Some(*value),
@@ -307,12 +322,54 @@ pub struct ParameterInfo {
     pub dtype: NumericType,
 }
 
+#[cfg(feature = "macros")]
+pub(crate) fn float_array_element_name(name: &str, index: usize) -> String {
+    format!("{name}[{index}]")
+}
+
 pub(super) type NumericKey = (usize, NumericType);
 
 impl KernelBuilder<'_> {
     /// Iterate over the numeric parameters recorded so far.
-    pub fn parameters(&self) -> impl Iterator<Item = &ParameterInfo> {
+    #[cfg(test)]
+    pub(crate) fn parameters(&self) -> impl Iterator<Item = &ParameterInfo> {
         self.parameters.values().map(|(info, _)| info)
+    }
+
+    /// Declare a numeric argument before recording its uses.
+    #[cfg(feature = "macros")]
+    #[track_caller]
+    pub(crate) fn declare_numeric_parameter(
+        &mut self,
+        index: usize,
+        name: &'static str,
+        dtype: NumericType,
+    ) -> BuildResult<Expr> {
+        let expression = Expr::parameter(index, name, dtype);
+        self.numeric(&expression, dtype)?;
+        Ok(expression)
+    }
+
+    /// Declare the contiguous numeric slots of a runtime float array.
+    #[cfg(feature = "macros")]
+    #[track_caller]
+    pub(crate) fn declare_float_array<const N: usize>(
+        &mut self,
+        first: usize,
+        name: &'static str,
+    ) -> BuildResult<[Expr; N]> {
+        first.checked_add(N).ok_or(BuildError::ValueOverflow)?;
+        let expressions = std::array::from_fn(|index| {
+            Expr::parameter(
+                first + index,
+                float_array_element_name(name, index),
+                NumericType::F64,
+            )
+        });
+        for expression in &expressions {
+            self.numeric(expression, NumericType::F64)?;
+        }
+        Ok(expressions)
     }
 
     #[track_caller]

@@ -1,0 +1,407 @@
+{
+  "custom": {
+    "coupling": [
+      2,
+      0
+    ],
+    "cz": {
+      "buffer_ns": 2.0,
+      "duration_ns": 112.0,
+      "interaction_frequency_hz": 4500000000.0
+    },
+    "drive": {
+      "amplitude": 0.06,
+      "beta_ns": 0.0,
+      "duration_ns": 42.0,
+      "phase_rad": 0.0,
+      "sigma_ns": 10.5
+    },
+    "handle_calibrations": [
+      {
+        "gate": "x",
+        "logical": 1,
+        "pulse": {
+          "amplitude": 0.08,
+          "area_rad": null,
+          "beta_ns": 0.0,
+          "duration_ns": 32.0,
+          "kind": "drag",
+          "phase_rad": 0.0,
+          "sigma_ns": 8.0
+        },
+        "transition": null
+      },
+      {
+        "gate": "y90",
+        "logical": 1,
+        "pulse": {
+          "amplitude": 0.06,
+          "area_rad": null,
+          "beta_ns": 0.0,
+          "duration_ns": 42.0,
+          "kind": "drag",
+          "phase_rad": 1.5707963267948966,
+          "sigma_ns": 10.5
+        },
+        "transition": [
+          1,
+          2
+        ]
+      },
+      {
+        "gate": "s",
+        "logical": 1,
+        "pulse": {
+          "kind": "virtual_z",
+          "phase_rad": 1.5707963267948966
+        },
+        "transition": [
+          1,
+          2
+        ]
+      },
+      {
+        "gate": "readout",
+        "logical": 1,
+        "pulse": {
+          "amplitude": 0.04,
+          "duration_ns": 128.0,
+          "integration_ns": 96.0,
+          "kind": "readout",
+          "sigma_ns": 8.0
+        },
+        "transition": null
+      },
+      {
+        "gate": "readout",
+        "logical": 1,
+        "pulse": {
+          "amplitude": 0.06,
+          "duration_ns": 96.0,
+          "integration_ns": null,
+          "kind": "readout",
+          "sigma_ns": 0.0
+        },
+        "transition": [
+          1,
+          2
+        ]
+      },
+      {
+        "gate": "readout",
+        "logical": 0,
+        "pulse": null,
+        "transition": null
+      }
+    ],
+    "source": {
+      "attribution": "Constructor parity fixture",
+      "clock_ghz": 2.5,
+      "control_system": {
+        "links": {
+          "feedback": {
+            "slot_bytes": 128,
+            "slots": 2
+          }
+        },
+        "max_concurrent_drives": 1
+      },
+      "couplings": [
+        {
+          "calibrations": [
+            {
+              "buffer_ns": 2.0,
+              "duration_ns": 112.0,
+              "gate": "cz",
+              "interaction_frequency_hz": 4500000000.0,
+              "transition": [
+                1,
+                2
+              ]
+            }
+          ],
+          "qudits": [
+            2,
+            0
+          ],
+          "strength_hz": 2500000.0
+        }
+      ],
+      "frames": "bare",
+      "layout": [
+        2,
+        0
+      ],
+      "model": {
+        "kind": "transmon",
+        "levels": {
+          "0": 4,
+          "2": 3
+        }
+      },
+      "name": "constructor-options",
+      "qudits": [
+        {
+          "anharmonicity_hz": -200000000.0,
+          "calibrations": [
+            {
+              "amplitude": 0.08,
+              "duration_ns": 32.0,
+              "gate": "x",
+              "sigma_ns": 8.0
+            },
+            {
+              "amplitude": 0.12,
+              "duration_ns": 42.0,
+              "gate": "x",
+              "sigma_ns": 10.5,
+              "transition": [
+                1,
+                2
+              ]
+            },
+            {
+              "amplitude": 0.04,
+              "duration_ns": 128.0,
+              "gate": "readout",
+              "integration_ns": 96.0,
+              "sigma_ns": 8.0
+            },
+            {
+              "amplitude": 0.06,
+              "duration_ns": 96.0,
+              "gate": "readout",
+              "sigma_ns": 0.0,
+              "transition": [
+                1,
+                2
+              ]
+            }
+          ],
+          "frequency_hz": 4800000000.0,
+          "index": 0,
+          "site": 1,
+          "t1_us": 20.0,
+          "t2_star_us": 10.0
+        },
+        {
+          "anharmonicity_hz": -200000000.0,
+          "frequency_hz": 5100000000.0,
+          "index": 2,
+          "site": 0,
+          "t1_us": 20.0,
+          "t2_star_us": 10.0
+        }
+      ],
+      "residual_zz": [
+        {
+          "levels": [
+            1,
+            2
+          ],
+          "qudits": [
+            0,
+            2
+          ],
+          "rate_hz": -3000.0
+        }
+      ],
+      "sites": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          4.5,
+          0.0
+        ]
+      ],
+      "zones": {
+        "readout": [
+          0,
+          1
+        ],
+        "storage": [
+          1
+        ]
+      }
+    },
+    "system": {
+      "attribution": "Constructor parity fixture",
+      "clock_ghz": 2.5,
+      "control_system": {
+        "controllers": [],
+        "line_switch_penalty_cycles": 0,
+        "links": {
+          "feedback": {
+            "bytes_per_ns": 0.0,
+            "feedback_ns": 0.0,
+            "fixed_ns": 0.0,
+            "slot_bytes": 128,
+            "slots": 2
+          }
+        },
+        "max_concurrent_drives": 1,
+        "max_concurrent_readouts": null
+      },
+      "couplings": [
+        {
+          "calibrations": [
+            {
+              "buffer_ns": 2.0,
+              "duration_ns": 112.0,
+              "gate": "cz",
+              "interaction_frequency_hz": 4500000000.0,
+              "transition": [
+                1,
+                2
+              ]
+            }
+          ],
+          "qudits": [
+            2,
+            0
+          ],
+          "strength_hz": 2500000.0
+        }
+      ],
+      "format": "cudaq-pulse.system/1",
+      "frames": "bare",
+      "layout": [
+        2,
+        0
+      ],
+      "model": {
+        "kind": "transmon",
+        "levels": {
+          "0": 4,
+          "2": 3
+        }
+      },
+      "name": "constructor-options",
+      "qudits": [
+        {
+          "anharmonicity_hz": -200000000.0,
+          "calibrations": [
+            {
+              "amplitude": 0.08,
+              "beta_ns": 0.0,
+              "duration_ns": 32.0,
+              "gate": "x",
+              "phase_rad": 0.0,
+              "sigma_ns": 8.0
+            },
+            {
+              "amplitude": 0.12,
+              "beta_ns": 0.0,
+              "duration_ns": 42.0,
+              "gate": "x",
+              "phase_rad": 0.0,
+              "sigma_ns": 10.5,
+              "transition": [
+                1,
+                2
+              ]
+            },
+            {
+              "amplitude": 0.04,
+              "duration_ns": 128.0,
+              "gate": "readout",
+              "integration_ns": 96.0,
+              "sigma_ns": 8.0
+            },
+            {
+              "amplitude": 0.06,
+              "duration_ns": 96.0,
+              "gate": "readout",
+              "integration_ns": null,
+              "sigma_ns": 0.0,
+              "transition": [
+                1,
+                2
+              ]
+            }
+          ],
+          "drive": null,
+          "frequency_hz": 4800000000.0,
+          "index": 0,
+          "label": "",
+          "readout": null,
+          "site": 1,
+          "t1_us": 20.0,
+          "t2_echo_us": null,
+          "t2_star_us": 10.0,
+          "thermal_population": 0.0
+        },
+        {
+          "anharmonicity_hz": -200000000.0,
+          "drive": null,
+          "frequency_hz": 5100000000.0,
+          "index": 2,
+          "label": "",
+          "readout": null,
+          "site": 0,
+          "t1_us": 20.0,
+          "t2_echo_us": null,
+          "t2_star_us": 10.0,
+          "thermal_population": 0.0
+        }
+      ],
+      "residual_zz": [
+        {
+          "levels": [
+            1,
+            2
+          ],
+          "qudits": [
+            0,
+            2
+          ],
+          "rate_hz": -3000.0
+        }
+      ],
+      "sites": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          4.5,
+          0.0
+        ]
+      ],
+      "zones": {
+        "readout": [
+          0,
+          1
+        ],
+        "storage": [
+          1
+        ]
+      }
+    }
+  },
+  "registered": {
+    "source": {
+      "calibration": "transmon_surface17",
+      "layout": [
+        13,
+        0,
+        1
+      ],
+      "measurement_run": "2022-a",
+      "name": "transmon_surface17"
+    },
+    "system": {
+      "calibration": "transmon_surface17",
+      "format": "cudaq-pulse.system/1",
+      "layout": [
+        13,
+        0,
+        1
+      ],
+      "measurement_run": "2022-a",
+      "name": "transmon_surface17"
+    }
+  }
+}

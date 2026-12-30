@@ -5,10 +5,16 @@
 #define CUDAQ_PULSE_CORE_ERRORS_H
 
 #include <cstddef>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 
 namespace cudaq_pulse {
+
+enum class PassFailure;
+
+// Internal MLIR location carrying a packed record's 64-bit word offset.
+inline constexpr char kPackedTimingOrigin[] = "pulse.packed_timing";
 
 enum class PackedFailure {
   WrongArgument,
@@ -25,6 +31,14 @@ struct PackedValueError : std::invalid_argument {
       : std::invalid_argument(what), word(word), failure(failure) {}
   size_t word;
   PackedFailure failure;
+};
+
+/// A coded pass failure or a failure with an authored packed source record.
+struct PassError : std::runtime_error {
+  PassError(const std::string &what, PassFailure failure, int64_t word)
+      : std::runtime_error(what), failure(failure), word(word) {}
+  PassFailure failure;
+  int64_t word;
 };
 
 /// What the exports cannot say yet.
@@ -60,6 +74,11 @@ struct ProgramLimitError : Refused {
 /// A scheduled operation exceeds a controller's hardware limits.
 struct ControllerLimitError : Refused {
   using Refused::Refused;
+};
+
+/// Controllers with separate clocks cannot meet the requested alignment.
+struct ControlSystemAlignmentError : ControllerLimitError {
+  using ControllerLimitError::ControllerLimitError;
 };
 
 /// What a program asks that is not available yet.

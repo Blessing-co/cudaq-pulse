@@ -70,6 +70,7 @@ struct EventWalkOptions {
 /// own their data and remain valid after the module lock is released.
 EventTable readEventTable(mlir::ModuleOp module,
                           const EventWalkOptions &options);
+std::optional<size_t> countRootEventsWithoutCalls(mlir::ModuleOp module);
 
 struct AcquisitionRound {
   int64_t trips;

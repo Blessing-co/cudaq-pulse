@@ -3,6 +3,7 @@
 
 #include "cudaq-pulse-c/classical.h"
 
+#include "AbiSize.h"
 #include "ClassicalCost.h"
 #include "Status.h"
 #include "cudaq-pulse/Runtime/WireFormat.h"
@@ -27,11 +28,6 @@ static_assert(sizeof(float) == 4 && sizeof(double) == 8);
 static_assert(CQP_CLASSICAL_OP_COUNT == cost::numOperations);
 static_assert(CQP_CLASSICAL_MAX_ARGS == wire::kMaxArgs);
 static_assert(CQP_CLASSICAL_MAX_RESULTS == wire::kMaxResults);
-static_assert(sizeof(cqp_wire_type) == sizeof(wire::TypeDesc));
-static_assert(offsetof(cqp_wire_type, size_bytes) ==
-              offsetof(wire::TypeDesc, sizeBytes));
-static_assert(offsetof(cqp_wire_type, num_elements) ==
-              offsetof(wire::TypeDesc, numElements));
 static_assert(CQP_WIRE_UINT8 == wire::kUInt8 &&
               CQP_WIRE_INT32 == wire::kInt32 &&
               CQP_WIRE_INT64 == wire::kInt64 &&
@@ -59,14 +55,15 @@ std::span<const T> items(const T *data, size_t count, const char *name) {
   return {&require(data, name), count};
 }
 
-template <typename T>
+template <size_t Minimum, typename T>
 size_t prepare(T *out, const char *name) {
   auto &result = require(out, "out");
   const size_t size = result.size;
-  if (size < sizeof(T))
+  if (size < Minimum)
     throw capi::AbiError(std::string(name) + " is too small");
-  result = {};
-  result.size = size;
+  T empty{};
+  empty.size = size;
+  capi::storeSizedOutput<Minimum>(out, empty, size);
   return size;
 }
 
@@ -103,11 +100,12 @@ cqp_wire_type fieldType(uint8_t id, uint32_t elements, uint8_t width) {
                             : static_cast<uint64_t>(elements) * width;
   if (size > UINT32_MAX)
     throw std::invalid_argument("wire field is too large");
-  return {id, {}, static_cast<uint32_t>(size), elements};
+  return {sizeof(cqp_wire_type), id, {}, static_cast<uint32_t>(size), elements};
 }
 
-cqp_wire_type describe(cqp_wire_descriptor info) {
-  const auto bounded = items(info.data, info.size, "descriptor");
+cqp_wire_type describe(const cqp_wire_descriptor &info) {
+  capi::checkFixedLayout(info, "wire descriptor");
+  const auto bounded = items(info.data, info.length, "descriptor");
   if (bounded.empty())
     throw std::invalid_argument("wire descriptor must be provided");
   const std::string_view name(bounded.data(), bounded.size());
@@ -136,6 +134,7 @@ cqp_wire_type describe(cqp_wire_descriptor info) {
 }
 
 void validateField(const cqp_wire_type &actual) {
+  capi::checkFixedLayout(actual, "wire type");
   const auto count = actual.num_elements;
   if (!count || actual.reserved[0] || actual.reserved[1] || actual.reserved[2])
     throw std::invalid_argument("invalid wire field descriptor");
@@ -154,7 +153,7 @@ void validateField(const cqp_wire_type &actual) {
 std::span<const cqp_wire_type> fieldsOf(const cqp_classical_schema *schema,
                                         uint8_t part) {
   const auto &input = require(schema, "schema");
-  if (input.size < sizeof(input) ||
+  if (input.size < CQP_ABI_SIZE_THROUGH(cqp_classical_schema, results) ||
       input.version != CQP_CLASSICAL_SCHEMA_VERSION)
     throw capi::AbiError("unsupported classical schema size or version");
   if (input.arg_count > wire::kMaxArgs ||
@@ -175,6 +174,7 @@ size_t validatePayload(std::span<const cqp_wire_type> types,
   uint64_t bytes = 0;
   for (size_t i = 0; i < types.size(); ++i) {
     validateField(types[i]);
+    capi::checkFixedLayout(fields[i], "wire field");
     if (!fields[i].data || fields[i].count != types[i].num_elements)
       throw std::invalid_argument(
           "wire field length does not match its schema");
@@ -223,7 +223,7 @@ void borrowPayload(cqp_wire_packet &result, const void *slot, size_t slotSize,
 
 const cqp_wire_packet &packetOf(const cqp_wire_packet *packet) {
   const auto &input = require(packet, "packet");
-  if (input.size < sizeof(input))
+  if (input.size < CQP_ABI_SIZE_THROUGH(cqp_wire_packet, payload_size))
     throw capi::AbiError("cqp_wire_packet is too small");
   if (input.payload_size > UINT32_MAX)
     throw std::invalid_argument("wire payload is too large");
@@ -236,7 +236,8 @@ cqp_status cqp_evaluate_classical_cost(const cqp_classical_cost_input *input,
                                        cqp_classical_cost_metrics *out) {
   return capi::protect([&] {
     const auto &source = require(input, "input");
-    if (source.size < sizeof(source))
+    if (source.size <
+        CQP_ABI_SIZE_THROUGH(cqp_classical_cost_input, supports_loops))
       throw capi::AbiError("cqp_classical_cost_input is too small");
     if (source.has_loops > 1 || source.supports_loops > 1)
       throw std::invalid_argument("classical cost loop flags must be 0 or 1");
@@ -256,13 +257,18 @@ cqp_status cqp_evaluate_classical_cost(const cqp_classical_cost_input *input,
     case cost::Status::Ok:
       break;
     }
-    *out = {prepare(out, "cqp_classical_cost_metrics"),
-            metrics.operations,
-            cost::low(metrics.stateBytes),
-            cost::high(metrics.stateBytes),
-            cost::low(metrics.cycles),
-            cost::high(metrics.cycles),
-            static_cast<uint8_t>(metrics.unrolled)};
+    constexpr size_t minimum =
+        CQP_ABI_SIZE_THROUGH(cqp_classical_cost_metrics, unrolled);
+    const size_t size = prepare<minimum>(out, "cqp_classical_cost_metrics");
+    const cqp_classical_cost_metrics result{
+        size,
+        metrics.operations,
+        cost::low(metrics.stateBytes),
+        cost::high(metrics.stateBytes),
+        cost::low(metrics.cycles),
+        cost::high(metrics.cycles),
+        static_cast<uint8_t>(metrics.unrolled)};
+    capi::storeSizedOutput<minimum>(out, result, size);
   });
 }
 
@@ -283,8 +289,10 @@ cqp_status cqp_classical_schema_build(const cqp_wire_descriptor *args,
                                       size_t result_count,
                                       cqp_classical_schema *out) {
   return capi::protect([&] {
+    constexpr size_t minimum =
+        CQP_ABI_SIZE_THROUGH(cqp_classical_schema, results);
     cqp_classical_schema schema{};
-    schema.size = prepare(out, "cqp_classical_schema");
+    schema.size = prepare<minimum>(out, "cqp_classical_schema");
     schema.version = CQP_CLASSICAL_SCHEMA_VERSION;
     if (arg_count > wire::kMaxArgs || result_count > wire::kMaxResults)
       throw std::invalid_argument("too many classical wire fields");
@@ -296,7 +304,7 @@ cqp_status cqp_classical_schema_build(const cqp_wire_descriptor *args,
       schema.args[i] = describe(arguments[i]);
     for (size_t i = 0; i < responses.size(); ++i)
       schema.results[i] = describe(responses[i]);
-    *out = schema;
+    capi::storeSizedOutput<minimum>(out, schema, schema.size);
   });
 }
 
@@ -389,8 +397,10 @@ cqp_status cqp_wire_decode_request(const void *slot, size_t slot_size,
                                    const uint32_t *expected_key,
                                    cqp_wire_packet *out) {
   return capi::protect([&] {
+    constexpr size_t minimum =
+        CQP_ABI_SIZE_THROUGH(cqp_wire_packet, payload_size);
     cqp_wire_packet packet{};
-    packet.size = prepare(out, "cqp_wire_packet");
+    packet.size = prepare<minimum>(out, "cqp_wire_packet");
     const auto header =
         headerOf<wire::RequestHeader>(slot, slot_size, wire::kRequestMagic);
     if (expected_key && header.functionId != *expected_key)
@@ -399,21 +409,23 @@ cqp_status cqp_wire_decode_request(const void *slot, size_t slot_size,
     packet.request_id = header.requestId;
     packet.timestamp = header.ptpTimestamp;
     borrowPayload(packet, slot, slot_size, header.argLen);
-    *out = packet;
+    capi::storeSizedOutput<minimum>(out, packet, packet.size);
   });
 }
 
 cqp_status cqp_wire_decode_response(const void *slot, size_t slot_size,
                                     cqp_wire_packet *out) {
   return capi::protect([&] {
+    constexpr size_t minimum =
+        CQP_ABI_SIZE_THROUGH(cqp_wire_packet, payload_size);
     cqp_wire_packet packet{};
-    packet.size = prepare(out, "cqp_wire_packet");
+    packet.size = prepare<minimum>(out, "cqp_wire_packet");
     const auto header =
         headerOf<wire::ResponseHeader>(slot, slot_size, wire::kResponseMagic);
     packet.status = header.status;
     packet.request_id = header.requestId;
     packet.timestamp = header.ptpTimestamp;
     borrowPayload(packet, slot, slot_size, header.resultLen);
-    *out = packet;
+    capi::storeSizedOutput<minimum>(out, packet, packet.size);
   });
 }

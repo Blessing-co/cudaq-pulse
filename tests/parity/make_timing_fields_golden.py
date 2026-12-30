@@ -65,6 +65,13 @@ def fixed_loop(a):
         drive(da, square(40, 0.1))
 
 
+@pulse.kernel
+def trailing_answer(a):
+    ra = get_readout_line(a)
+    outcome = readout(ra, square(40, 0.05))
+    next_wait.submit([outcome]).result()
+
+
 def timing_fields(program):
     timing = program.timing
     breaks = []
@@ -91,7 +98,7 @@ def timing_fields(program):
     }
 
 
-def main():
+def fixture():
     system = pulse.quantum_system("transmon_surface17", layout=[0, 1])
     control = pulse.ControlSystem(links={"fb": pulse.Link(fixed_ns=4, feedback_ns=8)})
     a, b = system.qudits[:2]
@@ -101,6 +108,7 @@ def main():
         ("unbounded wait", unbounded_wait, (b,)),
         ("blocking answer", blocking_answer, (a, b)),
         ("fixed loop", fixed_loop, (a,)),
+        ("trailing answer", trailing_answer, (a,)),
     ):
         program = pulse.compile(
             kernel, control_system=control, unroll_threshold=0, quantum_system=system
@@ -108,11 +116,15 @@ def main():
         mlir = program.mlir()
         # A report from these bytes keeps the callable names recorded in MLIR.
         program.classical = ()
-        fixtures[name] = {"mlir": mlir, "timing": timing_fields(program)}
-    Path(__file__).with_name("timing_fields.json").write_text(
-        json.dumps(fixtures, indent=2) + "\n", encoding="utf-8"
-    )
+        fixtures[name] = {
+            "mlir": mlir,
+            "timing": timing_fields(program),
+            "latest_end_cycles": program.timing.latest_end_cycles,
+        }
+    return fixtures
 
 
 if __name__ == "__main__":
-    main()
+    Path(__file__).with_name("timing_fields.json").write_text(
+        json.dumps(fixture(), indent=2) + "\n", encoding="utf-8"
+    )

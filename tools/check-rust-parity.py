@@ -27,6 +27,63 @@ RUST_SYMBOLS = Path("rust/cudaq-pulse/tests/parity_symbols.rs")
 ERROR_CLASSES = Path("tests/parity/fixtures/frontend_error_classes.json")
 PACKED_SCHEMA = Path("core/schema/packed.toml")
 RUST_DOCS = Path("rust/cudaq-pulse/src")
+ELECTRONICS_DOCS = Path("rust/cudaq-pulse-electronics/src")
+CODEC_DOCS = Path("rust/cudaq-pulse-codec/src")
+RUST_DOC_ROOTS = (RUST_DOCS, ELECTRONICS_DOCS, CODEC_DOCS)
+ELECTRONICS_BACKLINK_ITEMS = {
+    ("classical", "calibration", "GoldenSection"),
+    ("classical", "calibration", "NelderMead"),
+    ("classical", "calibration", "golden_section_step"),
+    ("classical", "calibration", "nelder_mead_step"),
+    ("controller", "Capability"),
+    ("controller", "ControllerSettings"),
+    ("controller", "CouplingLine"),
+    ("controller", "CouplingLineOptions"),
+    ("controller", "DriveLine"),
+    ("controller", "DriveLineOptions"),
+    ("controller", "LineOptions"),
+    ("controller", "OpClass"),
+    ("controller", "ReadoutLine"),
+    ("controller", "UpdateBus"),
+    ("controller", "WaveformMemoryScope"),
+    ("system", "drift", "ConstantRate"),
+    ("system", "drift", "LogWalk"),
+    ("system", "drift", "OrnsteinUhlenbeck"),
+    ("system", "drift", "RandomWalk"),
+    ("system", "drift", "Telegraph"),
+    ("units", "MS"),
+    ("units", "NS"),
+    ("units", "RoundDirection"),
+    ("units", "S"),
+    ("units", "Time"),
+    ("units", "US"),
+}
+CODEC_BACKEND_ITEMS = {
+    "BackendError",
+    "BackendProblem",
+    "FlatCondition",
+    "FlatEvent",
+    "FlatGain",
+    "FlatLimits",
+    "FlatLine",
+    "FlatLink",
+    "FlatProgram",
+    "FORMAT",
+    "GROUP",
+    "MissingBackend",
+    "PeerLatency",
+    "STRUCTURED_FORMAT",
+    "TimedInstruction",
+}
+FRONTEND_EXPORT_ITEMS = {
+    "ExportOptions",
+    "ExportRole",
+    "ExportSymbol",
+    "ExportSymbolValue",
+    "WaveformError",
+    "sample_waveform",
+    "sample_waveform_at",
+}
 PYTHON_LINKS = RUST_DOCS / "python_links"
 PYTHON_LINK_INDEX = RUST_DOCS / "python_links.rs"
 PYTHON_DOCS_URL = "https://nvidia.github.io/cudaq-pulse/"
@@ -49,9 +106,10 @@ _RUST_OPERATION = re.compile(r"[a-z][a-z0-9_]*")
 _RUST_TYPE_PATH = r"(?:[a-zA-Z_]\w*::)*[a-zA-Z_]\w*"
 _RUST_TYPE_TUPLE = rf"\({_RUST_TYPE_PATH}(?:, {_RUST_TYPE_PATH})+\)"
 _RUST_GENERIC_ARG = rf"(?:{_RUST_TYPE_PATH}|{_RUST_TYPE_TUPLE})"
+_RUST_CALLBACK_TYPE = rf"(?:{_RUST_TYPE_PATH}|\[{_RUST_TYPE_PATH}; [0-9]+\])"
 _RUST_ARG_TYPE = re.compile(
     rf"(?:{_RUST_TYPE_PATH}(?:<(?:'static|{_RUST_GENERIC_ARG}(?:, {_RUST_GENERIC_ARG})*)>)?"
-    rf"|fn\((?:&?{_RUST_TYPE_PATH}(?:, &?{_RUST_TYPE_PATH})*)?\) -> {_RUST_TYPE_PATH})"
+    rf"|fn\((?:&?{_RUST_CALLBACK_TYPE}(?:, &?{_RUST_CALLBACK_TYPE})*)?\) -> {_RUST_CALLBACK_TYPE})"
 )
 _FUNCTION = (ast.FunctionDef, ast.AsyncFunctionDef)
 
@@ -437,6 +495,55 @@ def check_pending_entries(symbols: dict[str, Any]) -> list[str]:
     ]
 
 
+def completed_keyword_options(symbols: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
+    for name, entry in symbols.items():
+        for option, row in entry.get("options", {}).items():
+            if row.get("status") == "done":
+                yield f"{name}.{option}", row
+
+
+def check_keyword_evidence(root: Path, symbols: dict[str, Any]) -> list[str]:
+    errors = []
+    missing = 0
+    functions: dict[Path, set[str]] = {}
+    test_function = re.compile(
+        r"^\s*((?:#\[[^\n]*\]\s*)+)\s*(?:pub(?:\([^\n]*\))?\s+)?"
+        r"(?:async\s+)?fn\s+([a-zA-Z_]\w*)\b",
+        re.MULTILINE,
+    )
+    for name, row in completed_keyword_options(symbols):
+        evidence = row.get("test")
+        if evidence is None:
+            missing += 1
+            continue
+        if not isinstance(evidence, str) or not evidence.strip():
+            errors.append(f"{PARITY}: {name} needs a nonempty Rust test reference")
+            continue
+        for reference in evidence.split(";"):
+            source, _, function = reference.strip().rpartition("::")
+            path = Path(source)
+            if path.suffix != ".rs" or path.is_absolute() or ".." in path.parts:
+                errors.append(f"{PARITY}: {name} has an invalid Rust test reference: {reference}")
+                continue
+            if path not in functions:
+                file = root / path
+                text = file.read_text(encoding="utf-8") if file.is_file() else ""
+                functions[path] = {
+                    name
+                    for attributes, name in test_function.findall(text)
+                    if "#[test]" in attributes
+                }
+                if path.parts[:2] in {("docs", "rust"), ("examples", "rust")} and re.search(
+                    r"^\s*fn\s+main\s*\(", text, re.MULTILINE
+                ):
+                    functions[path].add("main")
+            if function not in functions[path]:
+                errors.append(f"{PARITY}: {name} cites a missing Rust test: {reference}")
+    if missing:
+        errors.append(f"{PARITY}: {missing} done keyword options lack a direct Rust test reference")
+    return errors
+
+
 def assignment(tree: ast.Module, name: str) -> ast.expr:
     values = assigned_values(tree, name)
     if len(values) != 1:
@@ -661,10 +768,17 @@ def render_rust_symbols(data: dict[str, Any]) -> str:
         )
     if values:
         lines.extend(["", "#[test]", "fn parity_value_symbols() {"])
+        callbacks: dict[str, str] = {}
         for path, arguments in sorted(values):
             # A function pointer type selects the instantiation, including
             # anonymous impl Trait parameters that cannot take a turbofish.
-            annotation = f": fn({', '.join(arguments)}) -> _" if arguments else ""
+            for argument in arguments:
+                if argument.startswith("fn(") and "[" in argument and argument not in callbacks:
+                    alias = f"Callback{len(callbacks)}"
+                    callbacks[argument] = alias
+                    lines.append(f"    type {alias} = {argument};")
+            types = ", ".join(callbacks.get(argument, argument) for argument in arguments)
+            annotation = f": fn({types}) -> _" if arguments else ""
             binding = f"    let _{annotation} = {path};"
             if len(binding) > 100:
                 lines.extend((f"    let _{annotation} =", f"        {path};"))
@@ -754,7 +868,22 @@ def render_rustdoc_links(root: Path, symbols: dict[str, Any]) -> dict[Path, str]
         links = [f"[{name}]({_python_doc_url(name, pages)})" for name in names]
         index.append(f"- `{rust}`: " + ", ".join(links))
         segments = rust.split("::")[1:]
-        fragment = PYTHON_LINKS.joinpath(*segments).with_suffix(".md")
+        docs = RUST_DOCS
+        if len(segments) > 1:
+            module, item = segments[:2]
+            if (
+                module == "electronics"
+                or tuple(segments[:2]) in ELECTRONICS_BACKLINK_ITEMS
+                or tuple(segments[:3]) in ELECTRONICS_BACKLINK_ITEMS
+            ):
+                docs = ELECTRONICS_DOCS
+            elif (
+                (module == "export" and item not in FRONTEND_EXPORT_ITEMS)
+                or (module == "backends" and item in CODEC_BACKEND_ITEMS)
+                or (module == "system" and item in {"Problem", "ProblemKind"})
+            ):
+                docs = CODEC_DOCS
+        fragment = docs.joinpath("python_links", *segments).with_suffix(".md")
         if rust == KERNEL_MACRO:
             fragment = KERNEL_MACRO_DOC
         files[fragment] = preamble + "\nPython: " + ", ".join(links) + "\n"
@@ -784,8 +913,10 @@ def check_rustdoc_links(root: Path, symbols: dict[str, Any], *, write: bool = Fa
             failures.append(f"{path} is out of date. Run this tool with --write-symbols.")
 
     fragments = set(files) - {PYTHON_LINK_INDEX}
-    for path in (root / PYTHON_LINKS).rglob("*.md"):
-        if path.relative_to(root) not in fragments:
+    for docs in RUST_DOC_ROOTS:
+        for path in (root / docs / "python_links").rglob("*.md"):
+            if path.relative_to(root) in fragments:
+                continue
             if (
                 write
                 and "Generated by tools/check-rust-parity.py --write-symbols."
@@ -796,18 +927,18 @@ def check_rustdoc_links(root: Path, symbols: dict[str, Any], *, write: bool = Fa
                 failures.append(f"{path.relative_to(root)} is not a current Rustdoc backlink.")
 
     if fragments:
-        include_doc = re.compile(r"#\s*\[\s*doc\s*=\s*include_str!\s*\([^\]]+\]")
-        includes = [
-            match
-            for source in (root / RUST_DOCS).rglob("*.rs")
+        include_doc = re.compile(r'#\s*\[\s*doc\s*=\s*include_str!\s*\(\s*"([^"]+)"\s*\)\s*\]')
+        includes = {
+            (source.parent / reference).resolve()
+            for docs in RUST_DOC_ROOTS
+            for source in (root / docs).rglob("*.rs")
             if source.relative_to(root) != PYTHON_LINK_INDEX
-            for match in include_doc.findall(source.read_text(encoding="utf-8"))
-        ]
+            for reference in include_doc.findall(source.read_text(encoding="utf-8"))
+        }
         for path in sorted(fragments):
-            reference = path.relative_to(RUST_DOCS).as_posix()
-            if not any(reference in item for item in includes):
+            if (root / path).resolve() not in includes:
                 failures.append(
-                    f"Add {reference} to its Rust item's docs with #[doc = include_str!(...)]."
+                    f"Add {path} to its Rust item's docs with #[doc = include_str!(...)]."
                 )
     return failures
 
@@ -908,9 +1039,60 @@ def print_summary(symbols: dict[str, Any], pending_opcodes: list[str]) -> None:
     print("| --- | ---: | ---: | ---: |")
     for name, counts in sorted(totals.items()):
         print(f"| {name} | {counts['done']} | {counts['pending']} | {counts['waived']} |")
+    done_options = [option for _, option in completed_keyword_options(symbols)]
+    direct_tests = sum(bool(option.get("test")) for option in done_options)
+    print(f"\n- {direct_tests}/{len(done_options)} done options cite a test directly.")
     if pending_opcodes:
         print(f"\n### Packed opcodes awaiting Rust writers ({len(pending_opcodes)})\n")
         print(", ".join(f"`{opcode}`" for opcode in pending_opcodes))
+
+
+def check_oracle_registrations(root: Path) -> list[str]:
+    """Require each Python parity generator to be registered in a test or nightly job."""
+    parity = root / "tests/parity"
+    generators = {path.stem for path in parity.glob("make_*.py")}
+    registered: set[str] = set()
+    for path in parity.glob("test_*.py"):
+        tree = parse(path)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                if module == "tests.parity" or (node.level == 1 and not module):
+                    registered.update(name.name for name in node.names)
+                elif module.startswith("tests.parity.") or node.level == 1:
+                    registered.add(module.rsplit(".", 1)[-1])
+            elif isinstance(node, ast.Import):
+                registered.update(
+                    name.name.rsplit(".", 1)[-1]
+                    for name in node.names
+                    if name.name.startswith("tests.parity.")
+                )
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                # Some checks run a module or a short Python script in a subprocess.
+                registered.update(
+                    re.findall(
+                        r"^(?:from )?tests\.parity\.(make_\w+)(?=\s+import\b|$)",
+                        node.value,
+                        re.MULTILINE,
+                    )
+                )
+        if path.name == "test_runtime_fixtures.py":
+            for group in ("FIXTURES", "GUIDE_FIXTURES"):
+                for names in assigned_values(tree, group):
+                    registered.update(f"make_{name}_golden" for name in string_sequence(names))
+
+    nightly = root / ".github/workflows/property-nightly.yml"
+    if nightly.is_file():
+        registered.update(
+            re.findall(
+                r"\bpython\s+-m\s+tests\.parity\.(make_\w+)\b",
+                nightly.read_text(encoding="utf-8"),
+            )
+        )
+    return [
+        f"tests/parity/{name}.py: register this fixture generator in a Python test or parity CI job"
+        for name in sorted(generators - registered)
+    ]
 
 
 def read_toml(path: Path) -> dict[str, Any]:
@@ -948,13 +1130,16 @@ def main(argv: list[str] | None = None) -> int:
             public, symbols, additional_names=inventory["members"] | inventory["errors"]
         )
         errors.extend(check_systems(root, read_toml(root / SYSTEMS)))
+        errors.extend(check_oracle_registrations(root))
         if args.strict or args.require_complete:
             approvals = read_toml(root / WAIVERS).get("approved", {})
             if not isinstance(approvals, dict):
                 raise ValueError(f"{WAIVERS}: [approved] must be a table")
             errors.extend(check_strict_inventory(inventory, symbols, approvals))
-        if args.require_complete and not errors:
-            errors.extend(check_pending_entries(symbols))
+            if not errors:
+                if args.require_complete:
+                    errors.extend(check_pending_entries(symbols))
+                errors.extend(check_keyword_evidence(root, symbols))
         if not errors:
             error_classes = error_class_table(inventory["errors"], definitions, aliases, symbols)
             generated = {

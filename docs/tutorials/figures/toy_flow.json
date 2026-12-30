@@ -35,7 +35,7 @@
       "wait 80",
       "branch !m0 end0",
       "set_freq ch0 5600000000",
-      "play ch0 w0 0.5",
+      "drive ch0 w0 0.5",
       "end0:"
      ],
      "channels": [
@@ -221,7 +221,7 @@
       "poll L0 a3",
       "branch a3.ok end1",
       "set_freq ch1 5300000000",
-      "play ch1 w1 0.5",
+      "drive ch1 w1 0.5",
       "end1:"
      ],
      "channels": [
@@ -253,7 +253,7 @@
       "poll L0 a3",
       "branch !a3 end0",
       "set_freq ch0 5600000000",
-      "play ch0 w0 0.5",
+      "drive ch0 w0 0.5",
       "end0:"
      ],
      "channels": [

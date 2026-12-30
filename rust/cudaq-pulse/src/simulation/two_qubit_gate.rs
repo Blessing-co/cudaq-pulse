@@ -4,8 +4,9 @@
 use std::{array, f64::consts::FRAC_1_SQRT_2};
 
 use super::{
-    Complex64, MAX_PROGRAM_DIMENSION, SimOptions, SimulationBackend,
+    Complex64, MAX_PROGRAM_DIMENSION, SimOptions, SimulationBackend, conjugate,
     ensemble::dimensions,
+    multiply,
     qubit_gate::{inner, simulate_gate_state},
 };
 use crate::{Error, Scheduled};
@@ -127,17 +128,6 @@ pub fn two_qubit_gate_metrics(
 
 fn invalid(reason: &str) -> Error {
     Error::InvalidSimulationInput(reason.into())
-}
-
-pub(super) fn multiply(a: Complex64, b: Complex64) -> Complex64 {
-    Complex64::new(
-        a.real * b.real - a.imaginary * b.imaginary,
-        a.real * b.imaginary + a.imaginary * b.real,
-    )
-}
-
-pub(super) fn conjugate(value: Complex64) -> Complex64 {
-    Complex64::new(value.real, -value.imaginary)
 }
 
 pub(super) fn computational_map<const D: usize, const E: usize>(

@@ -49,10 +49,9 @@ fn main() -> ExampleResult {
             },
             Some(start),
         ) = (&event.kind, event.start_cycles)
+            && matches!(kind.as_str(), "drive" | "readout")
         {
-            if matches!(kind.as_str(), "drive" | "readout") {
-                println!("{kind} {line} {start} {}", start + duration);
-            }
+            println!("{kind} {line} {start} {}", start + duration);
         }
     }
     // [/docs:measure_and_flip]

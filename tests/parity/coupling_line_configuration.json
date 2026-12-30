@@ -352,8 +352,570 @@
       0
     ]
   },
+  "delayed_coupling_placement": {
+    "placement": {
+      "controller": 0,
+      "delay_cycles": 2,
+      "delay_ns": 2.0,
+      "grid_cycles": 0
+    },
+    "runtime_refusal": {
+      "kind": "UnsupportedError",
+      "location": {
+        "path": "delayed_runtime",
+        "source": "drive(get_coupling_line(carrier), square(20, 0.1))"
+      },
+      "message": "the coupling line of a qudit that a call binds (a parameter annotated Qudit) is not scheduled on a control system of several controllers, or one whose coupling lines have a delay or a timestep of their own, yet; pass the qudit as a static argument"
+    },
+    "schedule": [
+      [
+        "drive",
+        0,
+        0,
+        2,
+        20
+      ],
+      [
+        "drive",
+        1,
+        1,
+        0,
+        24
+      ]
+    ],
+    "system": {
+      "attribution": "",
+      "clock_ghz": 1.0,
+      "control_system": {
+        "controllers": [
+          {
+            "alignment_tolerance_cycles": 0,
+            "backend": null,
+            "clock_ghz": null,
+            "clock_skew_cycles": 0,
+            "coupling_lines": [
+              {
+                "qudits": [
+                  0
+                ]
+              }
+            ],
+            "cycles_per_timestep": 1,
+            "detector_recovery_cycles": 0,
+            "detectors": {},
+            "drive_lines": [
+              0,
+              1
+            ],
+            "feedback_latency_cycles": 0,
+            "instruction_cycles": 1,
+            "max_fine_delay_ns": 0.0,
+            "max_frequencies_per_line": null,
+            "max_pulses": null,
+            "min_idle_cycles": 0,
+            "model": null,
+            "readout_lines": [
+              0,
+              1
+            ],
+            "sample_rate_ghz": null,
+            "supports": null,
+            "supports_timeouts": true,
+            "version": null,
+            "waveform_memory_samples": null
+          }
+        ],
+        "line_switch_penalty_cycles": 0,
+        "links": {},
+        "max_concurrent_drives": null,
+        "max_concurrent_readouts": null
+      },
+      "controls": [
+        {
+          "amplitudes": [
+            -0.4,
+            0.0,
+            0.4
+          ],
+          "exchange_hz": [
+            9000000.0,
+            4000000.0,
+            9000000.0
+          ],
+          "kind": "exchange",
+          "qudits": [
+            0,
+            1
+          ],
+          "source": "",
+          "unit": "flux_quantum"
+        }
+      ],
+      "couplings": [
+        {
+          "qudits": [
+            0,
+            1
+          ],
+          "strength_hz": 4000000.0
+        }
+      ],
+      "format": "cudaq-pulse.system/1",
+      "layout": [
+        0,
+        1
+      ],
+      "model": {
+        "kind": "transmon"
+      },
+      "name": "pair",
+      "qudits": [
+        {
+          "anharmonicity_hz": -300000000.0,
+          "drive": null,
+          "frequency_hz": 5000000000.0,
+          "index": 0,
+          "label": "",
+          "readout": null,
+          "t1_us": 50.0,
+          "t2_echo_us": null,
+          "t2_star_us": 30.0,
+          "thermal_population": 0.0
+        },
+        {
+          "anharmonicity_hz": -300000000.0,
+          "drive": null,
+          "frequency_hz": 5100000000.0,
+          "index": 1,
+          "label": "",
+          "readout": null,
+          "t1_us": 50.0,
+          "t2_echo_us": null,
+          "t2_star_us": 30.0,
+          "thermal_population": 0.0
+        }
+      ],
+      "residual_zz": [],
+      "tunings": [
+        {
+          "asymmetry": 0.47,
+          "ec_hz": 165000000.0,
+          "ej_max_hz": 26000000000.0,
+          "idle_flux": 0.0,
+          "kind": "flux",
+          "qudit": 0,
+          "source": ""
+        },
+        {
+          "asymmetry": 0.47,
+          "ec_hz": 165000000.0,
+          "ej_max_hz": 26000000000.0,
+          "idle_flux": 0.0,
+          "kind": "flux",
+          "qudit": 1,
+          "source": ""
+        }
+      ]
+    }
+  },
   "display": [
     "CouplingLine(0, amplitude_per_volt=-0.25, max_volts=2.0, max_volts_per_ns=1.0, sample_rate_ghz=1.0, cycles_per_timestep=4, min_idle_cycles=0, min_pulse_cycles=8, max_pulse_cycles=80, waveform_memory_samples=512)",
     "CouplingLine((0, 1))"
-  ]
+  ],
+  "overlapping_arms_voltage": {
+    "code": "controller_limit",
+    "count": 101,
+    "first": "line 0 (coupling of qudit 0): the drive at 32 reaches 0.1 V; the line plays at most 0.075 V (CouplingLine(0).max_volts; 0.1 at 1 per volt)",
+    "last": "line 0 (coupling of qudit 0): the drive at 1600 reaches 0.1 V; the line plays at most 0.075 V (CouplingLine(0).max_volts; 0.1 at 1 per volt)",
+    "middle": "line 0 (coupling of qudit 0): the drive at 832 reaches 0.1 V; the line plays at most 0.075 V (CouplingLine(0).max_volts; 0.1 at 1 per volt)",
+    "target": {
+      "calibration_definitions": {},
+      "carrier_count": 2,
+      "carrier_ids": [
+        0,
+        1
+      ],
+      "clock_ghz": 1.0,
+      "clock_ratio": [
+        1,
+        1
+      ],
+      "control_system": {
+        "controllers": [
+          {
+            "clock_ratio": [
+              1,
+              1
+            ],
+            "grid_cycles": 1,
+            "index": 0,
+            "limits": {
+              "alignment_tolerance_cycles": 0,
+              "clock_ghz": null,
+              "clock_skew_cycles": 0,
+              "cycles_per_timestep": 1,
+              "detector_recovery_cycles": 0,
+              "detectors": {},
+              "drive_lines": [
+                0,
+                1
+              ],
+              "feedback_latency_cycles": 0,
+              "instruction_cycles": 1,
+              "max_condition_readouts": null,
+              "max_fine_delay_ns": 0.0,
+              "max_frequencies_per_line": null,
+              "max_frequency_offset_hz": null,
+              "max_line_instructions": {},
+              "max_pulses": null,
+              "max_slew_per_ns": null,
+              "min_idle_cycles": 0,
+              "model": null,
+              "peer_latency_cycles": 0,
+              "readout_lines": [
+                0,
+                1
+              ],
+              "sample_rate_ghz": null,
+              "supports": null,
+              "supports_timeouts": true,
+              "version": null,
+              "waveform_memory": "per_line",
+              "waveform_memory_samples": null
+            },
+            "max_program_duration_cycles": null,
+            "min_spacing_cycles": 1,
+            "name": "controllers[0]",
+            "persistent_tone_state": false,
+            "sample_rate": [
+              1,
+              1
+            ],
+            "samples_per_controller_cycle": [
+              1,
+              1
+            ]
+          }
+        ],
+        "drive_lanes": 4,
+        "line_owners": [
+          {
+            "controller": 0,
+            "qudit": 0,
+            "role": "drive"
+          },
+          {
+            "controller": 0,
+            "qudit": 1,
+            "role": "drive"
+          },
+          {
+            "controller": 0,
+            "qudit": 0,
+            "role": "readout"
+          },
+          {
+            "controller": 0,
+            "qudit": 1,
+            "role": "readout"
+          }
+        ],
+        "line_switch_penalty_cycles": 0,
+        "links": [],
+        "max_concurrent_drives": null,
+        "max_concurrent_readouts": null,
+        "readout_lanes": 2,
+        "readout_latency_cycles": 0,
+        "reference_clock_ghz": null
+      },
+      "coupling_lines": [
+        {
+          "controller": 0,
+          "grid_cycles": 0,
+          "limits": {
+            "amplitude_per_volt": 1.0,
+            "max_volts": 0.075
+          },
+          "qudits": [
+            0
+          ],
+          "sample_rate": [
+            1,
+            1
+          ]
+        }
+      ],
+      "derived_numeric": {
+        "line_tones": [
+          {
+            "frequency_hz": 9699919984.0128,
+            "is_readout": false,
+            "qudit": 0,
+            "transition": [
+              0,
+              2
+            ]
+          },
+          {
+            "frequency_hz": 4700079728.828738,
+            "is_readout": false,
+            "qudit": 0,
+            "transition": [
+              1,
+              2
+            ]
+          },
+          {
+            "frequency_hz": 9899840255.489307,
+            "is_readout": false,
+            "qudit": 1,
+            "transition": [
+              0,
+              2
+            ]
+          },
+          {
+            "frequency_hz": 4799680510.673369,
+            "is_readout": false,
+            "qudit": 1,
+            "transition": [
+              1,
+              2
+            ]
+          }
+        ],
+        "qudit_frequencies_hz": [],
+        "readout_frequencies_hz": []
+      },
+      "format": "cudaq-pulse.target/1",
+      "gate_calibrations": [
+        {
+          "gate": "s",
+          "pulse": {
+            "phase_rad": 1.5707963267948966,
+            "shape": "virtual_z"
+          },
+          "qudit": 0,
+          "transition": [
+            0,
+            1
+          ]
+        },
+        {
+          "gate": "t",
+          "pulse": {
+            "phase_rad": 0.7853981633974483,
+            "shape": "virtual_z"
+          },
+          "qudit": 0,
+          "transition": [
+            0,
+            1
+          ]
+        },
+        {
+          "gate": "z",
+          "pulse": {
+            "phase_rad": 3.141592653589793,
+            "shape": "virtual_z"
+          },
+          "qudit": 0,
+          "transition": [
+            0,
+            1
+          ]
+        },
+        {
+          "gate": "s",
+          "pulse": {
+            "phase_rad": 1.5707963267948966,
+            "shape": "virtual_z"
+          },
+          "qudit": 1,
+          "transition": [
+            0,
+            1
+          ]
+        },
+        {
+          "gate": "t",
+          "pulse": {
+            "phase_rad": 0.7853981633974483,
+            "shape": "virtual_z"
+          },
+          "qudit": 1,
+          "transition": [
+            0,
+            1
+          ]
+        },
+        {
+          "gate": "z",
+          "pulse": {
+            "phase_rad": 3.141592653589793,
+            "shape": "virtual_z"
+          },
+          "qudit": 1,
+          "transition": [
+            0,
+            1
+          ]
+        }
+      ],
+      "layout": [
+        0,
+        1
+      ],
+      "line_grids": [
+        {
+          "grid_cycles": 1,
+          "qudit": 0,
+          "role": "drive",
+          "sample_rate": [
+            1,
+            1
+          ]
+        },
+        {
+          "grid_cycles": 1,
+          "qudit": 1,
+          "role": "drive",
+          "sample_rate": [
+            1,
+            1
+          ]
+        },
+        {
+          "grid_cycles": 1,
+          "qudit": 0,
+          "role": "readout",
+          "sample_rate": [
+            1,
+            1
+          ]
+        },
+        {
+          "grid_cycles": 1,
+          "qudit": 1,
+          "role": "readout",
+          "sample_rate": [
+            1,
+            1
+          ]
+        }
+      ],
+      "line_tones": [
+        {
+          "default_transition": [
+            0,
+            1
+          ],
+          "is_readout": false,
+          "qudit": 0,
+          "tones": [
+            {
+              "frequency_hz": 4999840255.184062,
+              "transition": [
+                0,
+                1
+              ]
+            },
+            {
+              "frequency_hz": null,
+              "transition": [
+                0,
+                2
+              ]
+            },
+            {
+              "frequency_hz": null,
+              "transition": [
+                1,
+                2
+              ]
+            }
+          ]
+        },
+        {
+          "default_transition": [
+            0,
+            1
+          ],
+          "is_readout": true,
+          "qudit": 0,
+          "tones": [
+            {
+              "frequency_hz": 4999840255.184062,
+              "transition": [
+                0,
+                1
+              ]
+            }
+          ]
+        },
+        {
+          "default_transition": [
+            0,
+            1
+          ],
+          "is_readout": false,
+          "qudit": 1,
+          "tones": [
+            {
+              "frequency_hz": 5100159744.815938,
+              "transition": [
+                0,
+                1
+              ]
+            },
+            {
+              "frequency_hz": null,
+              "transition": [
+                0,
+                2
+              ]
+            },
+            {
+              "frequency_hz": null,
+              "transition": [
+                1,
+                2
+              ]
+            }
+          ]
+        },
+        {
+          "default_transition": [
+            0,
+            1
+          ],
+          "is_readout": true,
+          "qudit": 1,
+          "tones": [
+            {
+              "frequency_hz": 5100159744.815938,
+              "transition": [
+                0,
+                1
+              ]
+            }
+          ]
+        }
+      ],
+      "move_lines": [],
+      "own_carrier": false,
+      "qudit_frequencies_hz": [
+        4999840255.184062,
+        5100159744.815938
+      ],
+      "readout_frequencies_hz": [
+        4999840255.184062,
+        5100159744.815938
+      ],
+      "sites": [],
+      "system_format": "cudaq-pulse.system/1",
+      "written_by": "cudaq-pulse target/1",
+      "zones": {}
+    }
+  }
 }

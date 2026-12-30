@@ -18,8 +18,10 @@ CASES = json.loads(FIXTURE.read_text(encoding="utf-8"))
 def test_system_file_diagnostics_match_rust_oracle(tmp_path, case):
     path = tmp_path / case["filename"]
     path.write_text(case["text"], encoding="utf-8")
+    lines = path.read_text(encoding="utf-8").split("\n")
     with pytest.raises(pulse.QuantumSystemDefinitionError) as caught:
         pulse.QuantumSystem.load(path)
+    path.write_text("", encoding="utf-8")
 
     error = caught.value
     assert error.location == error.problems[0]
@@ -30,5 +32,11 @@ def test_system_file_diagnostics_match_rust_oracle(tmp_path, case):
         assert problem.path == expected["path"]
         assert problem.line == expected["line"]
         assert problem.column == expected["column"]
+        source = lines[problem.line - 1].strip() if problem.line <= len(lines) else ""
+        assert problem.source == source
         if "message" in expected:
             assert problem.message == expected["message"]
+        if "value" in expected:
+            assert problem.value == expected["value"]
+        if expected.get("value_is_unset"):
+            assert problem.value is pulse.Problem.UNSET

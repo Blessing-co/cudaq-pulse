@@ -1,0 +1,10 @@
+{
+  "max_slew_per_ns": {
+    "valid": [null, 1, 0.25, "inf"],
+    "invalid": [-1, 0, -0.0, true, false, "0.25", "-inf", "Infinity", []]
+  },
+  "max_frequency_offset_hz": {
+    "valid": [null, 0, -0.0, 12.5, "inf"],
+    "invalid": [-1, true, false, "0", "-inf", "Infinity", {}]
+  }
+}

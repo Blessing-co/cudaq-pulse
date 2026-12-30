@@ -366,6 +366,7 @@ impl EstimateLog {
     }
 
     /// Serialize finite entries as a JSON array readable by either frontend.
+    #[doc = include_str!("../python_links/classical/calibration_loop/EstimateLog/to_json.md")]
     pub fn to_json(&self) -> Result<String, LoopError> {
         if self.entries.iter().any(|entry| {
             [
@@ -384,6 +385,7 @@ impl EstimateLog {
     }
 
     /// Read the JSON estimate format used by calibration loops.
+    #[doc = include_str!("../python_links/classical/calibration_loop/EstimateLog/from_json.md")]
     pub fn from_json(text: &str) -> Result<Self, LoopError> {
         let entries = serde_json::from_str(text).map_err(LoopError::Json)?;
         Ok(Self { entries })

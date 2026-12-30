@@ -7,6 +7,7 @@ use std::f64::consts::{PI, TAU};
 use serde_json::{Value, json};
 
 use super::{Problem, ProblemKind, QuantumSystem, SYSTEM_FORMAT, SystemError};
+use crate::formatting::{PythonString, closest};
 
 /// The connectivity of the generated transmon lattice.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -200,6 +201,20 @@ pub(super) fn resolve(spec: &str) -> Option<Result<QuantumSystem, SystemError>> 
         ("transmon_lattice", "grid") => transmon_lattice(count, LatticeTopology::Grid),
         ("atom_array", "linear") => atom_array(count, false),
         ("atom_array", "grid") => atom_array(count, true),
+        ("atom_array", _) if count > 0 => {
+            let hint = closest(&topology.to_lowercase(), &["grid"])
+                .map_or_else(String::new, |near| {
+                    format!("; did you mean {}?", PythonString(near))
+                });
+            Err(problem(
+                "name",
+                format!(
+                    "quantum system 'atom_array' is a row or a grid ('atom_array:{count}' or \
+                     'atom_array:{count}:grid'); got {}{hint}",
+                    PythonString(topology)
+                ),
+            ))
+        }
         ("cat_chain", "linear") if !arguments.contains(':') => cat_chain(count),
         _ => return None,
     };
@@ -237,6 +252,7 @@ fn problem(path: &str, message: String) -> SystemError {
         path: path.into(),
         kind: ProblemKind::Invalid,
         message,
+        value: None,
         fix: None,
     }])
 }

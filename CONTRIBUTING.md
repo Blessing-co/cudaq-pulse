@@ -552,15 +552,14 @@ one parsed from text is lowered to qop and cudm; a pass, a parse and the
 verification of a loaded module fail with their errors; and a child interpreter imports the package,
 compiles, lowers and exits.
 
-The Python suite runs under address and undefined behavior in a job of its
-own, `sanitizers (python sweep, advisory)`, on a push to `main` and on a
-manual run of the workflow (`gh workflow run sanitizers.yml --ref <branch>`),
-not on a pull request. It and the thread build are informational until the
-MLIR toolchain is built with the sanitizers too: a failure there fails
-neither the workflow's run nor a required check. The sweep leaves out the
-tests marked `slow` and stops after 40 minutes, as a failure. A test of a
-raw time or memory limit skips itself under a sanitizer runtime, which
-multiplies both (`skip_raw_limit` and `under_sanitizers` in
+The Python sweep under address and undefined behavior shares one instrumented
+build across eight advisory shards on a push to `main` or a manual run
+(`gh workflow run sanitizers.yml --ref <branch>`). The sweep and the thread
+build are informational until the MLIR toolchain is built with the sanitizers
+too. Each shard uses `--shard` to select its share of the tests outside the
+`gpu` and `slow` markers, runs them with two workers and fails after 90
+minutes. A test of a raw time or memory limit skips itself under a sanitizer
+runtime, which multiplies both (`skip_raw_limit` and `under_sanitizers` in
 `tests/_tools.py`; the child limits of `tests/_child.py` and the timings of
 `tests/_work.py` call it); the unsanitized jobs check those limits. For the
 Python suite, preload the runtimes into the uninstrumented interpreter;
@@ -1368,6 +1367,25 @@ The library and headers carry their C ABI version independently of the
 release version. Minor ABI updates add to the stable surface. Keep the
 checked-in `core/capi/abi/cqp-<major>.symbols` lock and the generated Rust
 bindings synchronized with the header when that surface changes.
+
+#### C ABI record layouts
+
+For stable ABI versions, initialize each caller-supplied record's leading
+`size` to `sizeof(record)` where the header defines that field. A text
+record's `length` counts bytes. A span's `count` counts elements. An
+optional text record or span can be omitted with an all-zero record.
+
+An extensible record passed by pointer accepts its released required
+prefix. A minor update can add optional fields after that prefix's tail
+padding. Access new fields only when the caller's size includes them.
+
+Records passed or embedded by value or stored in arrays have fixed layouts
+throughout the ABI major. This includes `cqp_site_table` in
+`cqp_site_tone_table` and `cqp_classical_call_stop` and
+`cqp_classical_call_timing` in `cqp_classical_call_iq_stop`. A sized input
+row must match the record size exactly. To extend a row or embedded record,
+introduce a new type and entry point. Keep the old layouts and entry points
+available for the rest of the major version.
 
 ### GPU verification
 

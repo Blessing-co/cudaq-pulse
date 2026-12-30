@@ -4,12 +4,17 @@
 use std::{collections::BTreeMap, ffi::CString, mem, ptr};
 
 use cudaq_pulse_sys as sys;
-use serde_json::Value;
+use num_traits::ToPrimitive;
+use serde_json::{Value, json};
 
 use super::{
     ControllerLimitReport, Module, c_string, empty_limit_result, ratio, read_limit_result,
 };
-use crate::Error;
+use crate::{Error, Time, system::ControllerConfiguration};
+
+pub(super) fn order_drive_diagnostics(violations: &mut [(usize, String)]) {
+    violations.sort_by_key(|(line, _)| *line);
+}
 
 pub(super) fn diagnostic_line(message: &str) -> Result<usize, Error> {
     // Both ABI checks name the logical line before the drive's start.
@@ -175,6 +180,7 @@ impl ControllerSlew {
             .iter()
             .zip(&names)
             .map(|(line, name)| sys::cqp_drive_slew_line {
+                size: mem::size_of::<sys::cqp_drive_slew_line>(),
                 qudit: line.qudit,
                 place: line.place,
                 output: line.output,
@@ -234,6 +240,7 @@ impl ControllerFrequencyOffset {
             .iter()
             .zip(&names)
             .map(|(line, name)| sys::cqp_drive_frequency_offset_line {
+                size: mem::size_of::<sys::cqp_drive_frequency_offset_line>(),
                 qudit: line.qudit,
                 place: line.place,
                 max_frequency_offset_hz: line.maximum,
@@ -246,8 +253,9 @@ impl ControllerFrequencyOffset {
             size: mem::size_of::<sys::cqp_drive_frequency_offset_limits>(),
             max_frequency_offset_hz: self.0.maximum,
             reference_hz_by_qudit: sys::cqp_span_f64 {
+                size: mem::size_of::<sys::cqp_span_f64>(),
                 data: references_hz.as_ptr(),
-                size: references_hz.len(),
+                count: references_hz.len(),
             },
             lines: lines.as_ptr(),
             line_count: lines.len(),
@@ -260,4 +268,62 @@ impl ControllerFrequencyOffset {
         };
         read_limit_result(out, status)
     }
+}
+
+impl Module {
+    pub(crate) fn check_drive_analog(
+        &self,
+        configuration: ControllerConfiguration<'_>,
+        clock_ghz: f64,
+        drive_frequencies_hz: &[f64],
+    ) -> Result<ControllerLimitReport, Error> {
+        let row = json!({"limits": configuration.as_dict()});
+        let mut reports = Vec::new();
+        if let Some(mut slew) =
+            ControllerSlew::for_controller(&row, clock_ghz, &mut BTreeMap::new())
+        {
+            slew.samples_per_cycle = analog_sample_ratio(slew.sample_rate_ghz, clock_ghz)?;
+            reports.push(slew.check(self)?);
+        }
+        if let Some(offset) = ControllerFrequencyOffset::for_controller(&row, &mut BTreeMap::new())
+        {
+            reports.push(offset.check(self, drive_frequencies_hz)?);
+        }
+        let mut violations = Vec::new();
+        let mut unresolved = Vec::new();
+        let mut needs_summary = false;
+        for report in reports {
+            for message in report.violations {
+                violations.push((diagnostic_line(&message)?, message));
+            }
+            unresolved.extend(report.unresolved);
+            needs_summary |= report.needs_summary;
+        }
+        order_drive_diagnostics(&mut violations);
+        Ok(ControllerLimitReport {
+            violation_count: violations.len() as u64,
+            violations: violations.into_iter().map(|(_, message)| message).collect(),
+            unresolved,
+            needs_summary,
+        })
+    }
+}
+
+fn analog_sample_ratio(sample_rate_ghz: f64, program_ghz: f64) -> Result<[i64; 2], Error> {
+    let invalid = |_| Error::UnsupportedControllerReport("invalid analog override sample rate");
+    let samples = Time::from_nanoseconds(sample_rate_ghz)
+        .map_err(invalid)?
+        .exact_ns();
+    let program = Time::from_nanoseconds(program_ghz)
+        .map_err(invalid)?
+        .exact_ns();
+    let ratio = samples / program;
+    ratio
+        .numer()
+        .to_i64()
+        .zip(ratio.denom().to_i64())
+        .map(|(num, den)| [num, den])
+        .ok_or(Error::UnsupportedControllerReport(
+            "analog override sample ratio exceeds the supported range",
+        ))
 }
