@@ -40,7 +40,7 @@ One qudit: ``PhysicalQudit.from_spectrum``
        loaded package, using scqubits' ``get_units()`` for example. The
        fallback is GHz.
    * - ``frequency_hz``, ``anharmonicity_hz``
-     - Levels 1 and 2 of those energies.
+     - The 0–1 spacing and the difference between successive 1–2 and 0–1 spacings.
    * - ``drive.operator``
      - ``circuit.matrixelement_table(drive, evals_count=levels)`` for a
        *drive* given by name, or the matrix given. Without *drive*: the
@@ -93,14 +93,15 @@ A whole chip: ``QuantumSystem.from_spectrum``
    QuantumSystem.from_spectrum(device, /, *, name, levels=None, drive=None,
                                t1_us=None, t2_star_us=None, resonators="auto",
                                readouts=None, energy_unit=None, coupling_unit=None,
+                               parameter_indices=None, snapshot=None,
                                **options)
 
 *device* is any of:
 
 - an object with ``subsystem_list`` and ``interaction_list`` (a scqubits
   ``HilbertSpace``);
-- an object holding one as ``hilbertspace`` (a ``ParameterSweep``, read at
-  the parameters its space holds);
+- a scqubits ``ParameterSweep`` with ``parameter_indices`` and ``snapshot``
+  supplied, or a wrapper holding a standalone model as ``hilbertspace``;
 - an analysis whose ``add_interaction()`` returns one (Quantum Metal's
   lumped ``CompositeSystem``; pass ``energy_unit="MHz"`` for its bare
   energies and coupling coefficients);
@@ -111,6 +112,14 @@ Each subsystem becomes a qudit by ``PhysicalQudit.from_spectrum`` at
 ``truncated_dim``, else 3). *drive*, *t1_us* and *t2_star_us* are
 ``from_spectrum``'s, for all or as dicts by subsystem. *options* are
 ``quantum_system``'s (``control_system=``, ``clock_ghz=`` and so on).
+
+For a sweep, ``parameter_indices`` selects one index in each parameter axis,
+in sweep order. The ``snapshot`` callable receives a dictionary of the selected
+parameter names and values. Build a fresh circuit or Hilbert space with those
+values and the original subsystem ordering. The importer compares the new
+bare energies to the stored sweep point and records the selection in provenance.
+When a source provides a shared eigensystem, the importer can pass its vectors
+to ``matrixelement_table(..., evecs=...)`` so all operators use the same basis.
 
 Each interaction ``g Xa Xb`` (its ``operator_list`` of two
 (subsystem, operator) pairs, and ``g_strength``) has a finite real coefficient
@@ -127,12 +136,13 @@ the source model's noise methods report times using a different unit.
 Readout resonators
 ------------------
 
-A subsystem whose levels are evenly spaced is a linear mode. Each linear
-mode reads the qudit it couples to most strongly, by the magnitude of the net
-:math:`\langle 0,0|H_{\mathrm{int}}|1,1\rangle`. At most one mode reads each
-qudit. When two modes choose the same qudit, a dedicated readout wins, then
-the stronger pair. The readout center is the average of the resonator's dressed
-frequencies at qudit levels 0 and 1. The dispersive shift is half their difference.
+A subsystem whose levels are evenly spaced is a linear mode. Pairing ranks
+the magnitude of the dispersive shift computed for each coupled pair with
+well-separated dressed states. At most one mode reads each qudit. When two
+modes choose the same qudit, a dedicated readout wins, then the larger shift.
+The readout center is the average of the resonator's dressed frequencies at
+qudit levels 0 and 1. The dispersive shift is half their difference. Pairs
+without a unique majority overlap with their bare states stay explicit.
 
 .. list-table:: What becomes of a linear mode
    :header-rows: 1

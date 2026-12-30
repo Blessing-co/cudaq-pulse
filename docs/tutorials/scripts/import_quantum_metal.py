@@ -60,3 +60,32 @@ print(f"{q.frequency_hz / 1e9:.4f} GHz")  # 4.8712 GHz
 assert isinstance(q.readout, DispersiveReadout)
 assert q.readout.dispersive_shift_hz is not None
 print(f"{q.readout.dispersive_shift_hz / 1e6:.3f} MHz")  # -0.299 MHz
+
+
+# %% Hand off a circuit file
+from cudaq_pulse.quantum_systems.circuit import load_circuit, save_circuit
+
+handoff = {
+    "format": "cudaq-pulse.circuit/1",
+    "name": "layout-handoff",
+    "kind": "bare",
+    "provenance": {"source": "synthetic capacitance example"},
+    "bare": {
+        "reference_ground": "ground",
+        "terminals": ["q0", "r0"],
+        "capacitance_f": [[80e-15, -2e-15], [-2e-15, 160e-15]],
+        "inductance_h": [[10e-9, 0.0], [0.0, 3e-9]],
+        "branches": [
+            {"id": "Q0", "kind": "josephson", "terminals": ["q0", "ground"], "role": "qudit",
+             "t1_us": 80.0, "t2_star_us": 60.0},
+            {"id": "R0", "kind": "linear", "terminals": ["r0", "ground"], "role": "readout", "reads": "Q0"},
+        ],
+    },
+}
+save_circuit(handoff, "layout.circuit.json")
+imported = load_circuit("layout.circuit.json")
+assert imported.physical_qudits[0].readout is not None
+print(f"Physical IDs: {list(imported.physical_qudits)}")
+
+# Prints:
+#   Physical IDs: [0]

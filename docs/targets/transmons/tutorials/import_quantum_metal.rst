@@ -20,145 +20,73 @@ What you'll learn:
 - how to keep a bus resonator a mode of its own;
 - what an analysis object has to offer, so any layout tool can do the same.
 
-The Metal blocks are shown with what they printed on Quantum Metal 0.10.2
-and scqubits 5.0; they are not run with the page. The last section runs
-without either. Its code is also one Python script,
-:download:`import_quantum_metal.py <../../../tutorials/scripts/import_quantum_metal.py>`.
-:doc:`import_scqubits` covers the import itself.
+Compile a pulse on a Metal model
+--------------------------------
 
-To run the Metal blocks, install ``quantum-metal[skfem]==0.10.2`` and
-``scqubits==5.0`` alongside cudaq-pulse. This release of the Quantum Metal
-distribution uses the Python import name ``qiskit_metal``.
+Use Python 3.12–3.14 with a CUDA-Q Pulse installation that includes
+``from_spectrum``. Download :example:`transmon/import_metal_device.py` and
+:download:`import_metal_capacitance.csv <../../../../examples/transmon/import_metal_capacitance.csv>`
+into the same directory. The example's default input is a small, synthetic
+Maxwell capacitance matrix with labeled nodes, including ground. Its values are
+in fF. The script supplies the junction and bus inductances in nH.
 
-Draw the chip and find its capacitance
---------------------------------------
+.. code-block:: shell
 
-Two TransmonPockets 1.6 mm apart and a bus bar beneath them, in a design
-with a sample holder; Metal's local electrostatics finds the capacitance of
-each island, with the package walls as ground:
+   python -m pip install "quantum-metal==0.10.2" "scqubits==5.0"
+   python import_metal_device.py
 
-.. code-block:: python
+This Quantum Metal distribution is imported as ``qiskit_metal``. The example
+builds a real ``Cell`` and ``CompositeSystem`` from the matrix, imports it into
+CUDA-Q Pulse, then compiles and simulates a pulse with the two transmons and bus
+present. The imported physical IDs are ``[0, 1, 2]``. The model imports three
+levels per mode and the quick run simulates two of them. The waits on Q1 and the bus put both modes in the simulation
+subspace, so their couplings are handled there directly.
+
+.. literalinclude:: ../../../../examples/transmon/import_metal_device.py
+   :language: python
+   :pyobject: build_device
    :class: fragment
 
-   import gmsh
-   import numpy as np
-   import pandas as pd
-   from qiskit_metal import designs
-   from qiskit_metal.analyses.fem import solver as fem
-   from qiskit_metal.qlibrary.qubits.transmon_pocket import TransmonPocket
-   from qiskit_metal.qlibrary.sample_shapes.rectangle import Rectangle
+Metal's LOM builder supplies bare eigenvalues and coupling coefficients in MHz,
+even if scqubits reports its default unit label as GHz. Set ``energy_unit="MHz"``
+for this import. The coefficient uses the same unit unless ``coupling_unit`` is
+set. Supply measured T1 and T2* in microseconds when available. The bus keeps its
+couplings and its own mode through ``resonators={2: "mode"}``. For a designated
+readout, ``readouts={resonator: qudit}`` takes the original subsystem IDs.
 
-   design = designs.MultiPlanar({}, overwrite_enabled=True)
-   design.variables["sample_holder_top"] = "890um"
-   design.variables["sample_holder_bottom"] = "1650um"
-   for i, x in enumerate([-0.8, 0.8]):
-       TransmonPocket(design, f"Q{i}", options=dict(pos_x=f"{x}mm", pos_y="0.5mm", pad_gap="30um"))
-   Rectangle(design, "bus", options=dict(pos_x="0mm", pos_y="-0.02mm", width="2.4mm", height="0.08mm"))
+The Metal release used here builds capacitive interactions. If Metal reports an
+unsupported inductive interaction, supply a circuit model with supported
+interaction terms. Check that row and column labels, including ground, match
+the model's nodes before fitting or importing the capacitance model. Pass
+``--capacitance chip.csv`` to use a different matrix with this example's node
+labels, or adapt ``build_device`` to the labels and inductances of your chip.
 
-   gmsh.initialize()
-   for option in ("Mesh.MaxNumThreads1D", "Mesh.MaxNumThreads2D", "Mesh.MaxNumThreads3D"):
-       gmsh.option.setNumber(option, 1)
-   package = fem.package_from_design(design, eps_r=11.45)
-   mesh = fem.mesh_package(package, h_metal=0.1, h_max=1.5, h_junction=0.04, r_junction=0.15)
-   solved = fem.Electrostatics(mesh, order=2)
-   n = len(solved.names)
-   c = np.zeros((n + 1, n + 1))
-   c[:n, :n] = solved.C * 1e15  # fF
-   c[:n, n] = c[n, :n] = -c[:n, :n].sum(axis=1)
-   c[n, n] = -c[:n, n].sum()
-   names = [*solved.names, "ground"]
-   cap = pd.DataFrame(c, index=names, columns=names)
-   print(names)
-   print(f"{-cap.loc['Q0.pad_top', 'Q0.pad_bot']:.1f} fF")
+Extract capacitance from a layout
+---------------------------------
 
-.. code-block:: text
-   :class: output
+To run the same example from a geometry, install the FEM extra and rerun with
+``--extract``. This example uses Gmsh and scikit-fem. It runs without opening
+Quantum Metal's graphical editor.
 
-   ['Q0.pad_top', 'Q0.pad_bot', 'Q1.pad_top', 'Q1.pad_bot', 'bus.rectangle', 'ground']
-   46.3 fF
+.. code-block:: shell
 
-One junction across each pocket's pads and an inductor from the bus to
-ground make the lumped model: a transmon per junction and the bus an LC
-resonator.
+   python -m pip install "quantum-metal[skfem]==0.10.2" "scqubits==5.0"
+   python import_metal_device.py --extract
 
-.. code-block:: python
+Two transmon pockets sit 1.6 mm apart with a bus bar beneath them. The
+solver returns the reduced matrix in farads. Convert it to fF and add
+the ground row and column before handing it to the lumped model. The example
+closes a Gmsh session it created, including if meshing raises an exception.
+
+.. literalinclude:: ../../../../examples/transmon/import_metal_device.py
+   :language: python
+   :pyobject: extract_capacitance
    :class: fragment
 
-   from qiskit_metal.analyses.quantization.lom_core_analysis import Cell, CompositeSystem, Subsystem
-
-   pads = {i: (f"Q{i}.pad_top", f"Q{i}.pad_bot") for i in range(2)}
-   cell = Cell(dict(
-       cap_mat=cap,
-       ind_dict={pads[0]: 10.0, pads[1]: 10.5, ("bus.rectangle", "ground"): 2.0},  # nH
-       jj_dict={pads[i]: f"j{i}" for i in range(2)},
-   ))
-   model = CompositeSystem(
-       subsystems=[
-           Subsystem(name="Q0", sys_type="TRANSMON", nodes=["j0"], q_opts=dict(ng=0.0, ncut=22, truncated_dim=4)),
-           Subsystem(name="Q1", sys_type="TRANSMON", nodes=["j1"], q_opts=dict(ng=0.0, ncut=22, truncated_dim=4)),
-           Subsystem(name="bus", sys_type="LUMPED_RESONATOR", nodes=["bus.rectangle"], q_opts=dict(truncated_dim=3)),
-       ],
-       cells=[cell],
-       grd_node="ground",
-       nodes_force_keep=["bus.rectangle"],
-   )
-
-Import the model
-----------------
-
-``QuantumSystem.from_spectrum`` calls the model's ``add_interaction()`` for
-its space. Quantum Metal's lumped model uses MHz for its bare subsystem
-energies and coupling coefficients, so pass ``energy_unit="MHz"``. The
-couplings use the same unit by default. Pass the measured decay times in
-microseconds when available.
-
-.. code-block:: python
-   :class: fragment
-
-   import cudaq_pulse as pulse
-
-   system = pulse.QuantumSystem.from_spectrum(
-       model, name="pair", energy_unit="MHz", t1_us=80.0, t2_star_us=60.0
-   )
-   print(system.physical_qudits[0].readout is not None)
-
-.. code-block:: text
-   :class: output
-
-   True
-
-The bus couples to both pockets, more strongly to Q0, so by the import's
-rule it reads Q0. It is a bus, not a readout resonator: say so, and it stays
-a qudit of its own with both couplings:
-
-.. code-block:: python
-   :class: fragment
-
-   system = pulse.QuantumSystem.from_spectrum(
-       model, name="pair", energy_unit="MHz", resonators={2: "mode"}, t1_us=80.0, t2_star_us=60.0
-   )
-   for index, q in system.physical_qudits.items():
-       read = "-" if q.readout is None else f"read at {q.readout.frequency_hz / 1e9:.3f} GHz"
-       print(index, f"{q.frequency_hz / 1e9:.3f} GHz", read)
-   print([(c.qudits, f"{c.strength_hz / 1e6:.1f} MHz") for c in system.couplings])
-
-.. code-block:: text
-   :class: output
-
-   0 5.690 GHz -
-   1 5.497 GHz -
-   2 6.893 GHz -
-   [((0, 1), '1.2 MHz'), ((0, 2), '-59.3 MHz'), ((1, 2), '-59.2 MHz')]
-
-Every pair of islands couples through the inverse capacitance, so the
-pockets couple to each other directly (1.2 MHz) as well as through the bus.
-A program on Q0 alone takes Q1 and the bus in at second order; one whose
-couplings are too strong for that is refused, and names the qudit to give a
-line.
-
-On a layout of many pockets, each with a readout pad, every pad couples to
-every pocket a little. Each pad reads the pocket it couples to most
-strongly; ``readouts={pad: pocket}`` pairs them as the design means them.
+The separate :download:`import_quantum_metal.py <../../../tutorials/scripts/import_quantum_metal.py>`
+walkthrough below shows the object protocol using a small circuit, so it can run
+without Metal or scqubits. :doc:`import_scqubits` covers how to use, calibrate and
+save the imported device.
 
 What a layout tool has to offer
 -------------------------------
@@ -224,6 +152,70 @@ readout resonator, its levels given as tables in GHz:
 
 The resonator couples to the transmon alone, so it is the transmon's
 readout, and the transmon's levels are those it dresses.
+
+Hand off a circuit file
+-----------------------
+
+To transfer a model between environments, use a ``cudaq-pulse.circuit/1``
+document. A bare handoff holds the reduced capacitance matrix in farads,
+branch inductances in henries, terminal labels, and branch roles. The ground
+terminal is named separately from the reduced capacitance matrix. Here a small
+synthetic device has one transmon and one dedicated readout resonator.
+
+.. code-block:: python
+
+   from cudaq_pulse.quantum_systems.circuit import load_circuit, save_circuit
+
+   handoff = {
+       "format": "cudaq-pulse.circuit/1",
+       "name": "layout-handoff",
+       "kind": "bare",
+       "provenance": {"source": "synthetic capacitance example"},
+       "bare": {
+           "reference_ground": "ground",
+           "terminals": ["q0", "r0"],
+           "capacitance_f": [[80e-15, -2e-15], [-2e-15, 160e-15]],
+           "inductance_h": [[10e-9, 0.0], [0.0, 3e-9]],
+           "branches": [
+               {"id": "Q0", "kind": "josephson", "terminals": ["q0", "ground"], "role": "qudit",
+                "t1_us": 80.0, "t2_star_us": 60.0},
+               {"id": "R0", "kind": "linear", "terminals": ["r0", "ground"], "role": "readout", "reads": "Q0"},
+           ],
+       },
+   }
+   save_circuit(handoff, "layout.circuit.json")
+   imported = load_circuit("layout.circuit.json")
+   assert imported.physical_qudits[0].readout is not None
+   print(f"Physical IDs: {list(imported.physical_qudits)}")
+
+.. code-block:: text
+   :class: output
+
+   Physical IDs: [0]
+
+Use a ``kind="dressed"`` handoff when the source already gives dressed mode
+energies, conditional readout frequencies, and any Kerr terms in Hz. Each mode
+declares its role and a readout names the qudit it reads. To distribute the
+resulting Pulse device with stored calibrations and wiring, save its
+``as_dict()`` output as shown in :doc:`import_scqubits`.
+
+**Palace.** Use ``palace_matrix(path, labels, quantity="capacitance")``
+from ``cudaq_pulse.quantum_systems.circuit`` to read the grounded Maxwell
+matrix in ``terminal-C.csv``. Map every numeric solver ID to a terminal
+name. Use the returned names for both matrix axes and for
+``bare.terminals``. For ``terminal-M.csv``, use
+``quantity="inductance"`` and map the solver IDs to branch names. Order
+``bare.branches`` by the returned names before attaching the matrix.
+Both exports already use SI units.
+
+**pyEPR.** Pass one ``QuantumAnalysis.results[variation]`` entry to
+``pyepr_circuit`` with a ``name``, the ``variation`` key, and
+``modes`` keyed by position in the result's frequency array. Give each
+selected mode an ID and role. A dedicated readout also names its qudit
+with ``reads``. The default uses ``f_ND`` and ``chi_ND``.
+Set ``numeric=False`` for ``f_1`` and ``chi_O1``. The adapter converts
+MHz to Hz, translates the Kerr signs, and records the method and mode
+positions. Save the returned document with ``save_circuit``.
 
 Where to go next
 ----------------

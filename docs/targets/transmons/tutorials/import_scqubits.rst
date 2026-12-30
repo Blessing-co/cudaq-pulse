@@ -24,11 +24,20 @@ What you'll learn:
   hand;
 - how a flux-tunable transmon gets a coupling line.
 
-The code on this page runs without scqubits: the models are small classes
-written here, with the two methods cudaq-pulse asks for. The blocks that use
-scqubits itself show the same calls on scqubits objects, with what they
-printed on scqubits 5.0; they are not run with the page. All the code that
-runs is also one Python script,
+If you already have a scqubits model, start with
+:example:`transmon/import_scqubits_device.py`. It imports a transmon and a
+readout resonator, compiles a pulse, and checks its four-level CPU simulation.
+Use a CUDA-Q Pulse installation that includes ``from_spectrum`` and install
+the version used by the example:
+
+.. code-block:: shell
+
+   python -m pip install "scqubits==5.0"
+   python import_scqubits_device.py
+
+The walkthrough below uses a small circuit class to show the import protocol
+without installing scqubits. The real scqubits snippets use the same calls.
+Download the runnable walkthrough as
 :download:`import_scqubits.py <../../../tutorials/scripts/import_scqubits.py>`.
 
 One circuit, one qudit
@@ -47,7 +56,7 @@ the Cooper-pair box in the charge basis, in GHz:
    import numpy as np
 
    import cudaq_pulse as pulse
-   from cudaq_pulse.quantum_systems import DispersiveReadout, PhysicalQudit
+   from cudaq_pulse.quantum_systems import DispersiveReadout, PhysicalQudit, TransmonModel
 
 
    class Transmon:
@@ -93,13 +102,17 @@ value came from. A π pulse simulates on those levels:
        drive(get_drive_line(q), square(200, amp))
 
 
-   one = pulse.quantum_system(name="one", qudits={0: qudit})
+   one = pulse.quantum_system(name="one", qudits={0: qudit}, model=TransmonModel(levels={0: 4}))
    result = pulse.simulate(pi_pulse.lower(one.qudits[0], math.pi / 100.0))
+   assert result.density_matrix.shape == (4, 4)
    print(f"{result.level_population(1):.4f}")  # 0.9990
 
 The drive of a qudit of its own levels couples each level to the next by the
 ratio of its matrix element to the 0-1 one, with level *k* turning at *k*
-times the 0-1 frequency. The pulse leaves 0.1% in level 2.
+times the 0-1 frequency. The simulated excited-state population is 99.90%.
+When you build a quantum system from a single imported ``PhysicalQudit``,
+set its model's level count explicitly to use all four energies. The whole-chip
+import uses its ``levels=`` argument for both the import and the simulation model.
 
 The same import from scqubits:
 
@@ -217,9 +230,11 @@ The same chip from scqubits:
 
    [0, 1] 6.0606 GHz, chi -0.518 MHz
 
-A ``ParameterSweep`` imports at the parameters its ``hilbertspace`` holds,
-and an analysis whose ``add_interaction()`` returns the space (Quantum
-Metal's lumped model, :doc:`import_quantum_metal`) imports that space.
+For a scqubits ``ParameterSweep``, pass ``parameter_indices=(...)`` to select
+one grid point and ``snapshot=`` to construct a separate circuit or Hilbert
+space from the selected parameter values. The importer checks the rebuilt
+bare energies against the sweep point. An analysis whose ``add_interaction()``
+returns a Hilbert space (such as :doc:`import_quantum_metal`) imports that space.
 
 Qudits a program leaves out
 ---------------------------
@@ -246,7 +261,12 @@ with qudit 1 in level 1, too close for an element of 9.7 MHz:
    try:
        pulse.simulate(pi_pulse.lower(system.qudits[0], math.pi / 100.0))
    except pulse.UnsupportedError as error:
-       print(str(error).split(";")[0][-75:])  # is 0.426 of the 22.67 MHz between them, more than the 0.05 second order holds to
+       print("Levels " + str(error).split(" from levels ", 1)[1].split(";", 1)[0])
+
+.. code-block:: text
+   :class: output
+
+   Levels (3, 0) to (2, 1) is 0.426 of the 22.67 MHz between them, more than the 0.05 second order holds to
 
 The message names the coupling and says what to do: give qudit 1 a line, so
 it is simulated, or simulate fewer levels, as above. Against the same
@@ -256,11 +276,13 @@ the level shifts within 0.16% and the ZZ it mediates within 1.2%.
 Readout resonators and their qudits
 -----------------------------------
 
-On a real layout a resonator couples to more than its own qudit. Each linear
-mode reads the qudit it couples to most strongly, by the magnitude of the
-net :math:`\langle 0,0|H_{\mathrm{int}}|1,1\rangle`, and each qudit is read by
-one mode at most. For a folded readout resonator, its dispersive shift and
-the qudit's dressed energies include every term between the pair. A mode
+On a real layout a resonator may couple to more than its own qudit. The importer
+ranks candidate pairs by the magnitude of their calculated dispersive shifts,
+and each qudit is read by at most one mode. Pairs whose dressed states mix too
+strongly to assign unique bare labels remain explicit. For a folded readout
+resonator, its dispersive shift and the qudit's dressed energies include every
+term between the pair, and the drive and retained operators are projected into
+that dressed subspace. A mode
 coupled to more than its qudit stays a qudit of its own and keeps its explicit
 couplings. Each retained pair supports one product of two Hermitian operators
 with a finite real coefficient. Here resonator 2
@@ -388,24 +410,173 @@ way on hardware.
 Calibrate the model against the chip
 ------------------------------------
 
-The import also runs the other way: a model that disagrees with the chip
-can be corrected from measurements. In one such loop, with scqubits 5.0,
-four tunable transmons, a bus and four readout resonators were measured by
-simulated Ramsey runs on a copy of the model whose ``EJmax`` and flux
-offsets were hidden. Each round fitted ``EJmax`` and the offset of each
-qubit through scqubits, imported the corrected model with
-``QuantumSystem.from_spectrum`` and set the flux bias again. After three
-rounds, about 10 s in all, the fit against the hidden values printed:
+Fit the Josephson energy of a single transmon from a synthetic Ramsey run.
+The reference model starts at 20.00 GHz. A second model supplies simulated
+measurements with a hidden Josephson energy of 20.02 GHz. Use two levels in
+both models for this fit. On hardware the four measured populations below
+would come from shots at the four phases of the second pulse.
+
+.. code-block:: python
+
+   from cudaq_pulse.ops import shift_frequency, shift_phase, wait
+
+
+   @pulse.kernel
+   def ramsey_probe(q, wait_ns: float, tone_offset_hz: float, phase: float):
+       line = get_drive_line(q)
+       shift_frequency(line.tone, tone_offset_hz)
+       drive(line, square(40, math.pi / 40.0))
+       wait(line, wait_ns * pulse.ns)
+       shift_phase(line.tone, phase)
+       drive(line, square(40, math.pi / 40.0))
+
+
+   reference = pulse.QuantumSystem.from_spectrum(Transmon(20.0, 0.25), name="reference", levels=2)
+   hidden = pulse.QuantumSystem.from_spectrum(Transmon(20.02, 0.25), name="synthetic-chip", levels=2)
+   f_reference = reference.physical_qudits[0].frequency_hz
+   f_hidden = hidden.physical_qudits[0].frequency_hz
+   waits_ns = np.linspace(0, 1_000, 21)
+   # In simulation, this offset makes the drives use the reference tone on the hidden model.
+   p0, p90, p180, p270 = [
+       pulse.simulate(ramsey_probe, hidden.qudits[0], waits_ns, f_reference - f_hidden, phase)
+       .level_population(1)
+       for phase in (0.0, math.pi / 2, math.pi, -math.pi / 2)
+   ]
+   fringe = (p0 - p180) + 1j * (p90 - p270)
+   slope_rad_per_ns, _ = np.polyfit(waits_ns, np.unwrap(np.angle(fringe)), 1)
+   measured_hz = f_reference + slope_rad_per_ns * 1e9 / (2 * math.pi)
+
+The quadratures give a signed detuning. Choose the Ramsey wait spacing so
+the phase advances by less than π between samples over the expected detuning
+range. With the charging energy held fixed, fit ``EJ`` by varying it until
+the circuit's 0–1 transition matches the measured frequency, then reimport
+the fitted circuit.
+
+.. code-block:: python
+
+   low_ej, high_ej = 19.5, 20.5  # GHz, bracket the solution for this device
+   for _ in range(24):
+       ej = (low_ej + high_ej) / 2
+       ground, excited = Transmon(ej, 0.25).eigenvals(evals_count=2)
+       if (excited - ground) * 1e9 < measured_hz:
+           low_ej = ej
+       else:
+           high_ej = ej
+   fitted_ej = (low_ej + high_ej) / 2
+   fitted = pulse.QuantumSystem.from_spectrum(Transmon(fitted_ej, 0.25), name="fitted", levels=2)
+   fitted_hz = fitted.physical_qudits[0].frequency_hz
+   assert abs(fitted_hz - measured_hz) < 10.0
+   print(f"Measured 0–1 frequency: {measured_hz / 1e9:.6f} GHz")
+   print(f"Reimported model: EJ = {fitted_ej:.5f} GHz")
 
 .. code-block:: text
-   :class: fragment
+   :class: output
 
-   q0: EJmax 30.6019 vs 30.6000 GHz, offset +0.00402 vs +0.00400
-   q1: EJmax 31.5202 vs 31.5200 GHz, offset -0.00600 vs -0.00600
-   q2: EJmax 28.2800 vs 28.2800 GHz, offset +0.00300 vs +0.00300
-   q3: EJmax 30.2247 vs 30.2250 GHz, offset -0.00000 vs +0.00000
+   Measured 0–1 frequency: 6.066637 GHz
+   Reimported model: EJ = 20.02000 GHz
 
-Every qubit ended within 16 kHz of its target frequency.
+Save the device, calibration and experiment
+-------------------------------------------
+
+This device has a qubit at physical ID 0, its dedicated readout resonator at
+source index 1, and a second qubit at physical ID 2. The resonator folds into
+the first qubit's readout model. The controller wiring still uses IDs 0 and 2.
+The layout ``[2, 0]`` gives the kernel logical qudit 0 on physical qudit 2.
+
+.. code-block:: python
+
+   import json
+   from pathlib import Path
+
+   from cudaq_pulse.controller import DriveLine, ReadoutLine
+
+   space = Chip(
+       [Transmon(20.0, 0.25), Resonator(7.5), Transmon(17.0, 0.24)],
+       [
+           Term(0.05, (0, "n_operator"), (1, "n_operator")),
+           Term(0.004, (0, "n_operator"), (2, "n_operator")),
+       ],
+   )
+   rack = pulse.ControlSystem(controllers=[pulse.Controller(
+       drive_lines=[DriveLine(0), DriveLine(2)], readout_lines=[ReadoutLine(0)]
+   )])
+   wired = pulse.QuantumSystem.from_spectrum(
+       space, name="wired-chip", layout=[2, 0], control_system=rack, levels=3,
+       t1_us=80.0, t2_star_us=60.0,
+   )
+   assert list(wired.physical_qudits) == [0, 2]
+   assert wired.qudits[0].index == 2
+
+Add a stored pulse definition, then save and reload the device. The device file
+preserves the spectrum, coupling operator matrices, layout, wiring and gate MLIR.
+Here the amplitude is a numeric argument. On an instrument, use the amplitude
+measured for the addressed qudit.
+
+.. code-block:: python
+
+   @pulse.kernel
+   def calibrated_x(amplitude: float, q: pulse.Qudit):
+       drive(get_drive_line(q), square(200, amplitude))
+
+
+   output = Path("circuit-import-output")
+   output.mkdir(exist_ok=True)
+   system_file = output / "chip.system.json"
+   stored = wired.replace(mlir_definitions={"x": calibrated_x})
+   system_file.write_text(json.dumps(stored.as_dict(), indent=2), encoding="utf-8")
+   reopened = pulse.QuantumSystem.load(system_file)
+   x_gate = reopened.gate("x")
+
+
+   @pulse.kernel
+   def excite_and_observe(q, neighbor):
+       x_gate(q, amplitude=math.pi / 100.0)
+       wait(get_drive_line(neighbor), 200)
+
+
+   q, neighbor = reopened.qudits[0], reopened.qudits[1]
+   scheduled = pulse.compile(excite_and_observe).lower(q, neighbor)
+   controller = scheduled.export_to_controller(version=2)
+   (output / "controller.json").write_text(json.dumps(controller, indent=2), encoding="utf-8")
+   (output / "experiment.mlir").write_text(scheduled.mlir(), encoding="utf-8")
+   result = pulse.simulate(scheduled)
+   populations = list(result.level_populations(q))
+   record_file = output / "simulated-populations.json"
+   record_file.write_text(json.dumps({"physical_id": q.index, "populations": populations}), encoding="utf-8")
+   recorded = json.loads(record_file.read_text(encoding="utf-8"))
+   print(f"Recorded physical ID {recorded['physical_id']}: {len(recorded['populations'])} levels")
+
+.. code-block:: text
+   :class: output
+
+   Recorded physical ID 2: 3 levels
+
+``controller.json`` is the serialized program a controller backend consumes.
+``experiment.mlir`` is the scheduled source. ``simulated-populations.json`` is
+a small results file for this tutorial. The spectrum and operator matrices
+inform the native Python CPU simulation. A target or controller export contains
+the information needed for compilation or scheduling. A simulator must declare
+that it supports these imported spectra and operators before running them.
+
+To reopen a Pulse Lab result, use its recorded-run bundle. In the public Lab,
+choose **Run → Recorded outputs → Recorded run → Download recorded run**,
+then **Share → Open bundle** to inspect it. For a run stored by the native Lab,
+``python -m pulselab get-run RUN_ID`` reopens the run data from its workspace.
+Run the commands below from the ``pulse-lab`` checkout or with ``pulselab`` on
+the Python path. Use the Lab's ``--state DIR`` option to select a local hub.
+Export a local run with ``--run`` or a downloaded browser recording with
+``--recording``. You can also pass a standalone recording downloaded from the
+I/Q viewer. Add ``--include-iq`` for a local run with stored I/Q samples.
+
+.. code-block:: shell
+
+   python -m pip install xarray h5netcdf h5py
+   python -m pulselab export-dataset results.nc --run RUN_ID --include-iq
+   python -m pulselab export-dataset shared-results.nc --recording recorded-run.json
+
+See `Pulse Lab's recording and sharing guide
+<https://github.com/NVIDIA/cudaq-pulse/tree/main/pulse-lab#move-a-simulation-to-the-browser>`__
+for eligible bundles and what each one contains.
 
 Where to go next
 ----------------
@@ -414,4 +585,8 @@ Where to go next
   its lumped model.
 - :doc:`choose_control_hardware` compiles one chip's programs for several
   control systems and compares what each costs.
+- :doc:`../../../tutorials/calibration_database` shows how to store and call
+  more gates as Pulse MLIR.
+- :doc:`kernel_to_controller` explains how to hand a scheduled program to a
+  controller backend.
 - :doc:`../../../user_guide/device_models` lists every rule of the import.
