@@ -1,7 +1,16 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-find_package(Threads REQUIRED)
+if(NOT EMSCRIPTEN)
+  find_package(Threads REQUIRED)
+  set(_jit_source Jit.cpp)
+  set(_runtime_libraries_source RuntimeLibraries.cpp)
+  set(_gpu_lowering CudaqPulseQOpToCuDensityMat CudaqPulseCuDensityMatToLLVM)
+  set(_builtin_translation MLIRBuiltinToLLVMIRTranslation)
+  set(_execution_engine MLIRExecutionEngine)
+  set(_llvm_translation MLIRLLVMToLLVMIRTranslation)
+  set(_native_system_libraries Threads::Threads ${CMAKE_DL_LIBS})
+endif()
 add_library(CudaqPulseCore STATIC
   CalibrationDefinitionsCore.cpp
   ContextDialects.cpp
@@ -22,7 +31,7 @@ add_library(CudaqPulseCore STATIC
   EventTiming.cpp
   EventWalk.cpp
   InPlacePool.cpp
-  Jit.cpp
+  ${_jit_source}
   Loader.cpp
   LoaderCoupled.cpp
   Module.cpp
@@ -30,7 +39,7 @@ add_library(CudaqPulseCore STATIC
   Packed.cpp
   PackedCoupled.cpp
   PassPipeline.cpp
-  RuntimeLibraries.cpp
+  ${_runtime_libraries_source}
   Schedule.cpp
   SegmentBoundaries.cpp
   SimulationStops.cpp
@@ -61,28 +70,35 @@ target_link_libraries(CudaqPulseCore PRIVATE
   CudaqPulsePulseTransforms
   CudaqPulseRunOutLoops
   CudaqPulsePulseToQOp
-  CudaqPulseQOpToCuDensityMat
-  CudaqPulseCuDensityMatToLLVM
+  ${_gpu_lowering}
   MLIRAsmParser
   MLIRArithDialect
   MLIRBytecodeReader
   MLIRBytecodeWriter
-  MLIRBuiltinToLLVMIRTranslation
+  ${_builtin_translation}
   MLIRComplexDialect
-  MLIRExecutionEngine
+  ${_execution_engine}
   MLIRFuncDialect
-  MLIRLLVMToLLVMIRTranslation
+  ${_llvm_translation}
   MLIRParser
   MLIRSCFDialect
   MLIRTransforms
   MLIRUBDialect
-  Threads::Threads
-  ${CMAKE_DL_LIBS})
+  ${_native_system_libraries})
 
 target_sources(CudaqPulseCore PRIVATE Lowering.cpp)
-add_dependencies(CudaqPulseCore CudaqPulseCuDensityMatIncGen CudaqPulseQOpIncGen)
-target_link_libraries(CudaqPulseCore PRIVATE
-  MLIRArithToLLVM
-  MLIRFuncToLLVM
-  MLIRLLVMDialect
-  MLIRReconcileUnrealizedCasts)
+add_dependencies(CudaqPulseCore CudaqPulseQOpIncGen)
+if(EMSCRIPTEN)
+  target_compile_options(CudaqPulseCore PRIVATE -fexceptions)
+  # Spend optimization on the density-matrix time step while keeping the
+  # compiler, scheduler, and export code optimized for browser download size.
+  set_source_files_properties(CpuOperatorEvolution.cpp CpuPropagator.cpp
+    PROPERTIES COMPILE_OPTIONS -O3)
+else()
+  add_dependencies(CudaqPulseCore CudaqPulseCuDensityMatIncGen)
+  target_link_libraries(CudaqPulseCore PRIVATE
+    MLIRArithToLLVM
+    MLIRFuncToLLVM
+    MLIRLLVMDialect
+    MLIRReconcileUnrealizedCasts)
+endif()

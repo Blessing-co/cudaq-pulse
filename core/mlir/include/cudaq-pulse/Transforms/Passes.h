@@ -37,6 +37,8 @@ std::optional<std::vector<std::complex<double>>>
 sampleEnvelope(mlir::Value waveform, int64_t cycles, double clockGHz);
 
 std::unique_ptr<mlir::Pass> createPulseVerifyPass();
+/// Check the module-level Pulse constraints used by the pulse-verify pass.
+mlir::LogicalResult verifyPulseModule(mlir::ModuleOp module);
 /// pulse-fuse-rounds (transforms/FuseRounds.cpp). Not in registerPulsePasses:
 /// cudaq-pulse-opt registers it; the bindings make it on its first use.
 std::unique_ptr<mlir::Pass> createPulseFuseRoundsPass();
@@ -211,8 +213,10 @@ namespace pulse {
 /// not thread-safe: call it once, before any pipeline is parsed.
 inline void registerPulsePasses() {
   mlir::registerPass(createPulseToQOpPass);
+#ifndef __EMSCRIPTEN__
   mlir::registerPass(qop::createQOpToCuDensityMatPass);
   mlir::registerPass(cudm::createCuDensityMatToLLVMPass);
+#endif
 
   mlir::registerPass(createPulseVerifyPass);
   for (const RewriteStage &stage : rewriteStages())

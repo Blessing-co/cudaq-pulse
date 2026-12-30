@@ -1977,36 +1977,45 @@ cqp_status cqp_module_run_passes(cqp_module module, const char *const *passes,
         handle.amplitudeBinding == AmplitudeBinding::Bound
             ? handle.cache->amplitudeVerification.get()
             : nullptr;
-    if (amplitudeVerification &&
-        amplitudeVerification->load(std::memory_order_relaxed) && count == 1 &&
-        passes && passes[0] && std::strcmp(passes[0], "pulse-verify") == 0)
+    const bool verifyOnly = count == 1 && passes && passes[0] &&
+                            std::strcmp(passes[0], "pulse-verify") == 0;
+    if (verifyOnly && amplitudeVerification &&
+        amplitudeVerification->load(std::memory_order_relaxed))
       return;
-    auto pipeline = strings(passes, count, "passes");
-    if (handle.decoded.kernelCalls && std::erase(pipeline, "pulse-verify") &&
-        pipeline.empty())
-      return;
-    const bool verifyOnly =
-        pipeline.size() == 1 && pipeline.front() == "pulse-verify";
-    auto cached = ContextStore::takePipeline(handle.context.get(), pipeline);
-    bool build = !cached;
-    if (build)
-      cached = std::make_unique<mlir::PassManager>(
-          handle.context.get(), mlir::ModuleOp::getOperationName(),
-          mlir::OpPassManager::Nesting::Implicit);
-    configurePassPipeline(*cached, pipeline, build, handle.rewrites,
-                          handle.rewritePatterns);
-    if (verifyOnly) {
+    auto moduleOp = *handle.decoded.module;
+    const auto resetVerificationCache = [&] {
       if (handle.cache)
         handle.cache->cpuProgram.reset();
       handle.scheduledIrVerified = false;
+    };
+    // The loader has already registered the dialects. With no first-round
+    // rewrite pending, a standalone Pulse verifier needs no pass manager.
+    if (verifyOnly && handle.readBytes && !handle.decoded.kernelCalls &&
+        !moduleOp->hasAttr("pulse.first_rounds_wanted")) {
+      resetVerificationCache();
+      runPulseVerification(moduleOp, "MLIR pass pipeline failed");
     } else {
-      handle.clearCachedModuleState();
+      auto pipeline = strings(passes, count, "passes");
+      if (handle.decoded.kernelCalls && std::erase(pipeline, "pulse-verify") &&
+          pipeline.empty())
+        return;
+      auto cached = ContextStore::takePipeline(handle.context.get(), pipeline);
+      bool build = !cached;
+      if (build)
+        cached = std::make_unique<mlir::PassManager>(
+            handle.context.get(), mlir::ModuleOp::getOperationName(),
+            mlir::OpPassManager::Nesting::Implicit);
+      configurePassPipeline(*cached, pipeline, build, handle.rewrites,
+                            handle.rewritePatterns);
+      if (verifyOnly)
+        resetVerificationCache();
+      else
+        handle.clearCachedModuleState();
+      runPipelineVerifyingOnce(*cached, moduleOp, "MLIR pass pipeline failed",
+                               !handle.decoded.kernelCalls);
+      ContextStore::keepPipeline(handle.context.get(), std::move(pipeline),
+                                 std::move(cached));
     }
-    runPipelineVerifyingOnce(*cached, *handle.decoded.module,
-                             "MLIR pass pipeline failed",
-                             !handle.decoded.kernelCalls);
-    ContextStore::keepPipeline(handle.context.get(), std::move(pipeline),
-                               std::move(cached));
     if (verifyOnly && amplitudeVerification)
       amplitudeVerification->store(true, std::memory_order_relaxed);
   });
@@ -2033,18 +2042,26 @@ cqp_status cqp_module_print(cqp_module module, cqp_ir_level level,
     }
     requireBoundLoweringInputs(ir);
     switch (level) {
-    case CQP_IR_QOP:
-    case CQP_IR_CUDM: {
+    case CQP_IR_QOP: {
       auto registry = loweringDialectRegistry();
-      auto qop = lowerPulseToQOpText(printModule(ir), registry);
-      giveBuffer(
-          level == CQP_IR_QOP ? qop : lowerQOpToCuDensityMatText(qop, registry),
-          result);
+      giveBuffer(lowerPulseToQOpText(printModule(ir), registry), result);
       return;
     }
+    case CQP_IR_CUDM:
     case CQP_IR_LLVM:
+#ifdef __EMSCRIPTEN__
+      throw Unsupported(
+          "GPU and LLVM lowering are unavailable in the CPU WebAssembly build");
+#else
+      if (level == CQP_IR_CUDM) {
+        auto registry = loweringDialectRegistry();
+        auto qop = lowerPulseToQOpText(printModule(ir), registry);
+        giveBuffer(lowerQOpToCuDensityMatText(qop, registry), result);
+        return;
+      }
       giveBuffer(lowerPulseToLLVMText(ir), result);
       return;
+#endif
     case CQP_IR_PULSE:
       break;
     }

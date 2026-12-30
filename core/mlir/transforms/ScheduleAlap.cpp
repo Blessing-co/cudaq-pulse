@@ -9524,9 +9524,10 @@ private:
   struct ForwardLoopFacts {
     llvm::SmallVector<mlir::Value> outsideReads;
     bool calls = false;
+    /// Kept calls prevent jumps. Classical link jumps also exclude ordinary
+    /// schedule blocks.
+    bool blocksJump = false;
     bool runTime = false;
-    /// Whether it holds a schedule block (BackwardLoopFacts::blocks).
-    bool blocks = false;
     llvm::SmallVector<Carried> kinds;
     llvm::SmallVector<unsigned> outcomes;
     llvm::SmallVector<uint32_t> initSlots, argSlots, yieldSlots, resultSlots;
@@ -9577,13 +9578,14 @@ private:
 
   void fillForwardFacts(mlir::scf::ForOp loop, ForwardLoopFacts &facts) {
     // One walk finds the reads from before the loop (a value read twice
-    // is listed twice), the calls and the blocks.
+    // is listed twice), the calls and the schedule blocks.
     auto noteStructure = [&](mlir::Operation *inner) {
       if (mlir::isa<classical::SubmitOp>(inner))
         facts.calls = true;
-      else if (mlir::isa<pulse::ScheduleBlockOp>(inner))
-        facts.blocks = true;
-      if (classical && !facts.runTime)
+      else if (!Gridded && mlir::isa<pulse::ScheduleBlockOp>(inner))
+        facts.blocksJump = facts.blocksJump || classical ||
+                           inner->hasAttr(pulse::kCallProxyAttr);
+      if (!Gridded && classical && !facts.runTime)
         facts.runTime = variableWait(inner) ||
                         inner->hasAttr("pulse.variable_wait") ||
                         (mlir::isa<classical::WaitOp>(inner) &&
@@ -11740,7 +11742,7 @@ private:
                                   : links.empty()) &&
                        count >= kFewestJumped &&
                        (!unjumped || !unjumped->contains(loop)) &&
-                       !loopFacts.blocks;
+                       !loopFacts.blocksJump;
     bool jumpOverLinks = mayJumpHere && !links.empty();
     RecentPaces lastPaces;
     if (!links.empty()) [[unlikely]]
@@ -14070,10 +14072,10 @@ private:
     bool readsOutside = false;
     bool anyOutcome = false;
     /// Whether the body makes a classical call (its lanes may regroup the
-    /// loop), or holds a schedule block, a call's wrapper or one of the
-    /// program's own: a loop with blocks does not jump (jumpRounds), so
-    /// that the same program with blocks keeps its rounds as with calls.
-    bool calls = false, blocks = false;
+    /// loop), or holds a call's wrapper (kCallProxyAttr): such a loop does
+    /// not jump (jumpRounds), which has not been checked against the lanes
+    /// a wrapper takes. A schedule= block is placed whole and may jump.
+    bool calls = false, callWrappers = false;
     /// Whether the body holds a wait whose length is known only while it
     /// runs: its rounds are not jumped over (jumpRounds).
     bool runTime = false;
@@ -14112,8 +14114,9 @@ private:
     loop.getBody()->walk([&](mlir::Operation *inner) {
       if (mlir::isa<classical::SubmitOp>(inner))
         facts.calls = true;
-      else if (mlir::isa<pulse::ScheduleBlockOp>(inner))
-        facts.blocks = true;
+      else if (!Gridded && mlir::isa<pulse::ScheduleBlockOp>(inner))
+        facts.callWrappers =
+            facts.callWrappers || inner->hasAttr(pulse::kCallProxyAttr);
       for (mlir::Value result : inner->getResults())
         bodyValues.push_back(result);
       for (mlir::Region &region : inner->getRegions())
@@ -14131,7 +14134,7 @@ private:
                   : mlir::isa<pulse::MeasurementType>(operand.getType()))))
           readsOutside = true;
     });
-    if (classical) [[unlikely]]
+    if (!Gridded && classical) [[unlikely]]
       loop.getBody()->walk([&](mlir::Operation *inner) {
         facts.runTime = facts.runTime || inner->hasAttr("classical.variable") ||
                         inner->hasAttr("pulse.variable_wait") ||
@@ -14261,7 +14264,7 @@ private:
     bool mayJumpHere =
         mayJump && !walkAll && !Gridded && !(classical && facts.runTime) &&
         !stated && count >= kFewestJumped &&
-        (!unjumped || !unjumped->contains(loop)) && !facts.blocks;
+        (!unjumped || !unjumped->contains(loop)) && !facts.callWrappers;
     bool jumpOverLinks = mayJumpHere && !links.empty();
     // With run-time waits, what the iteration being simulated places after
     // them is noted from `afterMark` in `placedAfter`, for the iterations
