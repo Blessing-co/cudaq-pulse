@@ -565,10 +565,13 @@ def test_kept_rounds_retune_where_the_rounds_written_out_do_and_after_each_answe
     assert all(start >= max(answers) for start, _ in waits), rows
 
 
-def test_kept_rounds_retune_alike_skipped_and_walked():
+@pytest.mark.parametrize("policy", POLICIES)
+def test_kept_rounds_retune_alike_skipped_and_walked(policy):
+    # One walked child per policy: all four in one took up to 27 minutes
+    # under the sanitizers, and CI can shard the policies.
     path = os.pathsep.join(p for p in sys.path if p)
     run = subprocess.run(
-        [sys.executable, __file__, json.dumps(POLICIES)],
+        [sys.executable, __file__, json.dumps([policy])],
         env=dict(os.environ, PYTHONPATH=path, CUDAQ_PULSE_TEST_WALK_LOOPS="1"),
         capture_output=True,
         text=True,
@@ -585,7 +588,6 @@ def test_kept_rounds_retune_alike_skipped_and_walked():
             _phase_rows(policy),
             _several_rows(policy),
         )
-        for policy in POLICIES
     }
     assert json.loads(json.dumps(skipped)) == walked
 
