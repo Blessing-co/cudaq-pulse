@@ -865,7 +865,10 @@ _FIRST_COMPILE = {
     # the body made it. Elsewhere an iterator costs two compares more.
     # Plus 19 (30,928 -> 30,947) from main: the annotations of _Tones that
     # mypy 2.5 reads (#1707).
-    "cudaq_pulse.kernel._emitter": 30_947,
+    # And 21 nodes (30,947 -> 30,968): once a loop is remembered for writing
+    # out or retrying, a loop's trace asks kernel/_round_joins.waveform_retry,
+    # loaded there, for the names a body reads before it rebinds them.
+    "cudaq_pulse.kernel._emitter": 30_968,
     "cudaq_pulse.kernel.bytecode_bridge": 526,
     # The select of a value that results chose is not counted here: it is in
     # _conditions, loaded at the first such value. The record of what an if
@@ -910,7 +913,11 @@ _FIRST_COMPILE = {
     # an if's is a list of where its record ends, for a line's fetch moved
     # before it (kernel/_arm_lines.py), and a loop's an empty dict, within
     # the same ceiling.
-    "cudaq_pulse.kernel.packed_ir_builder": 12_030,
+    # And 30 nodes (12,030 -> 12,060): the values written for an expression are
+    # found by its id, as its hash would need its value, and the builder keeps
+    # the expressions, whose ids Python could give to others, from the first
+    # one on.
+    "cudaq_pulse.kernel.packed_ir_builder": 12_060,
 }
 # The standard library's modules packed_ir_builder imports with it.
 _FIRST_COMPILE_STDLIB = {"array", "struct", "_struct"}
